@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 6 – 04.12.2026 17:40
-APP_VERSION = "6 (04.12.2026 17:40)"
+# Aktien-Dashboard – Version 7 – 04.12.2026 18:04
+APP_VERSION = "7 (04.12.2026 18:04)"
 import os, sys, json, time, math, re, datetime as dt
 import numpy as np
 import pandas as pd
@@ -1037,7 +1037,7 @@ def yf_fund(sym):
 def load_fund(stocks):
     """stocks: [(sym, tile, cur)] → {sym: Fundamentaldaten}. Einmal am Tag frisch, sonst aus dem letzten Lauf."""
     old = prev_site("fund.json") or {}
-    if old.get("day") == str(dt.date.today()) and old.get("f"):
+    if old.get("day") == str(dt.date.today()) and old.get("v") == APP_VERSION and old.get("f"):
         log(f"Fundamentaldaten: aus dem letzten Lauf ({len(old['f'])} Werte)")
         return old["f"]
     out = {}
@@ -1292,6 +1292,115 @@ def longterm():
     return out
 
 
+# ------------------------------------------------------------------ Telegram-Meldungen (Secret TELEGRAM_TOKEN; Chat-Nummer wird selbst ermittelt)
+def _tg_prev(name):
+    repo = os.environ.get("GITHUB_REPOSITORY", "")
+    if "/" not in repo:
+        return None
+    own, rp = repo.split("/", 1)
+    try:
+        r = requests.get(f"https://{own.lower()}.github.io/{rp}/data/{name}", timeout=20)
+        return r.json() if r.status_code == 200 else None
+    except Exception:
+        return None
+
+
+class TG:
+    def __init__(self, outdir):
+        self.tok = os.environ.get("TELEGRAM_TOKEN", "").strip(); self.outdir = outdir
+        self.st = (_tg_prev("tg.json") or {}) if self.tok else {}
+        self.chat = os.environ.get("TELEGRAM_CHAT", "").strip() or self.st.get("chat")
+        self.msgs = []; self.info = "aus (kein Secret TELEGRAM_TOKEN)" if not self.tok else ""
+
+    def on(self):
+        return bool(self.tok)
+
+    def _api(self, m, **p):
+        r = requests.post(f"https://api.telegram.org/bot{self.tok}/{m}", data=p, timeout=20)
+        return r.json()
+
+    def find_chat(self):
+        if self.chat:
+            return True
+        try:
+            j = self._api("getUpdates")
+            for u in reversed(j.get("result") or []):
+                c = ((u.get("message") or u.get("my_chat_member") or {}).get("chat") or {}).get("id")
+                if c:
+                    self.chat = str(c); self.st["chat"] = self.chat; return True
+            self.info = "Chat unbekannt – im Telegram-Bot einmal „Start“ tippen oder ihm „hallo“ schreiben"
+        except Exception as e:
+            self.info = f"getUpdates: {str(e)[:80]}"
+        return False
+
+    def once(self, key, text):
+        """Meldung nur einmal je Schlüssel (z. B. Signal + Datum) senden."""
+        seen = self.st.setdefault("seen", [])
+        if key in seen:
+            return
+        seen.append(key); del seen[:-300]; self.msgs.append(text)
+
+    def flush(self, title):
+        if not self.tok:
+            return self.info
+        if not self.find_chat():
+            return self.info
+        if not self.st.get("hello"):
+            self.msgs.insert(0, f"✅ {title} ist verbunden. Ab jetzt kommen hier die Signale.")
+            self.st["hello"] = 1
+        sent = 0
+        for m in self.msgs[:8]:
+            try:
+                j = self._api("sendMessage", chat_id=self.chat, text=m, disable_web_page_preview="true")
+                sent += 1 if j.get("ok") else 0
+                if not j.get("ok"):
+                    self.info = f"Telegram: {str(j.get('description'))[:80]}"
+            except Exception as e:
+                self.info = f"Telegram: {str(e)[:80]}"
+        try:
+            os.makedirs(os.path.join(self.outdir, "data"), exist_ok=True)
+            with open(os.path.join(self.outdir, "data", "tg.json"), "w") as f:
+                json.dump(self.st, f)
+        except Exception:
+            pass
+        return self.info or f"{sent} Meldung(en) gesendet"
+
+
+ZNEW = []
+
+
+def tg_aktien(rows, strat_out):
+    tg = TG("site")
+    if not tg.on():
+        return tg.info
+    today = dt.date.today().strftime("%d.%m.%Y")
+    for nm, sym, kind, px, fs in ZNEW:
+        if kind == "b":
+            tg.once(f"zb-{sym}-{today}", f"🟢 {nm} ({sym}) ist in die Kaufzone gelaufen: {px:,.2f} €".replace(",", "X").replace(".", ",").replace("X", ".")
+                    + (f" (KGV {str(fs['pe']).replace('.', ',')})" if fs.get("pe") else "") + (" · Qualität ok" if fs.get("q") == 1 else " · Qualität nicht bestanden" if fs.get("q") == 0 else ""))
+        else:
+            tg.once(f"zs-{sym}-{today}", f"🔴 {nm} ({sym}) ist in die Verkaufszone gelaufen (teuer bewertet)" + (f", KGV {str(fs['pe']).replace('.', ',')}" if fs.get("pe") else "") + ".")
+    w = next((r for r in rows if r["sym"] == "VWCE.DE"), None)
+    if w and w.get("sig"):
+        a = w["sig"]["a"]; prev = tg.st.get("allw")
+        if prev and prev != a and a in ("kaufen", "verkaufen"):
+            tg.once(f"allw-{a}-{today}", ("🟢 Welt-ETF wieder über der 10-Monats-Linie – Crash-Schutz-Regel: wieder investieren." if a == "kaufen"
+                                          else "🔴 Welt-ETF unter der 10-Monats-Linie – Crash-Schutz-Regel: verkaufen bzw. absichern."))
+        tg.st["allw"] = "verkaufen" if a == "verkaufen" else "halten"
+    now = dt.datetime.utcnow()
+    if now.weekday() == 6 or (now.weekday() == 4 and now.hour >= 20):
+        wk = now.strftime("%G-%V"); zone = [r for r in rows if r.get("f") and r["f"].get("lo") and r["p"] <= r["f"]["lo"]]
+        best = None
+        try:
+            B = strat_out["allw"]["5"]["net"]
+            best = max(((k, v["5"]["net"]) for k, v in strat_out.items() if k not in ("allw", "cash") and "5" in v), key=lambda x: x[1])
+        except Exception:
+            pass
+        tg.once(f"week-{wk}", "📊 Wochenbericht Aktien\n" + (f"Beste Strategie (5 Jahre): {PSTRATS.get(best[0], best[0])} – {best[1]:,.0f} € aus 10.000 € (All-World {B:,.0f} €)\n".replace(",", ".") if best else "")
+                + f"In der Kaufzone: {len(zone)} Aktien" + (": " + ", ".join(r["n"] for r in zone[:8]) if zone else "") + ".")
+    return tg.flush("Aktien-Dashboard")
+
+
 # ------------------------------------------------------------------ Hauptlauf
 PERIODS = [("1", 1), ("3", 3), ("5", 5), ("10", 10), ("max", None)]
 
@@ -1374,7 +1483,7 @@ def main():
             log(f"{sym}: Bewertung fehlgeschlagen ({str(e)[:80]})")
     log(f"Bewertung: {len(VS)} von {len(stocks)} Aktien mit Kennzahlen")
     with open("site/data/fund.json", "w") as f:
-        json.dump({"day": str(dt.date.today()), "f": F}, f, separators=(",", ":"), default=jdef)
+        json.dump({"day": str(dt.date.today()), "v": APP_VERSION, "f": F}, f, separators=(",", ":"), default=jdef)
     # Bewertungs-Schnappschuss je Lauf (wächst mit der Zeit, auch für Europa)
     vh = prev_site("valhist.json") or {}
     today = str(dt.date.today()); vh[today] = {k: [round(float(v["pe"][-1]), 2) if v["pe"][-1] > 0 else None, sig(float(v["eps"][-1])) if v["eps"][-1] == v["eps"][-1] else None] for k, v in VS.items()}
@@ -1457,6 +1566,9 @@ def main():
                 st[kind] = {"n": sum(1 for e in ev if e[1] == kind), "r1": round(float(np.mean(R1)), 1) if R1 else None, "r3": round(float(np.mean(R3)), 1) if R3 else None,
                             "h1": round(sum(1 for x in R1 if x > 0) / len(R1) * 100) if R1 else None, "n1": len(R1)}
             dj["ev"] = sorted(ev); fs["ev"] = st
+            for e in ev:
+                if e[0] == int(t[-1]):
+                    ZNEW.append((m["n"], sym, e[1], c[-1], fs))
         # Ampel: Kaufen / Halten / Verkaufen
         m200 = pd.Series(c).rolling(200).mean().values[-1] if len(c) >= 200 else None
         sc, why = 0, []
@@ -1521,6 +1633,10 @@ def main():
     with open("site/data/lt.json", "w") as f:
         json.dump(LT, f, separators=(",", ":"), default=jdef)
     ltsum = {k: ({"lines": {a: {x: y for x, y in b.items() if x != "c"} for a, b in LT[k]["lines"].items()}, **{x: y for x, y in LT[k].items() if x != "lines"}} if LT.get(k) else None) for k in ("french", "shiller")}
+    try:
+        log("Telegram: " + tg_aktien(rows, strat_out))
+    except Exception as e:
+        log(f"Telegram: {e}")
     with open("site/data/bm.json", "w") as f:
         json.dump({"t": [int(x) for x in calD], "c": [sig(x) if x > 0 else None for x in P["ALLW"]]}, f, separators=(",", ":"))
     with open("site/data/strat.json", "w") as f:
