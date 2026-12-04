@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 1 – 04.12.2026 03:20
-APP_VERSION = "1 (04.12.2026 03:20)"
+# Aktien-Dashboard – Version 2 – 04.12.2026 03:45
+APP_VERSION = "2 (04.12.2026 03:45)"
 import os, sys, json, time, math, re, datetime as dt
 import numpy as np
 import pandas as pd
@@ -182,7 +182,11 @@ def ecb_rate():
 
 # ------------------------------------------------------------------ Strategien (identisch im Browser)
 STRATS = {"hold": "Halten", "sma200": "200-Tage-Regel", "sma200t": "200-Tage + Nachlauf-Stop 25 %", "tilt": "Neigung 60–100 %",
-          "trend3": "Trendfolge in Dritteln", "mom12": "Momentum 12 Monate"}
+          "trend3": "Trendfolge in Dritteln", "mom12": "Momentum 12 Monate",
+          "dca": "Sparplan über 2 Jahre", "dip": "Rücksetzer nachkaufen", "season": "Saison (Nov.–Apr.)", "sma10m": "10-Monats-Linie (monatlich)",
+          "dualmom": "Dual Momentum", "relstr": "Relative Stärke zum MSCI World", "hi52": "Ausbruch auf 52-Wochen-Hoch", "gcross": "Golden Cross mit Puffer",
+          "pullback": "Kurze Rücksetzer im Aufwärtstrend", "voltgt": "Schwankungs-Steuerung 15 %"}
+START_DEP = {"dca", "dip"}          # hängen vom Startdatum ab
 
 
 def sma(c, n):
@@ -193,8 +197,15 @@ def sma(c, n):
     return out
 
 
-def weights(k, c, t):
+def month_of(d):
+    x = dt.date.fromordinal(dt.date(1970, 1, 1).toordinal() + int(d)); return x.year * 12 + x.month - 1
+
+
+def weights(k, c, t, i0=0, bm=None):
+    """t = Tage seit 1970; bm = MSCI World auf dieselben Tage gelegt (None, wo es fehlt)."""
     n = len(c)
+    if k in ("dca", "dip", "season", "sma10m", "dualmom", "relstr", "hi52", "gcross", "pullback", "voltgt"):
+        return weights2(k, c, t, i0, bm)
     if k == "hold":
         return np.ones(n)
     m200 = sma(c, 200)
@@ -232,9 +243,89 @@ def weights(k, c, t):
     if k == "mom12":
         e = np.ones(n); cur = 1.0
         for j in range(n):
-            if j >= 252 and (j == 0 or t[j] // 2629800 != t[j - 1] // 2629800):     # Monatswechsel (ca.)
+            if j >= 252 and month_of(t[j]) != month_of(t[j - 1]):     # Monatswechsel
                 cur = 1.0 if c[j] > c[j - 252] else 0.0
             e[j] = cur
+        return e
+    raise KeyError(k)
+
+
+def weights2(k, c, t, i0, bm):
+    n = len(c); e = np.ones(n)
+    mon = np.array([month_of(d) for d in t]); newm = np.r_[True, mon[1:] != mon[:-1]]
+    if k == "dca":                              # Anteil steigt jeden Monat um 1/24 (Rest Bargeld mit Zins)
+        for j in range(n):
+            e[j] = 1.0 if j < i0 else min(1.0, (mon[j] - mon[i0] + 1) / 24)
+        return e
+    if k == "dip":                              # Grundanteil 50 %, ab −10 % vom 1-Jahres-Hoch 75 %, ab −20 % 100 % – zurück auf 50 % erst am neuen Hoch
+        lvl = 0.5
+        for j in range(n):
+            hi = c[max(0, j - 251):j + 1].max(); dd = c[j] / hi - 1
+            if j < i0:
+                e[j] = 0.5; continue
+            if dd <= -0.20: lvl = max(lvl, 1.0)
+            elif dd <= -0.10: lvl = max(lvl, 0.75)
+            elif dd >= -0.005: lvl = 0.5
+            e[j] = lvl
+        return e
+    if k == "season":                           # November bis April investiert
+        m = mon % 12
+        return np.where((m >= 10) | (m <= 3), 1.0, 0.0)
+    if k == "sma10m":                           # 10-Monats-Linie (≈ 210 Handelstage), nur zum Monatswechsel geprüft
+        ma = sma(c, 210); cur = 1.0
+        for j in range(n):
+            if newm[j] and not np.isnan(ma[j]):
+                cur = 1.0 if c[j] > ma[j] else 0.0
+            e[j] = cur
+        return e
+    if k == "dualmom":                          # monatlich: 12-Monats-Plus und besser als der MSCI World
+        cur = 1.0
+        for j in range(n):
+            if newm[j] and j >= 252:
+                r = c[j] / c[j - 252] - 1
+                rb = bm[j] / bm[j - 252] - 1 if bm is not None and bm[j] and bm[j - 252] else None
+                cur = 1.0 if r > 0 and (rb is None or r > rb) else 0.0
+            e[j] = cur
+        return e
+    if k == "relstr":                           # Verhältnis Aktie/MSCI über seinem 200-Tage-Ø
+        if bm is None:
+            return e
+        rat = np.array([c[j] / bm[j] if bm[j] else np.nan for j in range(n)])
+        ma = pd.Series(rat).rolling(200, min_periods=200).mean().values
+        return np.where(np.isnan(ma) | np.isnan(rat), 1.0, (rat > ma).astype(float))
+    if k == "hi52":                             # Kauf beim Schluss auf neuem 52-Wochen-Hoch, Verkauf unter dem 200-Tage-Ø
+        m200 = sma(c, 200); st = 0
+        for j in range(n):
+            if j >= 252 and c[j] >= c[j - 252:j].max():
+                st = 1
+            elif st and not np.isnan(m200[j]) and c[j] < m200[j]:
+                st = 0
+            e[j] = st
+        return e
+    if k == "gcross":                           # 50er über 200er (Puffer 2 %)
+        a, b = sma(c, 50), sma(c, 200); st = 1
+        for j in range(n):
+            if not np.isnan(b[j]):
+                if a[j] > b[j] * 1.02: st = 1
+                elif a[j] < b[j] * 0.98: st = 0
+            e[j] = st
+        return e
+    if k == "pullback":                         # im Aufwärtstrend nach 3 roten Tagen kaufen, nach 5 Tagen oder über dem 5-Tage-Ø verkaufen
+        m200, m5 = sma(c, 200), sma(c, 5); st, held = 0, 0
+        for j in range(n):
+            if st:
+                held += 1
+                if held >= 5 or c[j] > m5[j]:
+                    st = 0
+            elif j >= 3 and not np.isnan(m200[j]) and c[j] > m200[j] and c[j] < c[j - 1] < c[j - 2] < c[j - 3]:
+                st, held = 1, 0
+            e[j] = st
+        return e
+    if k == "voltgt":                           # Ziel-Schwankung 15 % p. a. (20 Tage gemessen)
+        lr = np.diff(np.log(c), prepend=np.log(c[0]))
+        for j in range(21, n):
+            v = np.std(lr[j - 19:j + 1]) * math.sqrt(252) * 100
+            e[j] = min(1.0, 15.0 / max(1.0, v))
         return e
     raise KeyError(k)
 
@@ -387,7 +478,11 @@ def main():
                 art, tf = "E", 0.7
             t = np.array([int(i.timestamp() // 86400) for i in s.index]); c = s.values.astype(float); n = len(c)
             rfd = np.array([rf_at(rf, d) for d in t])
-            W = {k: weights(k, c, t * 86400) for k in STRATS}
+            bma = None
+            if "msci" in bm:
+                bt, bc = bm["msci"]; bs = pd.Series(bc, index=bt); bma = bs.reindex(np.union1d(bt, t)).ffill().reindex(t).values
+                bma = np.where(np.isnan(bma), 0.0, bma)
+            W = {k: weights(k, c, t, 0, bma) for k in STRATS if k not in START_DEP}
             per = {}
             for pk, yrs in PERIODS:
                 i0 = 200 if yrs is None else int(np.searchsorted(t, t[-1] - yrs * 365.25))
@@ -397,7 +492,7 @@ def main():
                 years = (t[-1] - t[i0]) / 365.25
                 st = {}
                 for k in STRATS:
-                    v = run(c, t, W[k], i0, tf, rfd)
+                    v = run(c, t, W[k] if k in W else weights(k, c, t, i0, bma), i0, tf, rfd)
                     st[k] = [round(v[0] / 10000, 4), round(v[1], 1), v[2], round(v[3], 2)]
                 bmn = {}
                 for bk, (bt, bc) in bm.items():
@@ -413,7 +508,7 @@ def main():
                 json.dump({"t": [int(x) for x in t], "c": [sig(x) for x in c]}, f, separators=(",", ":"))
             rows.append({"id": fid, "n": nm if nm != sym or not yn else yn, "isin": isin, "wkn": wkn, "sym": sym, "art": art, "tf": tf, "cur": cur,
                          "p": sig(c[-1]), "ch": round((c[-1] / c[-2] - 1) * 100, 2), "d": int(t[-1]), "first": int(t[0]),
-                         "e": {k: round(float(W[k][-1]), 2) for k in STRATS}, "per": per, "w": 1 if vi >= len(UNIVERSE) else 0})
+                         "e": {k: round(float(W[k][-1]), 2) for k in W}, "per": per, "w": 1 if vi >= len(UNIVERSE) else 0})
             ok += 1
             log(f"{sym}: ok ({n} Tage)")
         except Exception as e:
@@ -465,7 +560,7 @@ h1 span{background:var(--grad);-webkit-background-clip:text;background-clip:text
 .search{width:100%;border:1px solid var(--line2);background:var(--card);border-radius:16px;padding:12px 14px;font-size:15px;outline:none}
 .search:focus{border-color:var(--acc)}
 h2{font-size:17px;font-weight:800;margin:18px 2px 8px;letter-spacing:-.01em}
-.rk{display:grid;grid-template-columns:14px 1fr 54px 40px 56px;gap:8px;align-items:center;padding:8px 0;border-top:1px solid rgba(255,255,255,.18);font-size:13.5px;line-height:1.25}
+.rk{display:grid;grid-template-columns:18px 1fr 54px 40px 56px;gap:8px;align-items:center;padding:8px 0;border-top:1px solid rgba(255,255,255,.18);font-size:13.5px;line-height:1.25}
 .rk:first-of-type{border-top:0}
 .rk .bar{height:6px;border-radius:9px;background:rgba(255,255,255,.22);overflow:hidden}
 .rk .bar em{display:block;height:100%;background:#fff;border-radius:9px}
@@ -524,6 +619,8 @@ th{color:var(--mut);font-weight:600;font-size:12px}
 .tw{overflow-x:auto}
 .pdate{flex:none;background:var(--card2);border:0;border-radius:999px;padding:7px 10px;font-size:13px}
 details summary{cursor:pointer;font-weight:700}
+.rmore summary{font-size:13px;opacity:.9;margin:6px 0}
+.hint{font-size:12.5px;line-height:1.45;opacity:.9;margin-top:8px}
 </style></head><body>
 <header><div class="hrow"><div><h1><span>Aktien Score</span></h1><div class="ver">Version __VER__ · <span id="upd"></span></div></div><button class="ibtn" id="theme" aria-label="Hell/Dunkel">☾</button></div></header>
 <div class="wrap" id="home">
@@ -544,15 +641,25 @@ const fmtE = v => v == null ? '–' : (Math.abs(v) >= 100 ? Math.round(v).toLoca
 const pc = v => v == null || !isFinite(v) ? '–' : (v >= 0 ? '+' : '−') + Math.abs(Math.round(v)).toLocaleString('de-DE') + ' %';
 const pc1 = v => v == null || !isFinite(v) ? '–' : (v >= 0 ? '+' : '−') + Math.abs(v).toLocaleString('de-DE', {maximumFractionDigits: 1, minimumFractionDigits: 1}) + ' %';
 const dstr = d => new Date(d * 864e5).toLocaleDateString('de-DE', {day: '2-digit', month: '2-digit', year: 'numeric'});
-const SN = D.strats, ORDER = ['sma200t', 'trend3', 'tilt', 'hold', 'sma200', 'mom12'];
+const SN = D.strats, ORDER = Object.keys(D.strats), DEF5 = ['sma200t', 'trend3', 'tilt', 'hold', 'sma200'], START_DEP = new Set(['dca', 'dip']);
 const SCOL = ['#e879f9', '#22d3ee', '#4ade80', '#94a3b8', '#f59e0b'];
 const STXT = {hold: 'Kaufen und liegen lassen.', sma200: 'Über dem 200-Tage-Durchschnitt investiert, darunter Bargeld mit Zins.', sma200t: 'Wie die 200-Tage-Regel, zusätzlich Verkauf, wenn der Kurs 25 % unter das Hoch seit dem Einstieg fällt.',
   tilt: 'Nie ganz raus: über dem 200-Tage-Durchschnitt 100 %, darunter 60 %.', trend3: 'Je erfüllter Bedingung ein Drittel investiert: Kurs über dem 100-Tage-Ø, Ø steigt, Kurs über dem 150-Tage-Ø. Bei hektischem Markt weniger.',
-  mom12: 'Einmal im Monat: Lag der Kurs höher als vor 12 Monaten, investiert, sonst Bargeld.'};
+  mom12: 'Einmal im Monat: Lag der Kurs höher als vor 12 Monaten, investiert, sonst Bargeld.',
+  dca: 'Statt alles auf einmal: jeden Monat 1/24 dazu (gekauft wird, sobald sich gut 10 % angesammelt haben, also etwa alle 3 Monate), nach 2 Jahren voll investiert. Der Rest liegt verzinst als Bargeld.',
+  dip: 'Grundanteil 50 %. Fällt der Kurs 10 % unter das 1-Jahres-Hoch, auf 75 %, ab −20 % auf 100 %. Zurück auf 50 % erst am neuen Hoch.',
+  season: '„Sell in May“: nur von November bis April investiert, im Sommer Bargeld.',
+  sma10m: 'Über der 10-Monats-Linie investiert – aber nur einmal im Monat geprüft, das spart Fehlsignale.',
+  dualmom: 'Einmal im Monat: investiert, wenn die Aktie in 12 Monaten gestiegen ist und dabei besser lief als der MSCI World. Sonst Bargeld.',
+  relstr: 'Investiert, solange die Aktie besser läuft als der MSCI World (Verhältnis über seinem 200-Tage-Ø).',
+  hi52: 'Kauf, sobald der Kurs auf einem neuen 52-Wochen-Hoch schließt. Verkauf erst unter dem 200-Tage-Ø.',
+  gcross: '50-Tage-Ø über dem 200-Tage-Ø investiert, mit 2 % Puffer gegen Fehlsignale.',
+  pullback: 'Im Aufwärtstrend nach drei roten Tagen kaufen, nach 5 Tagen oder sobald der Kurs über dem 5-Tage-Ø schließt wieder verkaufen.',
+  voltgt: 'Investiert so viel, dass die Schwankung etwa 15 % im Jahr beträgt: ruhiger Markt = voll dabei, hektischer Markt = weniger.'};
 const BM = {self: 'Aktie selbst halten', msci: 'MSCI World', sp500: 'S&P 500', p8: '8 % pro Jahr'};
 const PER = [['1', '1 J'], ['3', '3 J'], ['5', '5 J'], ['10', '10 J'], ['max', 'Alles']];
 let per = store('per') || '5', bmk = store('bm') || 'self', query = '', showArr = store('arr') !== '0';
-let favs = new Set(JSON.parse(store('favs') || '[]')), SLOTS = (() => { try { const a = JSON.parse(store('slots') || 'null'); if (Array.isArray(a) && a.length === 5) return a; } catch (e) {} return ORDER.slice(0, 5).map(k => ({k, on: true})); })();
+let favs = new Set(JSON.parse(store('favs') || '[]')), SLOTS = (() => { try { const a = JSON.parse(store('slots') || 'null'); if (Array.isArray(a) && a.length === 5) return a; } catch (e) {} return DEF5.map(k => ({k, on: true})); })();
 document.documentElement.dataset.theme = store('theme') || 'dark';
 $('theme').onclick = () => { const t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; document.documentElement.dataset.theme = t; store('theme', t); if (CUR) openVal(CUR.row.id, true); };
 $('upd').textContent = 'Stand ' + new Date(D.updated).toLocaleString('de-DE', {day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'}) + ' Uhr';
@@ -562,13 +669,15 @@ function bmNet(r, b){ const p = P(r); if (!p) return null; return b === 'self' ?
 function vsOf(r, k, b){ const p = P(r), m = bmNet(r, b); if (!p || !m || !p.st[k]) return null; return (p.st[k][0] / m - 1) * 100; }
 function ctlHtml(withDate){ return `<div class="chips"><span class="lbl">Zeitraum</span>${PER.map(([k, l]) => `<button class="chip${per === k ? ' on' : ''}" data-per="${k}">${l}</button>`).join('')}${withDate ? `<input type="date" class="pdate" id="cdate" value="${CUSTOM ? new Date(CUSTOM * 864e5).toISOString().slice(0, 10) : ''}">` : ''}</div>
   <div class="chips"><span class="lbl">Messlatte</span>${Object.entries(BM).map(([k, l]) => `<button class="chip${bmk === k ? ' on' : ''}" data-bm="${k}">${l}</button>`).join('')}</div>`; }
+const rkRow = (r, i) => `<div class="rk"><span>${i + 1}</span><b style="text-align:left">${esc(SN[r.k])}</b><span class="bar"><em style="width:${Math.round(r.w / r.n * 100)}%"></em></span><span class="w">${r.w}/${r.n}</span><b>${pc(r.med)}</b></div>`;
 function renderHome(){ $('ctl').innerHTML = ctlHtml(false);
   const rows = D.rows, perL = PER.find(x => x[0] === per)[1];
   const R = ORDER.map(k => { if (k === 'hold' && bmk === 'self') return null; const v = rows.map(r => vsOf(r, k, bmk)).filter(x => x != null); if (!v.length) return null; const s = v.slice().sort((a, b) => a - b);
     return {k, w: v.filter(x => x > 0).length, n: v.length, med: s[s.length >> 1]}; }).filter(Boolean).sort((a, b) => b.w / b.n - a.w / a.n || b.med - a.med);
   $('rank').innerHTML = `<div style="display:flex;justify-content:space-between;gap:8px;align-items:baseline"><b style="font-size:17px">Welche Strategie läuft am besten?</b><small class="mut">${R[0] ? R[0].n : 0} Werte · ${perL}</small></div>
-    <small class="mut">gegen ${BM[bmk]} · nach Steuern</small><div style="margin-top:8px">${R.map((r, i) => `<div class="rk"><span>${i + 1}</span><b style="text-align:left">${esc(SN[r.k])}</b><span class="bar"><em style="width:${Math.round(r.w / r.n * 100)}%"></em></span><span class="w">${r.w}/${r.n}</span><b>${pc(r.med)}</b></div>`).join('')}</div>
-    <small class="mut">Balken = bei wie vielen Werten die Strategie die Messlatte geschlagen hat · Zahl = typischer Vorsprung (Median). Nur heutige Werte – frühere Pleiten fehlen, das schönt etwas.</small>`;
+    <small class="mut">gegen ${BM[bmk]} · nach Steuern</small><div style="margin-top:8px">${R.slice(0, 8).map(rkRow).join('')}</div>${R.length > 8 ? `<details class="rmore"><summary>alle ${R.length} Strategien</summary>${R.slice(8).map((r, i) => rkRow(r, i + 8)).join('')}</details>` : ''}
+    <small class="mut">Balken = bei wie vielen Werten die Strategie die Messlatte geschlagen hat · Zahl = typischer Vorsprung (Median). Nur heutige Werte – frühere Pleiten fehlen, das schönt etwas.</small>
+    <div class="hint">Tipp: Mit Messlatte „Aktie selbst halten“ siehst du, ob eine Regel das bloße Halten schlägt. Mit „MSCI World“, ob sich die Auswahl der Aktie samt Regel gegenüber einem breiten ETF lohnt.</div>`;
   const q = query.toLowerCase(), match = r => !q || [r.n, r.isin, r.wkn, r.sym].some(x => String(x || '').toLowerCase().includes(q));
   const grp = r => r.w ? 'Wunschliste' : r.art === 'E' || r.art === 'G' ? 'ETFs und Gold' : r.isin.startsWith('DE') ? 'Deutschland' : r.isin.startsWith('US') ? 'USA' : 'Europa';
   const rowH = r => { const best = ORDER.filter(k => !(k === 'hold' && bmk === 'self')).map(k => [k, vsOf(r, k, bmk)]).filter(x => x[1] != null).sort((a, b) => b[1] - a[1])[0];
@@ -589,7 +698,27 @@ document.addEventListener('click', e => { const f = e.target.closest('[data-fav]
 $('q').addEventListener('input', e => { query = e.target.value.trim(); renderHome(); });
 // ---------------- Strategien und Ausführung (gleich wie im Server)
 function sma(c, n){ const o = new Array(c.length).fill(null); let s = 0; for (let j = 0; j < c.length; j++) { s += c[j]; if (j >= n) s -= c[j - n]; if (j >= n - 1) o[j] = s / n; } return o; }
-function weights(k, c, t){ const n = c.length, e = new Array(n).fill(1); if (k === 'hold') return e; const m = sma(c, 200);
+const monOf = d => { const x = new Date(d * 864e5); return x.getUTCFullYear() * 12 + x.getUTCMonth(); };
+function weights2(k, c, t, i0, bm){ const n = c.length, e = new Array(n).fill(1), mon = t.map(monOf), newm = j => j === 0 || mon[j] !== mon[j - 1];
+  if (k === 'dca') { for (let j = 0; j < n; j++) e[j] = j < i0 ? 1 : Math.min(1, (mon[j] - mon[i0] + 1) / 24); return e; }
+  if (k === 'dip') { let lvl = 0.5; for (let j = 0; j < n; j++) { let hi = 0; for (let q = Math.max(0, j - 251); q <= j; q++) if (c[q] > hi) hi = c[q]; const dd = c[j] / hi - 1;
+      if (j < i0) { e[j] = 0.5; continue; } if (dd <= -0.2) lvl = Math.max(lvl, 1); else if (dd <= -0.1) lvl = Math.max(lvl, 0.75); else if (dd >= -0.005) lvl = 0.5; e[j] = lvl; } return e; }
+  if (k === 'season') return mon.map(m => { const x = ((m % 12) + 12) % 12; return x >= 10 || x <= 3 ? 1 : 0; });
+  if (k === 'sma10m') { const ma = sma(c, 210); let cur = 1; for (let j = 0; j < n; j++) { if (newm(j) && ma[j] != null) cur = c[j] > ma[j] ? 1 : 0; e[j] = cur; } return e; }
+  if (k === 'dualmom') { let cur = 1; for (let j = 0; j < n; j++) { if (newm(j) && j >= 252) { const r = c[j] / c[j - 252] - 1, rb = bm && bm[j] && bm[j - 252] ? bm[j] / bm[j - 252] - 1 : null; cur = r > 0 && (rb == null || r > rb) ? 1 : 0; } e[j] = cur; } return e; }
+  if (k === 'relstr') { if (!bm) return e; const rat = c.map((x, j) => bm[j] ? x / bm[j] : null); let s = 0, cnt = 0; const q = [];
+    for (let j = 0; j < n; j++) { q.push(rat[j]); if (rat[j] != null) { s += rat[j]; cnt++; } if (q.length > 200) { const o = q.shift(); if (o != null) { s -= o; cnt--; } }
+      const ma = q.length === 200 && cnt === 200 ? s / 200 : null; e[j] = ma == null || rat[j] == null ? 1 : rat[j] > ma ? 1 : 0; } return e; }
+  if (k === 'hi52') { const m = sma(c, 200); let st = 0; for (let j = 0; j < n; j++) { let hi = -Infinity; if (j >= 252) for (let q = j - 252; q < j; q++) if (c[q] > hi) hi = c[q];
+      if (j >= 252 && c[j] >= hi) st = 1; else if (st && m[j] != null && c[j] < m[j]) st = 0; e[j] = st; } return e; }
+  if (k === 'gcross') { const a = sma(c, 50), b = sma(c, 200); let st = 1; for (let j = 0; j < n; j++) { if (b[j] != null) { if (a[j] > b[j] * 1.02) st = 1; else if (a[j] < b[j] * 0.98) st = 0; } e[j] = st; } return e; }
+  if (k === 'pullback') { const m = sma(c, 200), m5 = sma(c, 5); let st = 0, held = 0; for (let j = 0; j < n; j++) { if (st) { held++; if (held >= 5 || c[j] > m5[j]) st = 0; }
+      else if (j >= 3 && m[j] != null && c[j] > m[j] && c[j] < c[j - 1] && c[j - 1] < c[j - 2] && c[j - 2] < c[j - 3]) { st = 1; held = 0; } e[j] = st; } return e; }
+  if (k === 'voltgt') { const lr = c.map((x, j) => j ? Math.log(x / c[j - 1]) : 0); for (let j = 21; j < n; j++) { let s = 0, q = 0; for (let i = j - 19; i <= j; i++) { s += lr[i]; q += lr[i] * lr[i]; }
+      const v = Math.sqrt(Math.max(0, q / 20 - (s / 20) ** 2)) * Math.sqrt(252) * 100; e[j] = Math.min(1, 15 / Math.max(1, v)); } return e; }
+  return e; }
+function weights(k, c, t, i0, bm){ if (D.strats[k] && !['hold', 'sma200', 'tilt', 'sma200t', 'trend3', 'mom12'].includes(k)) return weights2(k, c, t, i0 || 0, bm);
+  const n = c.length, e = new Array(n).fill(1); if (k === 'hold') return e; const m = sma(c, 200);
   if (k === 'sma200') return e.map((_, j) => m[j] == null ? 1 : c[j] > m[j] ? 1 : 0);
   if (k === 'tilt') return e.map((_, j) => m[j] == null ? 1 : c[j] > m[j] ? 1 : 0.6);
   if (k === 'sma200t') { let st = 1, lock = false, pk = c[0]; for (let j = 0; j < n; j++) { if (m[j] != null) { if (c[j] > m[j] && st === 0) { st = 1; lock = false; pk = c[j]; } else if (c[j] < m[j] && st === 1) st = 0; }
@@ -598,7 +727,7 @@ function weights(k, c, t){ const n = c.length, e = new Array(n).fill(1); if (k =
     for (let j = 0; j < n; j++) { if (b[j] == null || j < 20 || a[j - 20] == null) continue; let x = ((c[j] > a[j]) + (a[j] > a[j - 20]) + (c[j] > b[j])) / 3;
       if (j > 31) { let s = 0, q = 0; for (let i = j - 29; i <= j; i++) { s += lr[i]; q += lr[i] * lr[i]; } const v = Math.sqrt(Math.max(0, q / 30 - (s / 30) ** 2)) * Math.sqrt(252) * 100; x *= Math.min(1, 25 / Math.max(1, v)); }
       e[j] = x; } return e; }
-  if (k === 'mom12') { let cur = 1; for (let j = 0; j < n; j++) { if (j >= 252 && Math.floor(t[j] * 86400 / 2629800) !== Math.floor(t[j - 1] * 86400 / 2629800)) cur = c[j] > c[j - 252] ? 1 : 0; e[j] = cur; } return e; }
+  if (k === 'mom12') { let cur = 1; for (let j = 0; j < n; j++) { if (j >= 252 && monOf(t[j]) !== monOf(t[j - 1])) cur = c[j] > c[j - 252] ? 1 : 0; e[j] = cur; } return e; }
   return e; }
 const rfAt = d => { let v = 0; for (const [x, r] of D.rf) { if (x > d) break; v = r; } return Math.max(0, v); };
 function run(c, t, e, i0, tf, budget, log){ const n = c.length, RATE = D.tax.rate, FREE = D.tax.free, FEE = D.tax.fee; let cash = budget, lots = [], yG = 0, carry = 0, trades = 0, pk = budget, mdd = 0, yr = null;
@@ -631,14 +760,15 @@ function bmSeries(b, i0){ const t = CUR.t, c = CUR.c, n = t.length;
   const S = BMD && BMD[b]; if (!S) return null; const m = new Map(S.t.map((x, i) => [x, S.c[i]])); let last = null; const out = t.map(x => { if (m.has(x)) last = m.get(x); return last; });
   return out[i0] == null ? null : out; }
 function bmNetLive(b, i0, budget){ const t = CUR.t, n = t.length;
-  if (b === 'self') return run(CUR.c, t, CUR.W.hold || (CUR.W.hold = weights('hold', CUR.c, t)), i0, CUR.row.tf, budget).net;
+  if (b === 'self') return run(CUR.c, t, CUR.W.hold || (CUR.W.hold = weights('hold', CUR.c, t, 0, null)), i0, CUR.row.tf, budget).net;
   if (b === 'p8') { const m = 1.08 ** ((t[n - 1] - t[i0]) / 365.25); return budget * m - Math.max(0, budget * (m - 1) - D.tax.free) * D.tax.rate; }
   const S = BMD && BMD[b]; if (!S) return null; const a = S.t.findIndex(x => x >= t[i0]); if (a < 0 || S.t[a] - t[i0] > 10) return null;
   return run(S.c, S.t, new Array(S.c.length).fill(1), a, 0.7, budget).net; }
 function detHead(){ const r = CUR.row; const top = $('dtop'); if (!top) return;
   top.innerHTML = `<button class="ibtn" data-back="1">‹</button><div class="t"><b>${esc(r.n)}</b><small>${esc(r.sym)}${r.isin ? ' · ' + esc(r.isin) : ''}${r.wkn ? ' · WKN ' + esc(r.wkn) : ''}</small></div><button class="star${favs.has(r.id) ? ' on' : ''}" data-fav="${r.id}" style="font-size:24px">★</button>`; }
 function detRender(){ const r = CUR.row, t = CUR.t, c = CUR.c, n = t.length, i0 = startIdx(), budget = 10000;
-  ORDER.forEach(k => { if (!CUR.W[k]) CUR.W[k] = weights(k, c, t); });
+  if (!CUR.bma) { const S = BMD && BMD.msci; if (S) { const m = new Map(S.t.map((x, i) => [x, S.c[i]])); let last = 0; CUR.bma = t.map(x => { if (m.has(x)) last = m.get(x); return last; }); } else CUR.bma = null; }
+  ORDER.forEach(k => { if (START_DEP.has(k) || !CUR.W[k]) CUR.W[k] = weights(k, c, t, i0, CUR.bma); });
   const res = SLOTS.map(s => s.on ? run(c, t, CUR.W[s.k], i0, r.tf, budget, true) : null), bmN = bmNetLive(bmk, i0, budget), bmS = bmSeries(bmk, i0);
   const main = SLOTS.findIndex((s, q) => s.on && res[q] && s.k !== 'hold');
   $('det').innerHTML = `<div class="dtop" id="dtop"></div><div class="wrap">
@@ -688,7 +818,7 @@ function drawCharts(res, i0, bmS, main){ charts.forEach(ch => { try { ch.remove(
   setTimeout(labels, 60); }
 document.addEventListener('click', e => { const a = e.target.closest('[data-arr]'); if (a && CUR) { showArr = !showArr; store('arr', showArr ? '1' : '0'); detRender(); return; }
   const s = e.target.closest('[data-sl]'); if (s && CUR) { const q = +s.dataset.sl; SLOTS[q].on = !SLOTS[q].on; store('slots', JSON.stringify(SLOTS)); detRender(); return; }
-  if (e.target.closest('[data-sdef]') && CUR) { SLOTS = ORDER.slice(0, 5).map(k => ({k, on: true})); store('slots', JSON.stringify(SLOTS)); detRender(); } });
+  if (e.target.closest('[data-sdef]') && CUR) { SLOTS = DEF5.map(k => ({k, on: true})); store('slots', JSON.stringify(SLOTS)); detRender(); } });
 document.addEventListener('change', e => { const s = e.target.closest('[data-ssel]'); if (s && CUR) { SLOTS[+s.dataset.ssel] = {k: s.value, on: true}; store('slots', JSON.stringify(SLOTS)); detRender(); return; }
   const o = e.target.closest('[data-son]'); if (o && CUR) { SLOTS[+o.dataset.son].on = o.checked; store('slots', JSON.stringify(SLOTS)); detRender(); return; }
   if (e.target.id === 'cdate' && CUR) { const d = Date.parse(e.target.value); if (d) { CUSTOM = Math.floor(d / 864e5); detRender(); } } });
