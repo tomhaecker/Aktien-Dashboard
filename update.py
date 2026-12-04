@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 10 – 04.12.2026 20:20
-APP_VERSION = "10 (04.12.2026 20:20)"
+# Aktien-Dashboard – Version 11 – 04.12.2026 21:00
+APP_VERSION = "11 (04.12.2026 21:00)"
 import os, sys, json, time, math, re, datetime as dt
 import numpy as np
 import pandas as pd
@@ -1085,6 +1085,7 @@ def yf_fund(sym):
 
 
 FUNDLOG = []
+ADR = {"TSM": 5, "BABA": 8, "TM": 10, "SONY": 1, "HDB": 3, "INFY": 1}      # 1 ADR = so viele Originalaktien
 
 
 def load_fund(stocks):
@@ -1123,7 +1124,7 @@ def load_fund(stocks):
             if not f:
                 f = yf_fund(sym); time.sleep(0.3)
                 if f and f.get("cur") and f["cur"] != {"GBp": "GBP", "GBX": "GBP"}.get(cur, cur):
-                    log(f"{sym}: Kennzahlen in {f['cur']}, Kurs in {cur} – ausgelassen"); f = None
+                    f["fcur"] = f["cur"]; f["pcur"] = cur                       # wird mit dem Tages-Wechselkurs umgerechnet
         except Exception as e:
             log(f"{sym}: Kennzahlen fehlgeschlagen ({str(e)[:80]})")
         if f:
@@ -1590,7 +1591,26 @@ def main():
             mult = np.ones(len(t))
             for d, r in sp:
                 mult[t < int(d.timestamp() // 86400)] *= r
-            v = val_series(F[sym], t, craw * mult, craw)
+            fd = F[sym]
+            if fd.get("fcur") and fd.get("fcur") != {"GBp": "GBP", "GBX": "GBP"}.get(fd.get("pcur"), fd.get("pcur")):
+                # Gewinn je Aktie in die Handelswährung umrechnen (Tageskurs) und bei ADRs mit dem Verhältnis multiplizieren
+                def rate(c):                                            # Einheiten der Währung c je Euro, auf die Tage t gelegt
+                    if c == "EUR": return np.ones(len(t))
+                    q = fx({"GBp": "GBP", "GBX": "GBP"}.get(c, c)); q = q.reindex(q.index.union(s.index)).sort_index().ffill().reindex(s.index).values
+                    return q * (100 if c in ("GBp", "GBX") else 1)
+                conv = rate(fd["pcur"]) / rate(fd["fcur"]) * ADR.get(sym, 1)
+                ff = dict(fd)
+                for key in ("eps",):
+                    if fd.get(key):
+                        # Umrechnung zum Veröffentlichungstag: Wert × Kurs (Preiswährung je Berichtswährung)
+                        tt = np.array(t); out = []
+                        for a, val, e in fd[key]:
+                            i = int(np.clip(np.searchsorted(tt, a), 0, len(tt) - 1)); out.append((a, val * conv[i], e))
+                        ff[key] = out
+                v = val_series(ff, t, craw * mult, craw)
+                v["note"] = f"Gewinn in {fd['fcur']}, umgerechnet" + (f", ADR = {ADR[sym]} Aktien" if sym in ADR else "")
+            else:
+                v = val_series(fd, t, craw * mult, craw)
             v["conv"] = s.values / v["px"]; v["t"] = t; VS[sym] = v
             ix = np.searchsorted(t, calD, side="right") - 1
             take = lambda a: np.where(ix >= 0, a[np.clip(ix, 0, None)], np.nan)
@@ -1691,7 +1711,7 @@ def main():
                   "lo": sig(zl[-1]) if zl[-1] > 0 else None, "hi": sig(zh[-1]) if zh[-1] > 0 else None, "pelo": round(float(v["lo"][-1]), 1) if v["lo"][-1] > 0 else None,
                   "pehi": round(float(v["hi"][-1]), 1) if v["hi"][-1] > 0 else None, "q": None if ql != ql else int(ql), "ni": sig(float(v["ni"][-1])) if v["ni"][-1] == v["ni"][-1] else None,
                   "rg": round(rg, 1) if rg is not None and rg == rg else None, "de": round(float(v["li"][-1] / v["assets"][-1]) * 100) if v["assets"][-1] > 0 and v["li"][-1] == v["li"][-1] else None,
-                  "eps": sig(float(v["eps"][-1])) if v["eps"][-1] == v["eps"][-1] else None, "cur": F[sym].get("cur"),
+                  "eps": sig(float(v["eps"][-1])) if v["eps"][-1] == v["eps"][-1] else None, "cur": (F[sym].get("pcur") if v.get("note") else F[sym].get("cur")), "note": v.get("note"),
                   "since": int(t[np.flatnonzero(v["pe"] > 0)[0]]) if (v["pe"] > 0).any() else None}
         # Eintritte in Kauf- und Verkaufszone mit Ergebnis nach 1 und 3 Jahren
         if sym in VS:
@@ -1849,7 +1869,7 @@ if len(sys.argv) > 1 and sys.argv[1] == "--telegram":
     sys.exit(0)
 
 HTML = r'''<!DOCTYPE html>
-<html lang="de" data-theme="light"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<html lang="de" data-theme="light" data-app="ak"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Aktien Score</title><meta name="theme-color" content="#f6f7f9">
 <link rel="manifest" href="manifest.webmanifest"><link rel="icon" type="image/png" sizes="192x192" href="icon-192.png"><link rel="apple-touch-icon" href="icon-192.png">
 <style>
@@ -1925,6 +1945,11 @@ a{color:var(--acc)}
 .pform{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px}.pform input{width:100%;border:1px solid var(--line2);background:var(--card2);border-radius:12px;padding:10px;font-size:14px;outline:none}.pform input:focus{border-color:var(--acc)}
 .toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);z-index:50;background:var(--txt);color:var(--bg);padding:10px 16px;border-radius:12px;font-size:14px;font-weight:600}
 .pk{display:grid;grid-template-columns:44px 1fr;gap:12px;align-items:center;padding:12px 0;border-top:1px solid var(--line);cursor:pointer}.pk:first-of-type{border-top:0}.pk .n{width:44px;height:44px;border-radius:14px;background:var(--acc2);color:var(--acc);display:flex;align-items:center;justify-content:center;font-weight:800;font-size:18px}.pk b{display:block}.pk small{color:var(--mut);font-size:12.5px}
+/* v11: gemeinsame App-Leiste unten (Vermögen · Aktien · Krypto), Seiten-Menü direkt darüber */
+:root{--ab-bg:color-mix(in srgb,var(--card) 96%,transparent);--ab-line:var(--line);--ab-mut:var(--mut);--ab-acc:var(--acc)}
+nav#nav{bottom:calc(57px + env(safe-area-inset-bottom));padding:5px 6px;border-top:1px solid var(--line);background:color-mix(in srgb,var(--bg) 94%,transparent)}
+nav#nav button{font-size:10.5px;padding:3px 8px}nav#nav button svg{width:19px;height:19px}
+.wrap{padding-bottom:180px}.toast{bottom:150px}
 </style></head><body>
 <header><div class="hrow"><div class="brand"><img src="icon-192.png" alt=""><div><h1>Aktien Score</h1><div class="ver">Version __VER__ · <span id="upd"></span></div></div></div><button class="ibtn" id="theme" aria-label="Hell/Dunkel"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button></div></header>
 <div class="wrap" id="main"></div>
@@ -2155,7 +2180,7 @@ let vper = store('vper') || '1', vmode = store('vmode') || 'line', VAL = null;
 function fundHtml(r){ const f = r.f; if (!f) return `<div class="card note">Für diesen Wert gibt es keine kostenlosen Bewertungszahlen${r.art === 'A' ? ' (z. B. ADRs, deren Gewinne in anderer Währung berichtet werden)' : ''}.</div>`;
   const pos = f.pct == null ? null : Math.max(0, Math.min(100, f.pct)), zone = f.lo && r.p <= f.lo, dear = f.hi && r.p >= f.hi, dist = f.lo ? (f.lo / r.p - 1) * 100 : null, cur = f.cur || '';
   const ok = v => v == null ? '<span class="mut">unbekannt</span>' : v ? '<b class="up">✓</b>' : '<b class="dn">✗</b>', big = v => v == null ? '–' : Math.abs(v) >= 1e9 ? (v / 1e9).toLocaleString('de-DE', {maximumFractionDigits: 1}) + ' Mrd.' : Math.abs(v) >= 1e6 ? (v / 1e6).toLocaleString('de-DE', {maximumFractionDigits: 0}) + ' Mio.' : v.toLocaleString('de-DE');
-  return `<h2>Bewertung</h2><div class="card"><div class="ctl"><b>${zone ? '<span class="pill z" style="font-size:13px">In der Kaufzone</span>' : dear ? '<span class="pill r" style="font-size:13px">Teuer</span>' : '<span class="pill" style="font-size:13px">Normal bewertet</span>'}</b><small class="mut">Quelle: ${esc(f.src)}</small></div>
+  return `<h2>Bewertung</h2><div class="card"><div class="ctl"><b>${zone ? '<span class="pill z" style="font-size:13px">In der Kaufzone</span>' : dear ? '<span class="pill r" style="font-size:13px">Teuer</span>' : '<span class="pill" style="font-size:13px">Normal bewertet</span>'}</b><small class="mut">Quelle: ${esc(f.src)}${f.note ? ' · ' + esc(f.note) : ''}</small></div>
     <div class="grid" style="margin-top:12px"><div class="kv"><small>KGV heute</small><b>${f.pe == null ? '–' : f.pe.toLocaleString('de-DE')}</b></div><div class="kv"><small>Kaufzone bis</small><b class="up">${f.lo ? eur(f.lo) : '–'}</b></div>
       <div class="kv"><small>Abstand zur Kaufzone</small><b class="${zone ? 'up' : ''}">${zone ? 'erreicht' : dist == null ? '–' : pc1(dist)}</b></div><div class="kv"><small>Teuer ab</small><b class="dn">${f.hi ? eur(f.hi) : '–'}</b></div></div>
     ${pos != null ? `<div class="zbar"><i style="left:${pos}%"></i></div><div class="ctl note"><span>günstig</span><span>KGV billiger als in ${100 - pos} % der letzten 10 Jahre</span><span>teuer</span></div>` : ''}
@@ -2298,7 +2323,27 @@ document.addEventListener('click', e => { const g = s => e.target.closest(s);
   if ((b = g('.row[data-id]'))) { location.hash = 'v:' + b.dataset.id; return; } });
 window.addEventListener('hashchange', () => { const h = decodeURIComponent(location.hash.slice(1)); if (h.startsWith('st:')) openStrat(h.slice(3)); else if (h.startsWith('v:')) openVal(h.slice(2)); else if ($('ov').classList.contains('open')) closeOv(); });
 render(); strLoad().then(() => { if (tab === 'home') render(); }); if (location.hash.length > 1) window.dispatchEvent(new HashChangeEvent('hashchange'));
-</script></body></html>
+</script><!--APPBAR-->
+<style>
+.appbar{position:fixed;left:0;right:0;bottom:0;z-index:60;display:flex;justify-content:space-around;background:var(--ab-bg,rgba(255,255,255,.96));backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border-top:1px solid var(--ab-line,rgba(16,24,40,.08));padding:6px 8px calc(6px + env(safe-area-inset-bottom));font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+.appbar a{flex:1;display:flex;flex-direction:column;align-items:center;gap:2px;font-size:11px;font-weight:650;color:var(--ab-mut,#6b7280);text-decoration:none;padding:3px 0;border-radius:12px}
+.appbar a svg{width:21px;height:21px}.appbar a.on{color:var(--ab-acc,#0f9d8a)}
+.appbar a.on::after{content:'';width:18px;height:3px;border-radius:3px;background:var(--ab-acc,#0f9d8a);margin-top:1px}
+</style>
+<nav class="appbar" id="appbar">
+ <a data-app="hub" href="/"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h13a1 1 0 0 1 1 1v3"/><path d="M3 7v11a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-9a1 1 0 0 0-1-1H5a2 2 0 0 1-2-2z"/><circle cx="16.5" cy="14.5" r="1.3"/></svg>Vermögen</a>
+ <a data-app="ak" href="/Aktien-Dashboard/"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></svg>Aktien</a>
+ <a data-app="kr" href="/Krypto-Dashboard/"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.5 8h4a2 2 0 0 1 0 4h-4zm0 4h4.5a2 2 0 0 1 0 4H9.5zM9.5 6.5v11M12 6.5V8M12 16v1.5"/></svg>Krypto</a>
+</nav>
+<script>
+(function(){ try {
+  const me = document.documentElement.dataset.app || 'hub', P = JSON.parse(localStorage.getItem('hub_paths') || '{}');
+  if (me !== 'hub') { const here = location.pathname.replace(/[^/]*$/, ''); if (P[me] !== here) { P[me] = here; localStorage.setItem('hub_paths', JSON.stringify(P)); } }
+  document.querySelectorAll('#appbar a').forEach(a => { const k = a.dataset.app; if (k === me) a.classList.add('on'); if (P[k]) a.href = P[k]; if (k === 'hub') a.href = '/'; });
+} catch (e) {} })();
+</script>
+<!--/APPBAR-->
+</body></html>
 '''
 
 if __name__ == "__main__":
