@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 4 – 04.12.2026 16:12
-APP_VERSION = "4 (04.12.2026 16:12)"
+# Aktien-Dashboard – Version 5 – 04.12.2026 17:05
+APP_VERSION = "5 (04.12.2026 17:05)"
 import os, sys, json, time, math, re, datetime as dt
 import numpy as np
 import pandas as pd
@@ -244,7 +244,7 @@ YX = {}          # Eröffnung/Hoch/Tief/Schluss (nur Splits bereinigt) und Split
 
 def yahoo(sym):
     """Tagesschlusskurse (bereinigt um Splits und Dividenden) und Währung von Yahoo Finance."""
-    j = get(f"https://query1.finance.yahoo.com/v8/finance/chart/{sym}", {"range": "max", "interval": "1d", "events": "div,splits", "includeAdjustedClose": "true"})
+    j = get(f"https://query1.finance.yahoo.com/v8/finance/chart/{sym}", {"period1": 946684800, "period2": int(time.time()) + 86400, "interval": "1d", "events": "div,splits", "includeAdjustedClose": "true"})
     r = j["chart"]["result"][0]
     ts = r.get("timestamp") or []
     ind = r["indicators"]
@@ -255,6 +255,9 @@ def yahoo(sym):
     df = df[~df.index.duplicated(keep="last")]
     df = df[(df["adj"] > 0) & (df["c"] > 0)]
     s = df["adj"]
+    gran = (r.get("meta") or {}).get("dataGranularity")
+    if gran and gran != "1d":
+        raise RuntimeError(f"Yahoo liefert nur {gran}-Kurse")
     sp = []
     for v in ((r.get("events") or {}).get("splits") or {}).values():
         try:
@@ -763,6 +766,8 @@ def portfolio(P, cal, meta, rfd, i0, key, budget=10000.0, log_trades=False):
             return {"ALLW": st["lvl"]}
         return port_run(P, cal, keys, tf_of, rfd, i0, t, lambda j: True, budget, tol=0.05, log_trades=log_trades)
     yearly = lambda j: j == i0 or (j > 0 and cal[j].year != cal[j - 1].year)
+    if key in ("value", "revq") and len(FV) < 20:
+        return None
     if key in ("rev", "revq"):
         bysec = {}
         for k in stocks:
@@ -843,7 +848,14 @@ def portfolio(P, cal, meta, rfd, i0, key, budget=10000.0, log_trades=False):
 # ------------------------------------------------------------------ Fundamentaldaten (Version 4)
 # USA: SEC-Geschäftszahlen (XBRL, kostenlos, etwa ab 2009) – jede Zahl zählt erst ab dem Tag, an dem sie veröffentlicht wurde.
 # Übrige Länder: Yahoo-Kennzahlen der letzten Jahre (Veröffentlichung pauschal 60 bzw. 90 Tage nach Periodenende angenommen).
-SEC_UA = {"User-Agent": "Aktien-Dashboard research script (GitHub Actions) noreply@github.com", "Accept-Encoding": "gzip, deflate"}
+_own = (os.environ.get("GITHUB_REPOSITORY", "aktien-dashboard/x").split("/")[0] or "aktien-dashboard")
+SEC_UA = {"User-Agent": f"Aktien-Dashboard {_own} {_own}@users.noreply.github.com", "Accept-Encoding": "gzip, deflate", "Host": "data.sec.gov"}
+DIAG = {"sec": [], "yf": []}       # erste Fehlermeldungen je Quelle (für Paket 4)
+
+
+def diag(k, m):
+    if len(DIAG[k]) < 6:
+        DIAG[k].append(str(m)[:200])
 DAY0 = dt.date(1970, 1, 1)
 
 
@@ -865,16 +877,20 @@ def prev_site(name):
 
 
 def sec_get(url):
+    h = dict(SEC_UA); h["Host"] = url.split("/")[2]
     for i in range(3):
         try:
-            r = requests.get(url, headers=SEC_UA, timeout=25)
+            r = requests.get(url, headers=h, timeout=25)
             if r.status_code == 404:
                 return None
+            if r.status_code >= 400 and r.status_code != 429:
+                diag("sec", f"{url.split('/')[-1]}: HTTP {r.status_code} {r.text[:100]!r}"); return None
             if r.status_code == 429:
                 time.sleep(3 * (i + 1)); continue
             r.raise_for_status(); time.sleep(0.12)
             return r.json()
-        except Exception:
+        except Exception as e:
+            if i == 2: diag("sec", f"{url.split('/')[-1]}: {e}")
             time.sleep(1.5 * (i + 1))
     return None
 
@@ -948,9 +964,46 @@ YF_TYPES = ["quarterlyDilutedEPS", "annualDilutedEPS", "quarterlyTotalRevenue", 
             "annualTotalLiabilitiesNetMinorityInterest", "annualTotalAssets"]
 
 
+CRUMB = {}
+
+
+def yf_crumb():
+    """Yahoo verlangt teils ein Cookie + 'Crumb' – einmal holen und wiederverwenden."""
+    if "c" not in CRUMB:
+        CRUMB["c"] = None
+        try:
+            S.get("https://fc.yahoo.com", timeout=15)
+            c = S.get("https://query2.finance.yahoo.com/v1/test/getcrumb", timeout=15)
+            if c.status_code == 200 and c.text and "<" not in c.text:
+                CRUMB["c"] = c.text.strip()
+            else:
+                diag("yf", f"Crumb: HTTP {c.status_code} {c.text[:80]!r}")
+        except Exception as e:
+            diag("yf", f"Crumb: {e}")
+    return CRUMB["c"]
+
+
 def yf_fund(sym):
-    j = get(f"https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/{sym}",
-            {"symbol": sym, "type": ",".join(YF_TYPES), "period1": 1262304000, "period2": int(time.time())})
+    p = {"symbol": sym, "type": ",".join(YF_TYPES), "period1": 1262304000, "period2": int(time.time())}
+    j = None
+    for host, crumb in (("query2", False), ("query1", False), ("query2", True)):
+        q = dict(p)
+        if crumb:
+            c = yf_crumb()
+            if not c: break
+            q["crumb"] = c
+        try:
+            r = S.get(f"https://{host}.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/{sym}", params=q, timeout=25)
+            if r.status_code != 200:
+                diag("yf", f"{sym} {host}{' +crumb' if crumb else ''}: HTTP {r.status_code} {r.text[:80]!r}"); continue
+            j = r.json(); res = (j.get("timeseries") or {}).get("result") or []
+            if any(len(x) > 2 for x in res):
+                break
+            diag("yf", f"{sym} {host}{' +crumb' if crumb else ''}: leere Antwort ({len(res)} Teile)"); j = None
+        except Exception as e:
+            diag("yf", f"{sym} {host}: {e}")
+    if not j:
+        return None
     got, cur = {}, None
     for r in (j.get("timeseries") or {}).get("result") or []:
         ty = (r.get("meta") or {}).get("type", [None])[0]
@@ -994,6 +1047,7 @@ def load_fund(stocks):
         cikmap = {v["ticker"].upper(): int(v["cik_str"]) for v in j.values()}
     except Exception as e:
         log(f"SEC-Liste: {e}")
+    log(f"SEC-Liste: {len(cikmap)} Firmen")
     for sym, tile, cur in stocks:
         f = None
         try:
@@ -1009,6 +1063,10 @@ def load_fund(stocks):
             out[sym] = f
         else:
             log(f"{sym}: keine Kennzahlen")
+    log(f"Kennzahlen: {len(out)} von {len(stocks)} – SEC {sum(1 for v in out.values() if v.get('src') == 'SEC')}, Yahoo {sum(1 for v in out.values() if v.get('src') == 'Yahoo')}")
+    for k, L in DIAG.items():
+        for m in L:
+            log(f"Diagnose {k.upper()}: {m}")
     if not out and old.get("f"):
         return old["f"]
     return out
@@ -1409,7 +1467,7 @@ def main():
     names = {k: meta[k]["n"] for k in meta}
     payload = {"v": APP_VERSION, "updated": now.isoformat(timespec="seconds"), "rows": rows, "strats": STRATS, "pstrats": PSTRATS, "prules": PRULES, "names": names,
                "rf": rf, "rfsrc": rf_src, "infl": infl, "inflsrc": infl_src, "bmsrc": " → ".join(src), "repo": os.environ.get("GITHUB_REPOSITORY", ""),
-               "wish": winfo, "log": LOG[-150:], "lt": ltsum, "sectn": SECT_N, "nval": len(VS), "secs": round(time.time() - t0), "tax": {"rate": RATE, "free": FREE, "fee": FEE},
+               "wish": winfo, "log": [x for x in LOG if ": ok (" not in x and "fertig" not in x][:500] + LOG[-20:], "lt": ltsum, "sectn": SECT_N, "nval": len(VS), "secs": round(time.time() - t0), "tax": {"rate": RATE, "free": FREE, "fee": FEE},
                "sum": {k: {pk: {kk: vv for kk, vv in o.items() if kk not in ("c", "tl")} for pk, o in r.items()} for k, r in strat_out.items()}}
     html = HTML.replace("__DATA__", json.dumps(payload, separators=(",", ":"), ensure_ascii=False, default=jdef)).replace("__VER__", APP_VERSION)
     with open("site/index.html", "w", encoding="utf-8") as f:
