@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 9 – 04.12.2026 19:48
-APP_VERSION = "9 (04.12.2026 19:48)"
+# Aktien-Dashboard – Version 10 – 04.12.2026 20:20
+APP_VERSION = "10 (04.12.2026 20:20)"
 import os, sys, json, time, math, re, datetime as dt
 import numpy as np
 import pandas as pd
@@ -1186,7 +1186,7 @@ def val_series(f, t, raw_unsplit, raw_split):
     ok = ~np.isnan(pe)
     if ok.sum() > 250:
         w = pe[-2520:]; w = w[~np.isnan(w)]; h = np.clip(w, 0, 200)
-        last = pe[ok][-1]; pct_now = float((h < last).mean() * 100)
+        last = pe[ok][-1]; pct_now = float((h < last).mean() * 100) if len(h) else None
     else:
         pct_now = None
     return {"pe": pe, "eps": eps, "lo": lo, "hi": hi, "q": q, "ni": ni, "rev": rev, "rev_old": rev_old, "li": li, "assets": asst, "pct": pct_now, "px": px}
@@ -1441,9 +1441,23 @@ class TG:
             return self.info
         if not self.find_chat():
             return self.info
-        if self.st.get("ver") != APP_VERSION:          # neue Version online → Testnachricht mit Mustern
-            self.msgs.insert(0, f"🧪 TEST · {title} Version {APP_VERSION} ist online.\nSo sehen die Meldungen aus (Beispiele, keine echten Signale):\n\n" + "\n\n".join(samples))
+        if self.st.get("ver") != APP_VERSION:          # neue Version online → Bestätigung mit Mustern (wird erst nach dem Veröffentlichen gesendet)
+            self.msgs.insert(0, f"✅ Version online · {title} Version {APP_VERSION}\nSo sehen die Meldungen aus (Beispiele, keine echten Signale):\n\n" + "\n\n".join(samples))
             self.st["ver"] = APP_VERSION; self.st["hello"] = 1
+        # nicht sofort senden: erst der letzte Schritt der Steuerdatei schickt die Meldungen, wenn alles veröffentlicht ist
+        try:
+            with open("tg_out.json", "w", encoding="utf-8") as f:
+                json.dump({"chat": self.chat, "msgs": self.msgs[:8]}, f, ensure_ascii=False)
+        except Exception:
+            pass
+        try:
+            os.makedirs(os.path.join(self.outdir, "data"), exist_ok=True)
+            with open(os.path.join(self.outdir, "data", "tg.json"), "w") as f:
+                json.dump(self.st, f)
+        except Exception:
+            pass
+        return f"{len(self.msgs)} Meldung(en) vorbereitet – Versand nach dem Veröffentlichen"
+        self.msgs = []
         sent = 0
         for m in self.msgs[:8]:
             try:
@@ -1673,7 +1687,7 @@ def main():
             dj["z"] = z
             pe = v["pe"][-1]; ql = v["q"][-1]
             rg = (v["rev"][-1] / v["rev_old"][-1] - 1) * 100 if v["rev_old"][-1] > 0 else None
-            fs = {"pe": round(float(pe), 1) if pe > 0 else None, "pct": round(v["pct"]) if v["pct"] is not None else None, "src": F[sym].get("src"),
+            fs = {"pe": round(float(pe), 1) if pe > 0 else None, "pct": round(v["pct"]) if v["pct"] is not None and v["pct"] == v["pct"] else None, "src": F[sym].get("src"),
                   "lo": sig(zl[-1]) if zl[-1] > 0 else None, "hi": sig(zh[-1]) if zh[-1] > 0 else None, "pelo": round(float(v["lo"][-1]), 1) if v["lo"][-1] > 0 else None,
                   "pehi": round(float(v["hi"][-1]), 1) if v["hi"][-1] > 0 else None, "q": None if ql != ql else int(ql), "ni": sig(float(v["ni"][-1])) if v["ni"][-1] == v["ni"][-1] else None,
                   "rg": round(rg, 1) if rg is not None and rg == rg else None, "de": round(float(v["li"][-1] / v["assets"][-1]) * 100) if v["assets"][-1] > 0 and v["li"][-1] == v["li"][-1] else None,
@@ -1784,6 +1798,55 @@ def write_icons():
                    "icons": [{"src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"}, {"src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
                              {"src": "icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}]}, f, ensure_ascii=False)
 
+
+
+def tg_send(title):
+    """Letzter Schritt der Steuerdatei (läuft immer): bei Erfolg die gesammelten Meldungen senden, bei Fehler eine ❌ FEHLERMELDUNG."""
+    tok = os.environ.get("TELEGRAM_TOKEN", "").strip()
+    if not tok:
+        print("Telegram: kein Token"); return
+    try:
+        q = json.load(open("tg_out.json", encoding="utf-8"))
+    except Exception:
+        q = {}
+    chat = os.environ.get("TELEGRAM_CHAT", "").strip() or q.get("chat")
+    api = lambda m, **p: requests.post(f"https://api.telegram.org/bot{tok}/{m}", data=p, timeout=20).json()
+    if not chat:
+        try:
+            for u in reversed(api("getUpdates").get("result") or []):
+                c = ((u.get("message") or u.get("my_chat_member") or {}).get("chat") or {}).get("id")
+                if c: chat = str(c); break
+        except Exception:
+            pass
+    if not chat:
+        print("Telegram: Chat unbekannt"); return
+    steps = [("Daten laden und Seite bauen", os.environ.get("S_BUILD", "")), ("Seite hochladen", os.environ.get("S_UPLOAD", "")), ("Auf GitHub Pages veröffentlichen", os.environ.get("S_DEPLOY", ""))]
+    bad = [n for n, o in steps if o and o != "success"]
+    run_url = os.environ.get("RUN_URL", "")
+    if bad:
+        tail = ""
+        try:
+            lines = [l.rstrip() for l in open("build.log", encoding="utf-8", errors="replace").read().splitlines() if l.strip()]
+            tail = "\n".join(lines[-15:])[-1500:]
+        except Exception:
+            tail = "(kein Protokoll – Fehler vermutlich beim Hochladen/Veröffentlichen)"
+        msg = (f"❌ FEHLERMELDUNG\n{title} · Version {APP_VERSION}\nFehlgeschlagen: {bad[0]}" + (f" (danach übersprungen: {', '.join(bad[1:])})" if len(bad) > 1 else "")
+               + f"\n\nLetzte Zeilen:\n{tail}\n\nLauf: {run_url}\n→ Diese Nachricht einfach an Claude weiterleiten.")
+        r = api("sendMessage", chat_id=chat, text=msg[:4000], disable_web_page_preview="true")
+        print("Telegram Fehlermeldung:", r.get("ok"))
+        return
+    sent = 0
+    for m in (q.get("msgs") or [])[:8]:
+        try:
+            sent += 1 if api("sendMessage", chat_id=chat, text=m[:4000], disable_web_page_preview="true").get("ok") else 0
+        except Exception as e:
+            print("Telegram:", e)
+    print(f"Telegram: {sent} Meldung(en) gesendet")
+
+
+if len(sys.argv) > 1 and sys.argv[1] == "--telegram":
+    tg_send(sys.argv[2] if len(sys.argv) > 2 else "Dashboard")
+    sys.exit(0)
 
 HTML = r'''<!DOCTYPE html>
 <html lang="de" data-theme="light"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
