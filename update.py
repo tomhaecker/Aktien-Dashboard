@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 5 – 04.12.2026 17:05
-APP_VERSION = "5 (04.12.2026 17:05)"
+# Aktien-Dashboard – Version 6 – 04.12.2026 17:40
+APP_VERSION = "6 (04.12.2026 17:40)"
 import os, sys, json, time, math, re, datetime as dt
 import numpy as np
 import pandas as pd
@@ -60,7 +60,7 @@ UNIVERSE = [
  ("Fresenius", "DE0005785604", "578560", "FRE.DE", "A", 1, "eu"), ("Airbus", "NL0000235190", "938914", "AIR.DE", "A", 1, "eu"),
  ("ASML", "NL0010273215", "A1J4U4", "ASML.AS", "A", 1, "eu"), ("Novo Nordisk B", "DK0062498333", "A3EU6F", "NOVO-B.CO", "A", 1, "eu"),
  ("LVMH", "FR0000121014", "853292", "MC.PA", "A", 1, "eu"), ("Nestlé", "CH0038863350", "A0Q4DC", "NESN.SW", "A", 1, "eu"),
- ("Roche GS", "CH0012032048", "855167", "ROG.SW", "A", 1, "eu"), ("TotalEnergies", "FR0000120271", "850727", "TTE.PA", "A", 1, "eu"),
+ ("Roche GS", "CH0012032048", "855167", "ROG.SW|RO.SW|RHHBY", "A", 1, "eu"), ("TotalEnergies", "FR0000120271", "850727", "TTE.PA", "A", 1, "eu"),
  # ---- Asien und Schwellenländer
  ("iShares Core MSCI EM IMI", "IE00BKM4GZ66", "A111X9", "IS3N.DE", "E", 0.7, "asia"), ("Xtrackers MSCI Japan", "LU0274209740", "DBX0NH", "DBXJ.DE", "E", 0.7, "asia"),
  ("Xtrackers MSCI China", "LU0514695690", "DBX0NJ", "XCS6.DE", "E", 0.7, "asia"), ("iShares MSCI India", "IE00BZCQB185", "A2DPAM", "QDV5.DE", "E", 0.7, "asia"),
@@ -201,7 +201,7 @@ UNIVERSE = [
 ]
 
 # Sektor je Aktie (GICS): it Technologie, com Kommunikation, cd Zyklischer Konsum, st Basiskonsum, hc Gesundheit, fin Finanzen, en Energie, ind Industrie, ut Versorger, mat Grundstoffe, re Immobilien
-SECT = {'AAPL': 'it', 'MSFT': 'it', 'NVDA': 'it', 'ADBE': 'it', 'CRM': 'it', 'INTC': 'it', 'AMD': 'it', 'AVGO': 'it', 'ORCL': 'it', 'IBM': 'it', 'CSCO': 'it', 'QCOM': 'it', 'PLTR': 'it', 'SAP.DE': 'it', 'IFX.DE': 'it', 'ASML.AS': 'it', 'TSM': 'it', '1810.HK': 'it', 'GOOGL': 'com', 'META': 'com', 'DIS': 'com', 'NFLX': 'com', 'DTE.DE': 'com', '0700.HK': 'com', 'AMZN': 'cd', 'TSLA': 'cd', 'HD': 'cd', 'NKE': 'cd', 'MCD': 'cd', 'MBG.DE': 'cd', 'BMW.DE': 'cd', 'VOW3.DE': 'cd', 'ADS.DE': 'cd', 'CON.DE': 'cd', 'ZAL.DE': 'cd', 'MC.PA': 'cd', 'BABA': 'cd', 'TM': 'cd', 'SONY': 'cd', 'BRK-B': 'fin', 'JPM': 'fin', 'V': 'fin', 'MA': 'fin', 'ALV.DE': 'fin', 'MUV2.DE': 'fin', 'DBK.DE': 'fin', 'DB1.DE': 'fin', 'HNR1.DE': 'fin', 'CBK.DE': 'fin', 'BAC': 'fin', 'PAH3.DE': 'fin', 'JNJ': 'hc', 'UNH': 'hc', 'LLY': 'hc', 'ABBV': 'hc', 'PFE': 'hc', 'MRK': 'hc', 'BAYN.DE': 'hc', 'SHL.DE': 'hc', 'MRK.DE': 'hc', 'FRE.DE': 'hc', 'NOVO-B.CO': 'hc', 'ROG.SW': 'hc', 'PG': 'st', 'KO': 'st', 'PEP': 'st', 'WMT': 'st', 'COST': 'st', 'HEN3.DE': 'st', 'BEI.DE': 'st', 'NESN.SW': 'st', 'XOM': 'en', 'CVX': 'en', 'TTE.PA': 'en', 'BA': 'ind', 'SIE.DE': 'ind', 'DHL.DE': 'ind', 'ENR.DE': 'ind', 'MTX.DE': 'ind', 'RHM.DE': 'ind', 'DTG.DE': 'ind', 'AIR.DE': 'ind', 'BNR.DE': 'ind', 'RWE.DE': 'ut', 'EOAN.DE': 'ut', 'BAS.DE': 'mat', 'HEI.DE': 'mat', 'SY1.DE': 'mat', 'VNA.DE': 're', 'COP': 'en', 'SLB': 'en', 'EOG': 'en', 'OXY': 'en', 'PSX': 'en', 'MPC': 'en', 'SHEL.L': 'en', 'BP.L': 'en', 'ENI.MI': 'en', 'EQNR.OL': 'en', 'NEE': 'ut', 'DUK': 'ut', 'SO': 'ut', 'AEP': 'ut', 'D': 'ut', 'IBE.MC': 'ut', 'ENEL.MI': 'ut', 'ENGI.PA': 'ut', 'NG.L': 'ut', 'PLD': 're', 'AMT': 're', 'EQIX': 're', 'O': 're', 'SPG': 're', 'PSA': 're', 'WELL': 're', 'LEG.DE': 're', 'LIN': 'mat', 'SHW': 'mat', 'APD': 'mat', 'FCX': 'mat', 'NEM': 'mat', 'ECL': 'mat', 'AI.PA': 'mat', 'RIO.L': 'mat', 'HOLN.SW': 'mat', 'MO': 'st', 'PM': 'st', 'MDLZ': 'st', 'CL': 'st', 'KMB': 'st', 'GIS': 'st', 'ULVR.L': 'st', 'DGE.L': 'st', 'OR.PA': 'st', 'ABI.BR': 'st', 'BN.PA': 'st', 'CAT': 'ind', 'HON': 'ind', 'GE': 'ind', 'UNP': 'ind', 'UPS': 'ind', 'LMT': 'ind', 'RTX': 'ind', 'DE': 'ind', 'MMM': 'ind', 'SU.PA': 'ind', 'DG.PA': 'ind', 'SAF.PA': 'ind', 'ABBN.SW': 'ind', 'LOW': 'cd', 'SBUX': 'cd', 'BKNG': 'cd', 'TJX': 'cd', 'GM': 'cd', 'F': 'cd', 'RACE.MI': 'cd', 'RMS.PA': 'cd', 'ITX.MC': 'cd', 'PUM.DE': 'cd', 'WFC': 'fin', 'GS': 'fin', 'MS': 'fin', 'C': 'fin', 'AXP': 'fin', 'BLK': 'fin', 'SCHW': 'fin', 'HSBA.L': 'fin', 'BNP.PA': 'fin', 'SAN.MC': 'fin', 'CS.PA': 'fin', 'UBSG.SW': 'fin', 'INGA.AS': 'fin', 'TMO': 'hc', 'ABT': 'hc', 'MDT': 'hc', 'AMGN': 'hc', 'BMY': 'hc', 'GILD': 'hc', 'ISRG': 'hc', 'DHR': 'hc', 'CVS': 'hc', 'AZN.L': 'hc', 'NOVN.SW': 'hc', 'SAN.PA': 'hc', 'SRT3.DE': 'hc', 'TXN': 'it', 'MU': 'it', 'ACN': 'it', 'NOW': 'it', 'INTU': 'it', 'AMAT': 'it', 'LRCX': 'it', 'DSY.PA': 'it', 'STMPA.PA': 'it', 'T': 'com', 'VZ': 'com', 'CMCSA': 'com', 'TMUS': 'com', 'VOD.L': 'com', 'ORA.PA': 'com', 'INFY': 'it', 'HDB': 'fin', '1211.HK': 'cd'}
+SECT = {'AAPL': 'it', 'MSFT': 'it', 'NVDA': 'it', 'ADBE': 'it', 'CRM': 'it', 'INTC': 'it', 'AMD': 'it', 'AVGO': 'it', 'ORCL': 'it', 'IBM': 'it', 'CSCO': 'it', 'QCOM': 'it', 'PLTR': 'it', 'SAP.DE': 'it', 'IFX.DE': 'it', 'ASML.AS': 'it', 'TSM': 'it', '1810.HK': 'it', 'GOOGL': 'com', 'META': 'com', 'DIS': 'com', 'NFLX': 'com', 'DTE.DE': 'com', '0700.HK': 'com', 'AMZN': 'cd', 'TSLA': 'cd', 'HD': 'cd', 'NKE': 'cd', 'MCD': 'cd', 'MBG.DE': 'cd', 'BMW.DE': 'cd', 'VOW3.DE': 'cd', 'ADS.DE': 'cd', 'CON.DE': 'cd', 'ZAL.DE': 'cd', 'MC.PA': 'cd', 'BABA': 'cd', 'TM': 'cd', 'SONY': 'cd', 'BRK-B': 'fin', 'JPM': 'fin', 'V': 'fin', 'MA': 'fin', 'ALV.DE': 'fin', 'MUV2.DE': 'fin', 'DBK.DE': 'fin', 'DB1.DE': 'fin', 'HNR1.DE': 'fin', 'CBK.DE': 'fin', 'BAC': 'fin', 'PAH3.DE': 'fin', 'JNJ': 'hc', 'UNH': 'hc', 'LLY': 'hc', 'ABBV': 'hc', 'PFE': 'hc', 'MRK': 'hc', 'BAYN.DE': 'hc', 'SHL.DE': 'hc', 'MRK.DE': 'hc', 'FRE.DE': 'hc', 'NOVO-B.CO': 'hc', 'ROG.SW': 'hc', 'RO.SW': 'hc', 'RHHBY': 'hc', 'PG': 'st', 'KO': 'st', 'PEP': 'st', 'WMT': 'st', 'COST': 'st', 'HEN3.DE': 'st', 'BEI.DE': 'st', 'NESN.SW': 'st', 'XOM': 'en', 'CVX': 'en', 'TTE.PA': 'en', 'BA': 'ind', 'SIE.DE': 'ind', 'DHL.DE': 'ind', 'ENR.DE': 'ind', 'MTX.DE': 'ind', 'RHM.DE': 'ind', 'DTG.DE': 'ind', 'AIR.DE': 'ind', 'BNR.DE': 'ind', 'RWE.DE': 'ut', 'EOAN.DE': 'ut', 'BAS.DE': 'mat', 'HEI.DE': 'mat', 'SY1.DE': 'mat', 'VNA.DE': 're', 'COP': 'en', 'SLB': 'en', 'EOG': 'en', 'OXY': 'en', 'PSX': 'en', 'MPC': 'en', 'SHEL.L': 'en', 'BP.L': 'en', 'ENI.MI': 'en', 'EQNR.OL': 'en', 'NEE': 'ut', 'DUK': 'ut', 'SO': 'ut', 'AEP': 'ut', 'D': 'ut', 'IBE.MC': 'ut', 'ENEL.MI': 'ut', 'ENGI.PA': 'ut', 'NG.L': 'ut', 'PLD': 're', 'AMT': 're', 'EQIX': 're', 'O': 're', 'SPG': 're', 'PSA': 're', 'WELL': 're', 'LEG.DE': 're', 'LIN': 'mat', 'SHW': 'mat', 'APD': 'mat', 'FCX': 'mat', 'NEM': 'mat', 'ECL': 'mat', 'AI.PA': 'mat', 'RIO.L': 'mat', 'HOLN.SW': 'mat', 'MO': 'st', 'PM': 'st', 'MDLZ': 'st', 'CL': 'st', 'KMB': 'st', 'GIS': 'st', 'ULVR.L': 'st', 'DGE.L': 'st', 'OR.PA': 'st', 'ABI.BR': 'st', 'BN.PA': 'st', 'CAT': 'ind', 'HON': 'ind', 'GE': 'ind', 'UNP': 'ind', 'UPS': 'ind', 'LMT': 'ind', 'RTX': 'ind', 'DE': 'ind', 'MMM': 'ind', 'SU.PA': 'ind', 'DG.PA': 'ind', 'SAF.PA': 'ind', 'ABBN.SW': 'ind', 'LOW': 'cd', 'SBUX': 'cd', 'BKNG': 'cd', 'TJX': 'cd', 'GM': 'cd', 'F': 'cd', 'RACE.MI': 'cd', 'RMS.PA': 'cd', 'ITX.MC': 'cd', 'PUM.DE': 'cd', 'WFC': 'fin', 'GS': 'fin', 'MS': 'fin', 'C': 'fin', 'AXP': 'fin', 'BLK': 'fin', 'SCHW': 'fin', 'HSBA.L': 'fin', 'BNP.PA': 'fin', 'SAN.MC': 'fin', 'CS.PA': 'fin', 'UBSG.SW': 'fin', 'INGA.AS': 'fin', 'TMO': 'hc', 'ABT': 'hc', 'MDT': 'hc', 'AMGN': 'hc', 'BMY': 'hc', 'GILD': 'hc', 'ISRG': 'hc', 'DHR': 'hc', 'CVS': 'hc', 'AZN.L': 'hc', 'NOVN.SW': 'hc', 'SAN.PA': 'hc', 'SRT3.DE': 'hc', 'TXN': 'it', 'MU': 'it', 'ACN': 'it', 'NOW': 'it', 'INTU': 'it', 'AMAT': 'it', 'LRCX': 'it', 'DSY.PA': 'it', 'STMPA.PA': 'it', 'T': 'com', 'VZ': 'com', 'CMCSA': 'com', 'TMUS': 'com', 'VOD.L': 'com', 'ORA.PA': 'com', 'INFY': 'it', 'HDB': 'fin', '1211.HK': 'cd'}
 SECT_N = {"it": "Technologie", "com": "Kommunikation", "cd": "Zyklischer Konsum", "st": "Basiskonsum", "hc": "Gesundheit", "fin": "Finanzen", "en": "Energie",
           "ind": "Industrie", "ut": "Versorger", "mat": "Grundstoffe", "re": "Immobilien"}
 SECT_ETF = {"XDWT.DE": "it", "XDWH.DE": "hc", "XDWF.DE": "fin", "XDW0.DE": "en", "XDWI.DE": "ind", "XDWS.DE": "st", "XDWC.DE": "cd", "XDWU.DE": "ut", "XDWM.DE": "mat", "XWTS.DE": "com", "IQQ6.DE": "re"}
@@ -849,12 +849,13 @@ def portfolio(P, cal, meta, rfd, i0, key, budget=10000.0, log_trades=False):
 # USA: SEC-Geschäftszahlen (XBRL, kostenlos, etwa ab 2009) – jede Zahl zählt erst ab dem Tag, an dem sie veröffentlicht wurde.
 # Übrige Länder: Yahoo-Kennzahlen der letzten Jahre (Veröffentlichung pauschal 60 bzw. 90 Tage nach Periodenende angenommen).
 _own = (os.environ.get("GITHUB_REPOSITORY", "aktien-dashboard/x").split("/")[0] or "aktien-dashboard")
-SEC_UA = {"User-Agent": f"Aktien-Dashboard {_own} {_own}@users.noreply.github.com", "Accept-Encoding": "gzip, deflate", "Host": "data.sec.gov"}
+_mail = os.environ.get("SEC_EMAIL", "").strip() or f"{_own}@users.noreply.github.com"
+SEC_UA = {"User-Agent": f"Aktien-Dashboard {_mail}", "Accept-Encoding": "gzip, deflate", "Host": "data.sec.gov"}
 DIAG = {"sec": [], "yf": []}       # erste Fehlermeldungen je Quelle (für Paket 4)
 
 
 def diag(k, m):
-    if len(DIAG[k]) < 6:
+    if len(DIAG[k]) < 12:
         DIAG[k].append(str(m)[:200])
 DAY0 = dt.date(1970, 1, 1)
 
@@ -960,7 +961,7 @@ def sec_fund(cikmap, sym):
     return res if "eps" in res else None
 
 
-YF_TYPES = ["quarterlyDilutedEPS", "annualDilutedEPS", "quarterlyTotalRevenue", "annualTotalRevenue", "quarterlyNetIncome", "annualNetIncome",
+YF_TYPES = ["quarterlyDilutedEPS", "annualDilutedEPS", "quarterlyBasicEPS", "annualBasicEPS", "annualDilutedAverageShares", "annualBasicAverageShares", "quarterlyDilutedAverageShares", "quarterlyTotalRevenue", "annualTotalRevenue", "quarterlyNetIncome", "annualNetIncome",
             "annualTotalLiabilitiesNetMinorityInterest", "annualTotalAssets"]
 
 
@@ -1012,15 +1013,24 @@ def yf_fund(sym):
             got[ty] = [(dnum(p["asOfDate"]), float(p["reportedValue"]["raw"])) for p in pts]
             cur = cur or pts[-1].get("currencyCode")
     if not got:
-        return None
+        diag("yf", f"{sym}: Antwort ohne Werte"); return None
     res = {"src": "Yahoo", "cur": cur}
     for key, qn, an in (("eps", "quarterlyDilutedEPS", "annualDilutedEPS"), ("rev", "quarterlyTotalRevenue", "annualTotalRevenue"), ("ni", "quarterlyNetIncome", "annualNetIncome")):
         rows = [(e - 91, e, v, e + 60) for e, v in got.get(qn, [])] + [(e - 365, e, v, e + 90) for e, v in got.get(an, [])]
         if rows:
             res[key] = ttm_from_facts(rows)
+    if not res.get("eps"):                       # Ersatz 1: einfacher Gewinn je Aktie
+        rows = [(e - 91, e, v, e + 60) for e, v in got.get("quarterlyBasicEPS", [])] + [(e - 365, e, v, e + 90) for e, v in got.get("annualBasicEPS", [])]
+        if rows: res["eps"] = ttm_from_facts(rows)
+    if not res.get("eps") and got.get("annualNetIncome"):      # Ersatz 2: Gewinn ÷ Aktienzahl
+        sh = dict(got.get("annualDilutedAverageShares") or got.get("annualBasicAverageShares") or [])
+        rows = [(e - 365, e, v / sh[e], e + 90) for e, v in got["annualNetIncome"] if sh.get(e)]
+        if rows: res["eps"] = ttm_from_facts(rows)
     for key, an in (("liab", "annualTotalLiabilitiesNetMinorityInterest"), ("assets", "annualTotalAssets")):
         if got.get(an):
             res[key] = sorted((e + 90, v, e) for e, v in got[an])
+    if not res.get("eps"):
+        diag("yf", f"{sym}: kein Gewinn je Aktie – geliefert: {', '.join(sorted(got)) or 'nichts'}")
     return res if res.get("eps") else None
 
 
@@ -1112,7 +1122,7 @@ def val_series(f, t, raw_unsplit, raw_split):
     for j in range(n):
         if newm[j]:
             h = pe[:j + 1]; h = h[~np.isnan(h)]
-            if len(h) >= 500:                       # mind. ~2 Jahre KGV-Historie
+            if len(h) >= 60:                        # so früh wie möglich (anfangs wenige Vergleichswerte)
                 h = np.clip(h, 0, 200); cur_lo, cur_hi = np.percentile(h, 20), np.percentile(h, 80)
         lo[j], hi[j] = cur_lo, cur_hi
     ok = ~np.isnan(pe)
@@ -1307,7 +1317,15 @@ def main():
     S, meta, rows, ok = {}, {}, [], 0
     for (nm, isin, wkn, sym, art, tf, tile) in allv:
         try:
-            s, cur, yn = prices(sym); s = to_eur(s, cur)
+            alts = sym.split("|"); last = None
+            for a in alts:
+                try:
+                    s, cur, yn = prices(a); sym = a; break
+                except Exception as e:
+                    last = e
+            else:
+                sym = alts[0]; raise last
+            s = to_eur(s, cur)
             if len(s) < 120:
                 raise RuntimeError("zu wenige Kurse")
             if art == "A" and YMETA.get(sym) == "ETF":
@@ -1421,6 +1439,50 @@ def main():
                   "rg": round(rg, 1) if rg is not None and rg == rg else None, "de": round(float(v["li"][-1] / v["assets"][-1]) * 100) if v["assets"][-1] > 0 and v["li"][-1] == v["li"][-1] else None,
                   "eps": sig(float(v["eps"][-1])) if v["eps"][-1] == v["eps"][-1] else None, "cur": F[sym].get("cur"),
                   "since": int(t[np.flatnonzero(v["pe"] > 0)[0]]) if (v["pe"] > 0).any() else None}
+        # Eintritte in Kauf- und Verkaufszone mit Ergebnis nach 1 und 3 Jahren
+        if sym in VS:
+            ev = []; st = {}
+            for kind, zz, inside in (("b", zl, lambda j: c[j] <= zl[j]), ("s", zh, lambda j: c[j] >= zh[j])):
+                last_in = -999; was = False; R1 = []; R3 = []
+                for j in range(1, len(c)):
+                    if not (zz[j] > 0): was = False; continue
+                    now_in = inside(j)
+                    if now_in and not was and j - last_in > 20:
+                        r1 = (c[j + 252] / c[j] - 1) * 100 if j + 252 < len(c) else None; r3 = (c[j + 756] / c[j] - 1) * 100 if j + 756 < len(c) else None
+                        ev.append([int(t[j]), kind, sig(c[j]), None if r1 is None else round(r1, 1), None if r3 is None else round(r3, 1)])
+                        if r1 is not None: R1.append(r1)
+                        if r3 is not None: R3.append(r3)
+                    if now_in: last_in = j
+                    was = now_in
+                st[kind] = {"n": sum(1 for e in ev if e[1] == kind), "r1": round(float(np.mean(R1)), 1) if R1 else None, "r3": round(float(np.mean(R3)), 1) if R3 else None,
+                            "h1": round(sum(1 for x in R1 if x > 0) / len(R1) * 100) if R1 else None, "n1": len(R1)}
+            dj["ev"] = sorted(ev); fs["ev"] = st
+        # Ampel: Kaufen / Halten / Verkaufen
+        m200 = pd.Series(c).rolling(200).mean().values[-1] if len(c) >= 200 else None
+        sc, why = 0, []
+        if m200:
+            if c[-1] > m200: sc += 1; why.append("Aufwärtstrend: über der 200-Tage-Linie")
+            else: sc -= 1; why.append("Abwärtstrend: unter der 200-Tage-Linie")
+        if m["art"] == "A" and fs:
+            if fs["lo"] and c[-1] <= fs["lo"]: sc += 2; why.insert(0, "in der Kaufzone (günstig bewertet)")
+            elif fs["lo"] and c[-1] <= fs["lo"] * 1.1: sc += 1; why.insert(0, "nahe der Kaufzone")
+            elif fs["hi"] and c[-1] >= fs["hi"]: sc -= 2; why.insert(0, "in der Verkaufszone (teuer bewertet)")
+            else: why.insert(0, "normal bewertet")
+            if fs["q"] == 0: sc -= 1; why.append("Qualitäts-Check nicht bestanden")
+            elif fs["q"] == 1: why.append("Qualitäts-Check bestanden")
+            sg = "kaufen" if sc >= 2 else "verkaufen" if sc <= -2 else "halten"
+        elif m["art"] != "A":
+            _ss = pd.Series(c, index=s.index); mt = _ss.groupby(s.index.year * 12 + s.index.month).last(); why = []
+            if len(mt) >= 11:
+                ma10 = mt.iloc[-11:-1].mean(); above = mt.iloc[-1] > ma10; was = mt.iloc[-2] > mt.iloc[-12:-2].mean()
+                sg = ("kaufen" if not was else "halten") if above else "verkaufen"
+                why.append(("über" if above else "unter") + " der 10-Monats-Linie (Crash-Schutz-Regel)")
+                if above and not was: why.append("gerade wieder darüber gestiegen")
+            else:
+                sg = "halten"; why.append("zu wenig Historie")
+        else:
+            sg = "halten" if sc >= 0 else "verkaufen"; why.append("keine Bewertungszahlen – nur Trend")
+        sigo = {"a": sg, "w": why}
         with open(f"site/data/{fid}.json", "w") as f:
             json.dump(dj, f, separators=(",", ":"))
         ch = {}
@@ -1444,7 +1506,7 @@ def main():
                 arch[pk] = {"s": int(t[i0]), "b": round(bnet, 4) if bnet else None, "st": st}
         rows.append({"id": fid, "n": m["n"], "isin": m["isin"], "wkn": m["wkn"], "sym": sym, "art": m["art"], "tf": m["tf"], "tile": m["tile"], "cur": m["cur"],
                      "p": sig(c[-1]), "ch": round((c[-1] / c[-2] - 1) * 100, 2), "d": int(t[-1]), "first": int(t[0]), "chg": ch, "arch": arch,
-                     "sec": SECT.get(sym) or SECT_ETF.get(sym), "f": fs})
+                     "sec": SECT.get(sym) or SECT_ETF.get(sym), "f": fs, "sig": sigo})
     try:
         LT = longterm()
     except Exception as e:
@@ -1467,7 +1529,7 @@ def main():
     names = {k: meta[k]["n"] for k in meta}
     payload = {"v": APP_VERSION, "updated": now.isoformat(timespec="seconds"), "rows": rows, "strats": STRATS, "pstrats": PSTRATS, "prules": PRULES, "names": names,
                "rf": rf, "rfsrc": rf_src, "infl": infl, "inflsrc": infl_src, "bmsrc": " → ".join(src), "repo": os.environ.get("GITHUB_REPOSITORY", ""),
-               "wish": winfo, "log": [x for x in LOG if ": ok (" not in x and "fertig" not in x][:500] + LOG[-20:], "lt": ltsum, "sectn": SECT_N, "nval": len(VS), "secs": round(time.time() - t0), "tax": {"rate": RATE, "free": FREE, "fee": FEE},
+               "wish": winfo, "log": [x for x in LOG if ": ok (" not in x and "fertig" not in x][:500], "lt": ltsum, "sectn": SECT_N, "nval": len(VS), "secs": round(time.time() - t0), "tax": {"rate": RATE, "free": FREE, "fee": FEE},
                "sum": {k: {pk: {kk: vv for kk, vv in o.items() if kk not in ("c", "tl")} for pk, o in r.items()} for k, r in strat_out.items()}}
     html = HTML.replace("__DATA__", json.dumps(payload, separators=(",", ":"), ensure_ascii=False, default=jdef)).replace("__VER__", APP_VERSION)
     with open("site/index.html", "w", encoding="utf-8") as f:
@@ -1552,6 +1614,9 @@ a{color:var(--acc)}
 .pill.z{background:color-mix(in srgb,var(--up) 15%,transparent);color:var(--up)}.pill.r{background:color-mix(in srgb,var(--dn) 13%,transparent);color:var(--dn)}
 .ql{display:flex;justify-content:space-between;padding:7px 0;border-bottom:1px solid var(--line);font-size:14px}.ql:last-child{border-bottom:0}
 .zbar{position:relative;height:10px;border-radius:9px;background:linear-gradient(90deg,var(--up) 0 20%,var(--card2) 20% 80%,var(--dn) 80% 100%);margin:12px 0 4px;opacity:.85}.zbar i{position:absolute;top:-4px;width:4px;height:18px;border-radius:3px;background:var(--txt);transform:translateX(-50%)}
+.why{margin:10px 0 0;padding-left:18px;font-size:14px;line-height:1.6}
+.pform{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px}.pform input{width:100%;border:1px solid var(--line2);background:var(--card2);border-radius:12px;padding:10px;font-size:14px;outline:none}.pform input:focus{border-color:var(--acc)}
+.toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);z-index:50;background:var(--txt);color:var(--bg);padding:10px 16px;border-radius:12px;font-size:14px;font-weight:600}
 .pk{display:grid;grid-template-columns:44px 1fr;gap:12px;align-items:center;padding:12px 0;border-top:1px solid var(--line);cursor:pointer}.pk:first-of-type{border-top:0}.pk .n{width:44px;height:44px;border-radius:14px;background:var(--acc2);color:var(--acc);display:flex;align-items:center;justify-content:center;font-weight:800;font-size:18px}.pk b{display:block}.pk small{color:var(--mut);font-size:12.5px}
 </style></head><body>
 <header><div class="hrow"><div class="brand"><img src="icon-192.png" alt=""><div><h1>Aktien Score</h1><div class="ver">Version __VER__ · <span id="upd"></span></div></div></div><button class="ibtn" id="theme" aria-label="Hell/Dunkel">◐</button></div></header>
@@ -1607,7 +1672,7 @@ function lineChart(el, series, opts){ const L = window.LightweightCharts; if (!L
   if (opts && opts.pre) opts.pre(ch);
   series.forEach((s, i) => { const o = {lineWidth: s.w || 2, priceLineVisible: false, lastValueVisible: i === 0, crosshairMarkerVisible: i === 0};
     const x = i === 0 ? ch.addAreaSeries(Object.assign(o, {lineColor: s.col, topColor: s.col + '33', bottomColor: s.col + '00'})) : ch.addLineSeries(Object.assign(o, {color: s.col, lineStyle: s.dash ? 2 : 0}));
-    x.setData(s.d.map(([d, v]) => ({time: d * 86400, value: v}))); });
+    x.setData(s.d.map(([d, v]) => ({time: d * 86400, value: v}))); if (i === 0) ch._main = x; });
   ch.timeScale().fitContent(); charts.push(ch); if (series[0] && !opts?.noMeasure) attachMeasure(el, ch, series[0].d); return ch; }
 // ---------- Messen wie bei Scalable: ein Finger = Kurs und Datum, zwei Finger (oder Maus ziehen) = Veränderung zwischen zwei Punkten
 function attachMeasure(el, ch, data){ if (!data || data.length < 2) return; const T = data.map(x => x[0]);
@@ -1642,7 +1707,7 @@ function homeHtml(){ const R = scoreRows(per), B = sumOf('allw', per), C = sumOf
     <h2>Welche Strategie läuft am besten?</h2><div class="card">${R.map((r, i) => `<div class="rk" data-st="${r.k}"><span class="pos">${i + 1}</span><span class="nm"><b>${esc(PS[r.k])}${i === 0 ? '<span class="tag">Empfehlung</span>' : ''}</b><small><span class="${cls(r.vs)}">${pc(r.vs)}</span> gegen All-World · Rückgang ${pc(r.mdd)} · ${r.ro[0]}/${r.ro[1]} Jahresfenster vorn</small></span><span class="bar"><em style="width:${Math.round(r.sc * 100)}%"></em></span><b>${Math.round(r.sc * 100)}</b></div>`).join('')}
       <div class="ref"><span>All-World halten</span><b>${eur(B.net * endF)}</b></div><div class="ref"><span>Nur Tagesgeld</span><b>${eur(C ? C.net * endF : null)}</b></div>
       <p class="note">Gesamtnote 0–100 aus drei gleich gewichteten Teilen: Vorsprung gegen den All-World-ETF, größter Rückgang und wie oft die Strategie in einem beliebigen Jahr vorn lag. Alles nach Abgeltungsteuer, Gebühren und mit Zins aufs Bargeld. Die Aktienauswahl besteht aus heutigen Großkonzernen – frühere Absteiger fehlen, das schönt Aktien-Strategien etwas.</p></div>
-    ${favHtml()}`; }
+    ${homePos()}${favHtml()}`; }
 async function homeChart(){ await strLoad(); const R = scoreRows(per); if (!R.length) return; lineChart($('hc'), [{col: ACC(), d: curveOf(R[0].k, per)}, {col: GREY, d: curveOf('allw', per), w: 1.5}, {col: GREY, d: curveOf('cash', per), w: 1, dash: 1}]); }
 function favHtml(){ const L = D.rows.filter(r => favs.has(r.id)); return L.length ? `<h2>Favoriten</h2><div class="card" style="padding:4px 12px">${L.map(rowHtml).join('')}</div>` : ''; }
 function rowHtml(r){ return `<div class="row" data-id="${r.id}"><button class="star${favs.has(r.id) ? ' on' : ''}" data-fav="${r.id}" aria-label="Favorit">★</button><div class="nm"><b>${esc(r.n)}</b><small>${esc(r.sym)}${r.art !== 'A' ? ' · <span class="pill">' + (r.art === 'G' ? 'ETC' : 'ETF · Sparplan möglich') + '</span>' : ''}${inZone(r) ? ' · <span class="pill z">Kaufzone</span>' : r.f && r.f.hi && r.p >= r.f.hi ? ' · <span class="pill r">teuer</span>' : ''}</small></div><div class="rt"><b>${eur(r.p)}</b><small class="${cls(r.ch)}">${pc1(r.ch)}</small></div></div>`; }
@@ -1746,7 +1811,8 @@ function fundHtml(r){ const f = r.f; if (!f) return `<div class="card note">Für
     <div class="grid" style="margin-top:12px"><div class="kv"><small>KGV heute</small><b>${f.pe == null ? '–' : f.pe.toLocaleString('de-DE')}</b></div><div class="kv"><small>Kaufzone bis</small><b class="up">${f.lo ? eur(f.lo) : '–'}</b></div>
       <div class="kv"><small>Abstand zur Kaufzone</small><b class="${zone ? 'up' : ''}">${zone ? 'erreicht' : dist == null ? '–' : pc1(dist)}</b></div><div class="kv"><small>Teuer ab</small><b class="dn">${f.hi ? eur(f.hi) : '–'}</b></div></div>
     ${pos != null ? `<div class="zbar"><i style="left:${pos}%"></i></div><div class="ctl note"><span>günstig</span><span>KGV billiger als in ${100 - pos} % der Zeit seit ${f.since ? new Date(f.since * 864e5).getFullYear() : ''}</span><span>teuer</span></div>` : ''}
-    <p class="note">Kaufzone = Kurs, bei dem das KGV (Kurs ÷ Gewinn der letzten 12 Monate) so niedrig ist wie in den günstigsten 20 % der eigenen Vergangenheit${f.pelo ? ' (KGV ' + f.pelo.toLocaleString('de-DE') + ')' : ''}; teuer = teuerste 20 %${f.pehi ? ' (KGV ' + f.pehi.toLocaleString('de-DE') + ')' : ''}. Die Zone wandert mit dem Gewinn: Sinkt der Gewinn, rutscht sie nach unten.</p></div>
+    <p class="note">Kaufzone = Kurs, bei dem das KGV (Kurs ÷ Gewinn der letzten 12 Monate) so niedrig ist wie in den günstigsten 20 % der eigenen Vergangenheit${f.pelo ? ' (KGV ' + f.pelo.toLocaleString('de-DE') + ')' : ''}; teuer = teuerste 20 %${f.pehi ? ' (KGV ' + f.pehi.toLocaleString('de-DE') + ')' : ''}. Die Zone wandert mit dem Gewinn: Sinkt der Gewinn, rutscht sie nach unten.</p>
+    ${f.ev ? `<div class="tw"><table><tr><th>Eintritt in …</th><th class="v">Anzahl</th><th class="v">Ø nach 1 J.</th><th class="v">davon im Plus</th><th class="v">Ø nach 3 J.</th></tr>${[['b', 'Kaufzone'], ['s', 'Verkaufszone']].map(([k, l]) => { const x = f.ev[k] || {}; return `<tr><td>${l}</td><td class="v">${x.n ?? 0}</td><td class="v ${cls(x.r1)}">${x.r1 == null ? '–' : pc1(x.r1)}</td><td class="v">${x.h1 == null ? '–' : x.h1 + ' %'}</td><td class="v ${cls(x.r3)}">${x.r3 == null ? '–' : pc1(x.r3)}</td></tr>`; }).join('')}</table></div><p class="note">Im Chart markiert (▲ Kaufzone, ▼ Verkaufszone) mit dem Kursergebnis ein Jahr später. Die ersten Monate einer Zone beruhen auf wenigen Vergleichswerten.</p>` : ''}</div>
     <h2>Qualitäts-Check</h2><div class="card"><div class="ql"><span>Gewinn der letzten 12 Monate positiv</span>${ok(f.ni == null ? null : f.ni > 0)}</div>
       <div class="ql"><span>Umsatz nicht geschrumpft${f.rg != null ? ` <small class="mut">(${pc1(f.rg)} zum Vorjahr)</small>` : ''}</span>${ok(f.rg == null ? null : f.rg >= -3)}</div>
       <div class="ql"><span>Schulden höchstens 90 % der Bilanz${f.de != null ? ` <small class="mut">(${f.de} %)</small>` : ''}</span>${ok(f.de == null ? null : f.de <= 90)}</div>
@@ -1759,16 +1825,17 @@ async function openVal(id){ const r = D.rows.find(x => x.id === id); if (!r) ret
   const ar = r.arch && r.arch[{m1: '1', m6: '1'}[vper] || vper], hasC = VAL.o && VAL.h && VAL.l, cand = hasC && vmode === 'candle', Z = (VAL.z || []).filter(z => z[0] >= t[i0]);
   ov.innerHTML = `<div class="otop"><button class="ibtn" data-close="1">‹</button><div class="t"><b>${esc(r.n)}</b><small>${esc(r.sym)}${r.isin ? ' · ' + esc(r.isin) : ''}${r.wkn ? ' · WKN ' + esc(r.wkn) : ''}${r.sec && D.sectn[r.sec] ? ' · ' + esc(D.sectn[r.sec]) : ''}</small></div><button class="star${favs.has(r.id) ? ' on' : ''}" data-fav="${r.id}" style="font-size:24px">★</button></div><div class="wrap">
     <div class="card"><div class="big">${eur(c[n - 1])}</div><div class="sub"><b class="${cls(ch)}">${pc1(ch)}</b> <span class="mut">${esc(VPER.find(x => x[0] === vper)[1])}</span>${bch != null ? ` · <span class="mut">All-World ${pc1(bch)}</span>` : ''}</div>
-      <div class="chart" id="vc" style="height:260px"></div><div class="legend">${cand ? '<span>Kerzen (Tag)</span>' : `<span><i style="background:var(--acc)"></i>${esc(r.n)}</span>${bok ? `<span><i style="background:${GREY}"></i>All-World (gleicher Start)</span>` : ''}`}${Z.length ? '<span><i style="background:var(--up);opacity:.6"></i>Kaufzone</span><span><i style="background:var(--dn)"></i>teuer</span>' : ''}</div>
+      <div class="chart" id="vc" style="height:260px"></div><div class="legend">${cand ? '<span>Kerzen (Tag)</span>' : `<span><i style="background:var(--acc)"></i>${esc(r.n)}</span>${bok ? `<span><i style="background:${GREY}"></i>All-World (gleicher Start)</span>` : ''}`}${Z.length ? '<span><i style="background:var(--up);opacity:.6"></i>Kaufzone</span><span><i style="background:var(--dn);opacity:.6"></i>Verkaufszone</span><span>▲▼ Eintritte (Ergebnis nach 1 Jahr)</span>' : ''}</div>
       <div class="chips">${VPER.map(([k, l]) => `<button class="chip${vper === k ? ' on' : ''}" data-vper="${k}">${l}</button>`).join('')}</div>
       ${hasC ? `<div class="ctl" style="margin-top:6px"><span class="seg"><button data-vmode="line" class="${cand ? '' : 'on'}">Linie</button><button data-vmode="candle" class="${cand ? 'on' : ''}">Kerzen</button></span><small class="mut">Zwei Finger: messen</small></div>` : ''}</div>
     <div class="grid">${[['1 Jahr', '1j'], ['3 Jahre', '3j'], ['5 Jahre', '5j'], ['1 Monat', '1m']].map(([l, k]) => `<div class="kv"><small>${l}</small><b class="${cls(r.chg[k])}">${pc1(r.chg[k])}</b></div>`).join('')}</div>
+    ${sigHtml(r)}${posHtml(r)}
     ${r.art === 'A' ? fundHtml(r) : ''}
     <div class="card note">${r.art === 'E' ? 'ETF – bei Scalable Capital und Trade Republic in der Regel auch als Sparplan. ' : r.art === 'G' ? 'ETC (Rohstoff) – läuft über Terminkontrakte bzw. hinterlegtes Metall; kann vom reinen Rohstoffpreis abweichen. ' : ''}Kurse in Euro, dividendenbereinigt. Ob der Wert bei deinem Broker handelbar ist, bitte dort prüfen.</div>
     ${ar ? `<details class="card"><summary>Archiv: einfache Regeln für diesen Wert (${esc(VPER.find(x => x[0] === ({m1: '1', m6: '1'}[vper] || vper))[1])}, gegen All-World)</summary><div class="tw"><table><tr><th>Regel</th><th class="v">aus 10.000 €</th><th class="v">gegen All-World</th></tr>${Object.entries(ar.st).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<tr><td>${esc(D.strats[k])}</td><td class="v">${eur(v * 10000)}</td><td class="v ${cls(ar.b ? (v / ar.b - 1) * 100 : null)}">${ar.b ? pc((v / ar.b - 1) * 100) : '–'}</td></tr>`).join('')}</table></div><p class="note">Diese Regeln für einzelne Werte sind in den Tests durchgefallen und bleiben nur zum Nachschauen. Start ${dstr(ar.s)}, nach Steuern.</p></details>` : ''}</div>`;
   const F = j => real ? cpiAt(t[i0]) / cpiAt(t[j]) : 1, el = $('vc'), L = window.LightweightCharts;
   const main = t.slice(i0).map((x, k) => [x, c[i0 + k] * F(i0 + k)]);
-  if (!cand) { const chh = lineChart(el, [{col: ACC(), d: main}].concat(bok ? [{col: GREY, w: 1.5, d: t.slice(i0).map((x, k) => [x, ba[i0 + k] / ba[i0] * c[i0] * F(i0 + k)])}] : []), {pre: zoneSeries}); }
+  if (!cand) { const chh = lineChart(el, [{col: ACC(), d: main}].concat(bok ? [{col: GREY, w: 1.5, d: t.slice(i0).map((x, k) => [x, ba[i0 + k] / ba[i0] * c[i0] * F(i0 + k)])}] : []), {pre: zoneSeries}); if (chh && chh._main) chh._main.setMarkers(evMarks()); }
   else if (L && el) { const cs = getComputedStyle(document.documentElement), up = cs.getPropertyValue('--up').trim(), dn = cs.getPropertyValue('--dn').trim();
     const chh = L.createChart(el, {autoSize: true, layout: {background: {type: 'solid', color: 'transparent'}, textColor: cs.getPropertyValue('--mut').trim(), fontFamily: 'Inter, sans-serif', fontSize: 11},
       grid: {vertLines: {visible: false}, horzLines: {color: cs.getPropertyValue('--line').trim()}}, rightPriceScale: {borderVisible: false}, timeScale: {borderVisible: false, fixLeftEdge: true, fixRightEdge: true},
@@ -1777,13 +1844,43 @@ async function openVal(id){ const r = D.rows.find(x => x.id === id); if (!r) ret
     const cs2 = chh.addCandlestickSeries({upColor: up, downColor: dn, borderUpColor: up, borderDownColor: dn, wickUpColor: up, wickDownColor: dn, priceLineVisible: false});
     let rows = []; for (let j = i0; j < n; j++) { const f = F(j); rows.push({time: t[j] * 86400, open: VAL.o[j] * f, high: VAL.h[j] * f, low: VAL.l[j] * f, close: c[j] * f}); }
     if (rows.length > 700) { const wk = []; let cur = null; for (const x of rows) { const w = Math.floor((x.time / 86400 + 3) / 7); if (!cur || cur.w !== w) { if (cur) wk.push(cur.k); cur = {w, k: Object.assign({}, x)}; } else { cur.k.high = Math.max(cur.k.high, x.high); cur.k.low = Math.min(cur.k.low, x.low); cur.k.close = x.close; } } if (cur) wk.push(cur.k); rows = wk; }
-    cs2.setData(rows); chh.timeScale().fitContent(); charts.push(chh); attachMeasure(el, chh, main); }
+    cs2.setData(rows); cs2.setMarkers(evMarks().map(m => { let tt = rows[0].time; for (const x of rows) { if (x.time <= m.time) tt = x.time; else break; } return Object.assign(m, {time: tt}); })); chh.timeScale().fitContent(); charts.push(chh); attachMeasure(el, chh, main); }
+  function evMarks(){ const cs = getComputedStyle(document.documentElement), up = cs.getPropertyValue('--up').trim(), dn = cs.getPropertyValue('--dn').trim();
+    const t0 = vmode === 'candle' && (t.length - i0) > 700 ? 0 : 0; return (VAL.ev || []).filter(e => e[0] >= t[i0]).map(([d, k, p, r1]) => ({time: d * 86400, position: k === 'b' ? 'belowBar' : 'aboveBar', shape: k === 'b' ? 'arrowUp' : 'arrowDown', color: k === 'b' ? up : dn, text: r1 == null ? 'neu' : pc(r1)})); }
   function zoneSeries(chh){ if (!Z.length) return; const cs = getComputedStyle(document.documentElement), up = cs.getPropertyValue('--up').trim(), dn = cs.getPropertyValue('--dn').trim(), fz = d => real ? cpiAt(t[i0]) / cpiAt(Math.min(d, t[n - 1])) : 1;
     const a = chh.addAreaSeries({lineColor: up + '99', topColor: up + '40', bottomColor: up + '08', lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false});
     a.setData(Z.map(z => ({time: z[0] * 86400, value: z[1] * fz(z[0])})));
-    const h = chh.addLineSeries({color: dn, lineWidth: 1, lineStyle: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false});
+    const h = chh.addAreaSeries({lineColor: dn + '99', topColor: dn + '08', bottomColor: dn + '38', invertFilledArea: true, lineWidth: 1, lineStyle: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false});
     h.setData(Z.map(z => ({time: z[0] * 86400, value: z[2] * fz(z[0])}))); }
 }
+// ---------- Ampel und eigene Tranchen
+const SIGT = {kaufen: ['Kaufen', 'z'], halten: ['Halten', ''], verkaufen: ['Verkaufen', 'r']};
+const sigPill = a => { const x = SIGT[a] || ['–', '']; return `<span class="pill ${x[1]}" style="font-size:13px;padding:4px 12px">${x[0]}</span>`; };
+function sigHtml(r){ const g = r.sig; if (!g) return ''; return `<h2>Einschätzung</h2><div class="card"><div class="ctl">${sigPill(g.a)}<small class="mut">${r.art === 'A' ? 'Bewertung + Qualität + Trend' : 'Trend-Regel'}</small></div><ul class="why">${g.w.map(x => `<li>${esc(x)}</li>`).join('')}</ul><p class="note">Regelbasiert aus den Daten dieser Seite, keine Anlageberatung.</p></div>`; }
+let POSA = {}; try { POSA = JSON.parse(store('pos') || '{}') || {}; } catch (e) { POSA = {}; }
+const posSave = () => store('pos', JSON.stringify(POSA));
+const dde = s => new Date(s + 'T12:00:00').toLocaleDateString('de-DE', {day: '2-digit', month: '2-digit', year: 'numeric'});
+function posCalc(r){ const L = (POSA[r.id] || []).map((e, i) => [e, i]).sort((a, b) => (a[0].d || '9999').localeCompare(b[0].d || '9999') || a[1] - b[1]);
+  const tq = r.art === 'E' ? (r.tf || 0.7) : 1, sg = r.sig ? r.sig.a : 'halten';
+  const T = L.map(([e, i], k) => { const cost = e.p * e.n, val = r.p * e.n, g = val - cost, tax = g > 0 ? g * tq * 0.26375 : 0;
+    let tip = sg === 'verkaufen' ? (k === 0 ? 'verkaufen – wird zuerst verkauft' : 'verkaufen') : sg === 'kaufen' ? 'halten · Nachkauf möglich' : 'halten';
+    if (g < 0 && sg === 'verkaufen') tip += ' (Verlust mindert die Steuer)'; if (k === 0 && sg !== 'verkaufen' && L.length > 1) tip += ' · bei Verkauf zuerst dran';
+    return {e, i, k, cost, val, g, tax, tip}; });
+  const S = T.reduce((a, x) => ({n: a.n + x.e.n, c: a.c + x.cost, v: a.v + x.val, t: a.t + x.tax}), {n: 0, c: 0, v: 0, t: 0}); return {T, S}; }
+function posHtml(r){ const {T, S} = posCalc(r), g = S.v - S.c;
+  return `<h2>Meine Position</h2><div class="card">${T.length ? `<div class="grid"><div class="kv"><small>Wert</small><b>${eur(S.v)}</b></div><div class="kv"><small>Gewinn</small><b class="${cls(g)}">${eur(g)} <small>${pc1(S.c ? g / S.c * 100 : null)}</small></b></div>
+      <div class="kv"><small>Ø Kaufkurs · Stück</small><b>${eur(S.c / S.n)} · ${S.n.toLocaleString('de-DE')}</b></div><div class="kv"><small>Steuer bei Verkauf ca.</small><b>${eur(S.t)}</b></div></div>
+    <div class="tw" style="margin-top:10px"><table><tr><th>#</th><th>Kauf</th><th class="v">Stück</th><th class="v">Gewinn</th><th class="v">Steuer</th><th>Einschätzung</th><th></th></tr>${T.map(x => `<tr><td>${x.k + 1}</td><td>${eur(x.e.p)}<br><small class="mut">${x.e.d ? dde(x.e.d) : 'ohne Datum'}</small></td><td class="v">${x.e.n.toLocaleString('de-DE')}</td><td class="v ${cls(x.g)}">${eur(x.g)}<br><small>${pc1(x.g / x.cost * 100)}</small></td><td class="v">${eur(x.tax)}</td><td style="white-space:normal;min-width:120px" class="${/verkaufen/.test(x.tip) ? 'dn' : ''}">${esc(x.tip)}</td><td><button class="chip" data-pdel="${x.i}" style="padding:4px 9px">×</button></td></tr>`).join('')}</table></div>
+    <p class="note">Reihenfolge nach Kaufdatum: zuerst gekauft = zuerst verkauft (so rechnet auch das Finanzamt). Steuer grob mit 26,375 %${r.art === 'E' ? ' auf 70 % des Gewinns (Teilfreistellung)' : ''}, ohne Pauschbetrag und Verlusttöpfe.</p>` : '<p class="note" style="margin-top:0">Trag deine Käufe ein – Ausführungspreis und Stückzahl, das Datum ist freiwillig. Gespeichert wird nur auf diesem Gerät.</p>'}
+    <div class="pform"><input id="pP" type="number" inputmode="decimal" placeholder="Kaufkurs €"><input id="pN" type="number" inputmode="decimal" placeholder="Stück"><input id="pD" type="date"><button class="chip on" data-padd="${r.id}">+ Tranche</button></div></div>`; }
+function homePos(){ const ids = Object.keys(POSA).filter(k => POSA[k] && POSA[k].length && D.rows.find(r => r.id === k)); if (!ids.length) return '';
+  let C = 0, V = 0; const rows = ids.map(id => { const r = D.rows.find(x => x.id === id), {S} = posCalc(r); C += S.c; V += S.v; const g = S.v - S.c;
+    return `<div class="row" data-id="${id}" style="grid-template-columns:auto 1fr auto"><span>${sigPill(r.sig && r.sig.a).replace('font-size:13px;padding:4px 12px', 'font-size:10.5px;padding:2px 7px')}</span><div class="nm"><b>${esc(r.n)}</b><small>${S.n.toLocaleString('de-DE')} Stück · Ø ${eur(S.c / S.n)}</small></div><div class="rt"><b>${eur(S.v)}</b><small class="${cls(g)}">${eur(g)} ${pc1(S.c ? g / S.c * 100 : null)}</small></div></div>`; }).join('');
+  return `<h2>Mein Depot</h2><div class="card" style="padding:12px"><div class="ctl"><span class="big" style="font-size:26px">${eur(V)}</span><b class="${cls(V - C)}">${eur(V - C)} · ${pc1(C ? (V / C - 1) * 100 : null)}</b></div>${rows}</div>`; }
+document.addEventListener('click', e => { const a = e.target.closest('[data-padd]'); if (a) { const id = a.dataset.padd, p = +($('pP') || {}).value, n = +($('pN') || {}).value, d = ($('pD') || {}).value;
+    if (!(p > 0 && n > 0)) { alertBox('Bitte Kaufkurs und Stückzahl eintragen.'); return; } const t = {p, n}; if (d) t.d = d; (POSA[id] = POSA[id] || []).push(t); posSave(); reopen(); return; }
+  const d = e.target.closest('[data-pdel]'); if (d) { if (!d.dataset.sure) { d.dataset.sure = '1'; d.textContent = 'löschen?'; return; } const id = ($('ov').dataset.k || '').slice(2); (POSA[id] || []).splice(+d.dataset.pdel, 1); if (POSA[id] && !POSA[id].length) delete POSA[id]; posSave(); reopen(); } }, true);
+function alertBox(m){ const x = document.createElement('div'); x.className = 'toast'; x.textContent = m; document.body.append(x); setTimeout(() => x.remove(), 2200); }
 function reopen(){ const k = $('ov').dataset.k || ''; if (k.startsWith('st:')) openStrat(k.slice(3)); else if (k.startsWith('v:')) openVal(k.slice(2)); }
 function closeOv(){ $('ov').classList.remove('open'); $('ov').dataset.k = ''; document.body.style.overflow = ''; render(); }
 // ---------- Bedienung
