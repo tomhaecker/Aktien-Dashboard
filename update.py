@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 14 – 04.12.2026 23:37
-APP_VERSION = "14 (04.12.2026 23:37)"
+# Aktien-Dashboard – Version 15 – 05.12.2026 00:21
+APP_VERSION = "15 (05.12.2026 00:21)"
 import os, sys, json, time, math, re, datetime as dt
 import numpy as np
 import pandas as pd
@@ -591,9 +591,9 @@ def resolve(x, known):
 
 # v14: Werte aus Toms Scalable-Depot, die vorher fehlten (Krypto-ETPs gehen auf die Krypto-Seite)
 EXTRA = [("IE00BFY0GT14", "world"), ("IE00B4L5YC18", "asia"), ("LU0908500753", "eu"), ("IE00B4NCWG09", "raw"),
-         "US0090661010", "US02079K1079", "CA21872J3073", "CA04368A1057", "US1273871087", "US88025U1097", "US69404D1081",
+         "US0090661010", "US02079K1079", "CA21872J3073", "US1273871087", "US88025U1097", "US69404D1081",
          "US9043112062", "US47215P1066", "CA1380357048", "US70450Y1038", "US88688T2096", "KYG4124C1096", "US8334451098",
-         "US86800U3023", "US98422D1054", "US5500211090", "US1725731079", "US88034P1093", "US4330001060", "US19260Q1076"]
+         "US86800U3023", "US98422D1054", "US5500211090", "US1725731079", ("US88034P1093", "asia", "TME", "Tencent Music Entertainment"), "US4330001060", "US19260Q1076"]
 US_EX = {"NMS", "NYQ", "NGM", "NCM", "ASE", "PCX", "BTS", "NAS", "NYS", "NIM"}
 
 
@@ -625,9 +625,12 @@ def extras(known):
     cache, out, info = dict(old), [], []
     have = {u[1] for u in known}
     for e in EXTRA:
-        isin, tile = (e if isinstance(e, tuple) else (e, None))
+        isin, tile = (e[0], e[1]) if isinstance(e, tuple) else (e, None)
         if isin in have:
             continue
+        if isinstance(e, tuple) and len(e) > 2:                 # festes Kürzel (Suche fand nur eine Nebenbörse)
+            cache[isin] = {"n": e[3], "sym": e[2], "art": "A", "tile": tile}
+            out.append((e[3], isin, "", e[2], "A", 1, tile)); continue
         if OFFLINE:
             continue
         try:
@@ -1841,7 +1844,8 @@ def main():
                 arch[pk] = {"s": int(t[i0]), "b": round(bnet, 4) if bnet else None, "st": st}
         rows.append({"id": fid, "n": m["n"], "isin": m["isin"], "wkn": m["wkn"], "sym": sym, "art": m["art"], "tf": m["tf"], "tile": m["tile"], "cur": m["cur"],
                      "p": sig(c[-1]), "ch": round((c[-1] / c[-2] - 1) * 100, 2), "d": int(t[-1]), "first": int(t[0]), "chg": ch, "arch": arch,
-                     "sec": SECT.get(sym) or SECT_ETF.get(sym), "f": fs, "sig": sigo})
+                     "sec": SECT.get(sym) or SECT_ETF.get(sym), "f": fs, "sig": sigo,
+                     "sp": [[int(d.timestamp() // 86400), round(r_, 6)] for d, r_ in (YX.get(sym, (None, []))[1] or []) if r_ and abs(r_ - 1) > 1e-6]})
     with open("site/data/lt.json", "w") as f:
         json.dump(LT, f, separators=(",", ":"), default=jdef)
     ltsum = {k: ({"lines": {a: {x: y for x, y in b.items() if x != "c"} for a, b in LT[k]["lines"].items()}, **{x: y for x, y in LT[k].items() if x != "lines"}} if LT.get(k) else None) for k in ("french", "shiller")}
@@ -2018,7 +2022,7 @@ nav#nav button{font-size:10.5px;padding:3px 4px;flex:1;min-width:0}nav#nav butto
   <button data-tab="home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>Übersicht</button>
   <button data-tab="mkt"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></svg>Märkte</button>
   <button data-tab="dep"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="13" rx="2.5"/><path d="M8 7V5.5A1.5 1.5 0 0 1 9.5 4h5A1.5 1.5 0 0 1 16 5.5V7"/><path d="M3 12.5h18"/></svg>Depot</button>
-  <button data-tab="fav"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/></svg>Favoriten</button>
+  <button data-tab="paper"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3h7l5 5v12a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h4"/></svg>Papier</button>
   <button data-tab="strat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></svg>Strategien</button>
   <button data-tab="more"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg>Mehr</button>
 </nav>
@@ -2135,12 +2139,12 @@ async function strLoad(){ if (STR) return STR; try { STR = await (await fetch('d
 async function bmLoad(){ if (BM) return BM; try { BM = await (await fetch('data/bm.json?v=' + encodeURIComponent(D.updated))).json(); } catch (e) { BM = {t: [], c: []}; } return BM; }
 const curveOf = (k, p) => { const o = STR && STR[k] && STR[k][p]; if (!o) return []; const d0 = o.s; return o.c.map(([d, v]) => [d, v * realF(d0, d)]); };
 // ---------- Seiten
-function render(){ clearCharts(); document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab)); store('tab', tab);
-  const M = $('main'); if (tab === 'home') M.innerHTML = homeHtml(); else if (tab === 'mkt') M.innerHTML = mktHtml(); else if (tab === 'strat') M.innerHTML = stratListHtml(); else if (tab === 'fav') M.innerHTML = favPage(); else if (tab === 'dep') M.innerHTML = depotHtml(); else M.innerHTML = moreHtml();
+function render(){ clearCharts(); document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab || (tab === 'fav' && b.dataset.tab === 'mkt'))); store('tab', tab);
+  const M = $('main'); if (tab === 'home') M.innerHTML = homeHtml(); else if (tab === 'mkt') M.innerHTML = mktHtml(); else if (tab === 'strat') M.innerHTML = stratListHtml(); else if (tab === 'fav') M.innerHTML = favPage(); else if (tab === 'dep') M.innerHTML = depotHtml(); else if (tab === 'paper') M.innerHTML = paperHtml(); else M.innerHTML = moreHtml();
   if (!$('ov').classList.contains('open')) document.body.style.overflow = ''; if (window.deskGroup) deskGroup(M);
   if (tab === 'home') homeChart(); if (tab === 'dep') depotChart(); if (tab === 'strat') renderLT(); if (tab === 'mkt') { const q = $('q'); if (q) { q.value = query; q.oninput = e => { query = e.target.value.trim(); $('mlist').innerHTML = mktList(); }; } } }
-function favPage(){ const L = D.rows.filter(r => favs.has(r.id));
-  return `<h2>Favoriten</h2>${L.length ? `<div class="card" style="padding:4px 12px">${L.map(r => rowHtml(r).replace('<div class="rt">', `<div class="rt">${r.sig ? '<span class="sgs ' + (r.sig.a === 'kaufen' ? 'up' : r.sig.a === 'verkaufen' ? 'dn' : '') + '">' + ({kaufen: 'Kaufen', halten: 'Halten', verkaufen: 'Verkaufen'}[r.sig.a] || '') + '</span>' : ''}`)).join('')}</div>` : '<div class="card note">Noch keine Favoriten. Tippe bei einem Wert auf den Stern ★ – dann erscheint er hier.</div>'}`; }
+function favPage(){ const L = D.rows.filter(r => favs.has(r.id)); const bk = '<button class="back" data-tab="mkt">‹ Märkte</button>';
+  return `${bk}<h2 style="margin-top:4px">Favoriten</h2>${L.length ? `<div class="card" style="padding:4px 12px">${L.map(r => rowHtml(r).replace('<div class="rt">', `<div class="rt">${r.sig ? '<span class="sgs ' + (r.sig.a === 'kaufen' ? 'up' : r.sig.a === 'verkaufen' ? 'dn' : '') + '">' + ({kaufen: 'Kaufen', halten: 'Halten', verkaufen: 'Verkaufen'}[r.sig.a] || '') + '</span>' : ''}`)).join('')}</div>` : '<div class="card note">Noch keine Favoriten. Tippe bei einem Wert auf den Stern ★ – dann erscheint er hier.</div>'}`; }
 function favHtml(){ const L = D.rows.filter(r => favs.has(r.id)); return L.length ? `<h2>Favoriten</h2><div class="card" style="padding:4px 12px">${L.map(rowHtml).join('')}</div>` : ''; }
 function rowHtml(r){ return `<div class="row" data-id="${r.id}"><button class="star${favs.has(r.id) ? ' on' : ''}" data-fav="${r.id}" aria-label="Favorit">★</button><div class="nm"><b>${esc(r.n)}</b><small>${esc(r.sym)}${r.art !== 'A' ? ' · <span class="pill">' + (r.art === 'G' ? 'ETC' : 'ETF · Sparplan möglich') + '</span>' : ''}${inZone(r) ? ' · <span class="pill z">Kaufzone</span>' : r.f && r.f.hi && r.p >= r.f.hi ? ' · <span class="pill r">teuer</span>' : ''}</small></div><div class="rt"><b>${eur(r.p)}</b><small class="${cls(r.ch)}">${pc1(r.ch)}</small></div></div>`; }
 function mktHtml(){ if (tileSel === 'sector') { const SN = D.sectn || {};
@@ -2149,7 +2153,9 @@ function mktHtml(){ if (tileSel === 'sector') { const SN = D.sectn || {};
   if (tileSel) { const t = TILES.find(x => x[0] === tileSel), L = tileRows(tileSel), E = L.filter(r => r.art !== 'A'), A = L.filter(r => r.art === 'A');
     if (tileSel === 'zone' && !L.length) return `<button class="back" data-tile="">‹ Märkte</button><div class="card note">Gerade ist keine Aktie in ihrer Kaufzone.</div>`;
     return `<button class="back" data-tile="">‹ Märkte</button><h2 style="margin-top:4px">${esc(t[2])}</h2>${tileSel === 'zone' ? '<p class="note">Kurs unter dem Preis, bei dem das KGV so niedrig ist wie in den günstigsten 20 % der eigenen Vergangenheit. Billig kann auch heißen, dass die Firma Probleme hat – darum den Qualitäts-Check auf der Detailseite beachten.</p>' : ''}${E.length ? `<div class="card" style="padding:4px 12px"><small class="mut" style="display:block;padding-top:10px">Indizes & ETFs</small>${E.map(rowHtml).join('')}</div>` : ''}${A.length ? `<div class="card" style="padding:4px 12px"><small class="mut" style="display:block;padding-top:10px">Aktien</small>${A.map(rowHtml).join('')}</div>` : ''}`; }
-  return `<input class="search" id="q" type="search" placeholder="Suchen: Name, ISIN, WKN oder Kürzel" autocomplete="off"><div id="mlist">${mktList()}</div>`; }
+  return `<input class="search" id="q" type="search" placeholder="Suchen: Name, ISIN, WKN oder Kürzel" autocomplete="off"><div class="btnrow" style="margin:10px 0 0"><button class="chip" data-tab="fav">★ Favoriten (${favs.size})</button></div><div id="mlist">${mktList()}</div>`; }
+function paperHtml(){ return `<h2>Papierdepot</h2><div class="card"><p class="note" style="margin-top:0">Hier laufen später die Aktien-Strategien live mit, mit je 10.000 € auf dem Papier, ohne Rückblick, genau wie bei Krypto.</p>
+    <p class="note">Das Papierdepot startet, sobald die Strategien eingefroren sind. Vorher wäre der Vergleich nicht ehrlich, weil sich die Regeln noch ändern.</p></div>`; }
 function mktList(){ if (query) { const q = query.toLowerCase(), L = D.rows.filter(r => [r.n, r.isin, r.wkn, r.sym].some(x => String(x || '').toLowerCase().includes(q))); return `<div class="card" style="padding:4px 12px">${L.map(rowHtml).join('') || '<p class="note">Nichts gefunden – unter „Mehr“ steht, wie du einen Wert ergänzt.</p>'}</div>`; }
   return `<div class="tiles">${TILES.map(([k, ic, nm, d]) => { const L = tileRows(k); if (!L.length) return ''; const avg = L.reduce((a, r) => a + r.ch, 0) / L.length;
     return `<div class="tile" data-tile="${k}"><div><span class="ic">${ic}</span><b>${esc(nm)}</b><small>${esc(d)}</small></div><small>${L.length} ${k === 'zone' ? 'Aktien' : 'Werte'} · heute <b class="${cls(avg)}" style="display:inline;font-size:12.5px">${pc1(avg)}</b></small></div>`; }).join('')}</div>`; }
@@ -2292,9 +2298,10 @@ function sigHtml(r){ const g = r.sig; if (!g) return ''; return `<h2>Einschätzu
 let POSA = {}; try { POSA = JSON.parse(store('pos') || '{}') || {}; } catch (e) { POSA = {}; }
 const posSave = () => store('pos', JSON.stringify(POSA));
 const dde = s => new Date(s + 'T12:00:00').toLocaleDateString('de-DE', {day: '2-digit', month: '2-digit', year: 'numeric'});
+const spF = (r, d) => { let f = 1; if (!r || !r.sp || !d) return f; const k = Math.floor(Date.parse(d + 'T12:00:00Z') / 864e5); for (const [day, x] of r.sp) if (day > k) f *= x; return f; };
 function posCalc(r){ const L = (POSA[r.id] || []).map((e, i) => [e, i]).sort((a, b) => (a[0].d || '9999').localeCompare(b[0].d || '9999') || a[1] - b[1]);
   const tq = r.art === 'E' ? (r.tf || 0.7) : 1, sg = r.sig ? r.sig.a : 'halten';
-  const T = L.map(([e, i], k) => { const cost = e.p * e.n, val = r.p * e.n, g = val - cost, tax = g > 0 ? g * tq * 0.26375 : 0;
+  const T = L.map(([e0, i], k) => { const f = spF(r, e0.d), e = f !== 1 ? Object.assign({}, e0, {n: e0.n * f, p: e0.p / f}) : e0, cost = e.p * e.n, val = r.p * e.n, g = val - cost, tax = g > 0 ? g * tq * 0.26375 : 0;
     let tip = sg === 'verkaufen' ? (k === 0 ? 'verkaufen – wird zuerst verkauft' : 'verkaufen') : sg === 'kaufen' ? 'halten · Nachkauf möglich' : 'halten';
     if (g < 0 && sg === 'verkaufen') tip += ' (Verlust mindert die Steuer)'; if (k === 0 && sg !== 'verkaufen' && L.length > 1) tip += ' · bei Verkauf zuerst dran';
     return {e, i, k, cost, val, g, tax, tip}; });
@@ -2312,8 +2319,8 @@ let TX = {}; try { TX = JSON.parse(store('tx') || '{}') || {}; } catch (e) { TX 
 const txSave = () => store('tx', JSON.stringify(TX));
 const dnum = s => Math.floor(Date.parse(s + 'T12:00:00Z') / 864e5);
 function depotEvents(){ const ev = {}; let undated = 0, oldImp = false;
-  for (const [id, L] of Object.entries(TX)) for (const x of L) (ev[id] = ev[id] || []).push([dnum(x[0]), x[1], x[2]]);
-  for (const [id, L] of Object.entries(POSA)) for (const t of L || []) { if (t.ref && TX[id]) continue; if (t.ref) oldImp = true; if (!t.d) { undated++; continue; } (ev[id] = ev[id] || []).push([dnum(t.d), t.n, t.p]); }
+  const RW = id => D.rows.find(r => r.id === id); for (const [id, L] of Object.entries(TX)) for (const x of L) { const f = x[1] > 0 ? spF(RW(id), x[0]) : spF(RW(id), x[0]); (ev[id] = ev[id] || []).push([dnum(x[0]), x[1] * f, x[2] / f]); }
+  for (const [id, L] of Object.entries(POSA)) for (const t of L || []) { if (t.ref && TX[id]) continue; if (t.ref) oldImp = true; if (!t.d) { undated++; continue; } const f = spF(RW(id), t.d); (ev[id] = ev[id] || []).push([dnum(t.d), t.n * f, t.p / f]); }
   Object.values(ev).forEach(L => L.sort((a, b) => a[0] - b[0])); return {ev, undated, oldImp}; }
 function depotHtml(){ const ids = Object.keys(POSA).filter(k => POSA[k] && POSA[k].length && D.rows.find(r => r.id === k)), {undated, oldImp} = depotEvents();
   if (!ids.length) return `<h2>Depot</h2><div class="card"><p class="note" style="margin-top:0">Noch keine Positionen. Trag Käufe bei einem Wert unter „Meine Position“ ein oder lies unter „Mehr → Meine Daten“ deine Scalable-Datei ein.</p></div>`;
@@ -2331,18 +2338,20 @@ function ffill(j, start, N){ const o = new Float64Array(N).fill(NaN); if (!j) re
 async function depotChart(){ const el = $('dc'); if (!el) return; const {ev} = depotEvents(), ids = Object.keys(ev).filter(id => ev[id].length); if (!ids.length) { $('dleg').innerHTML = '<span class="mut">Für den Verlauf brauchen die Käufe ein Datum.</span>'; return; }
   const end = Math.floor(Date.now() / 864e5), start = Math.min(...ids.map(id => ev[id][0][0])), N = end - start + 1; if (N < 2) return;
   const bid = BMID(), [bj, ...J] = await Promise.all([pxOf(bid), ...ids.map(pxOf)]); if (tab !== 'dep' || !$('dc')) return;
-  const val = new Float64Array(N), inv = new Float64Array(N), etf = new Float64Array(N), bp = ffill(bj, start, N); let etfSh = 0, cash = 0;
+  const val = new Float64Array(N), inv = new Float64Array(N), etf = new Float64Array(N), hold = new Float64Array(N), bp = ffill(bj, start, N); let etfSh = 0, cashD = 0, newIn = 0;
   const flows = []; ids.forEach((id, i) => { const px = ffill(J[i], start, N); let q = 0, k = 0; const L = ev[id];
-    for (let d = 0; d < N; d++) { while (k < L.length && L[k][0] <= start + d) { const [, n, p] = L[k]; q = Math.max(0, q + n); flows.push([d, n * p]); k++; } const pr = isNaN(px[d]) ? (L[0] ? L[0][2] : 0) : px[d]; val[d] += q * pr; } });
-  flows.sort((a, b) => a[0] - b[0]); let f = 0;
-  for (let d = 0; d < N; d++) { while (f < flows.length && flows[f][0] === d) { const amt = flows[f][1], b = bp[d]; cash += amt; if (b > 0) etfSh = amt >= 0 ? etfSh + amt / b : Math.max(0, etfSh + amt / b); f++; } inv[d] = cash; etf[d] = bp[d] > 0 ? etfSh * bp[d] : (d ? etf[d - 1] : 0); }
+    for (let d = 0; d < N; d++) { while (k < L.length && L[k][0] <= start + d) { const [, n, p] = L[k]; const n2 = n < 0 ? -Math.min(q, -n) : n; q = Math.max(0, q + n2); flows.push([d, n2 * p]); k++; } const pr = isNaN(px[d]) ? (L[0] ? L[0][2] : 0) : px[d]; hold[d] += q * pr; } });
+  flows.sort((a, b) => a[0] - b[0] || a[1] - b[1]); let f = 0;
+  for (let d = 0; d < N; d++) { while (f < flows.length && flows[f][0] === d) { const amt = flows[f][1], b = bp[d] > 0 ? bp[d] : NaN;
+      if (amt < 0) cashD += -amt; else { const fc = Math.min(cashD, amt), nm = amt - fc; cashD -= fc; newIn += nm; if (b > 0) etfSh += nm / b; } f++; }
+    val[d] = hold[d] + cashD; inv[d] = newIn; etf[d] = bp[d] > 0 ? etfSh * bp[d] : (d ? etf[d - 1] : 0); }
   const toS = a => Array.from(a, (v, d) => [start + d, Math.round(v * 100) / 100]);
   const cs = getComputedStyle(document.documentElement), A = cs.getPropertyValue('--acc').trim(), G = '#9aa3af', Y = '#f59e0b';
   lineChart(el, [{col: A, d: toS(val), w: 2.2}, {col: G, d: toS(etf), w: 1.6}, {col: Y, d: toS(inv), w: 1.3, dash: 1}], {strip: $('dcs')});
-  const nm = (D.rows.find(r => r.id === bid) || {}).n || 'All-World', v1 = val[N - 1], e1 = etf[N - 1], i1 = inv[N - 1];
-  $('dleg').innerHTML = `<span><i style="background:${A}"></i>Dein Depot</span><span><i style="background:${G}"></i>Gleiches Geld in ${esc(nm)}</span><span><i style="background:${Y}"></i>Eingesetzt (Käufe − Verkäufe)</span>`;
-  $('dsum').innerHTML = `<div class="grid" style="margin-top:10px"><div class="kv"><small>Dein Depot</small><b>${eur(v1)}</b></div><div class="kv"><small>Stattdessen All-World</small><b>${eur(e1)}</b></div><div class="kv"><small>Unterschied</small><b class="${cls(v1 - e1)}">${eur(v1 - e1)}</b></div><div class="kv"><small>Eingesetzt netto</small><b>${eur(i1)}</b></div></div>
-    <p class="note">Jeder Kauf ist am selben Tag mit demselben Betrag auch in den ETF geflossen, jeder Verkauf hat dort denselben Betrag entnommen. So siehst du, ob deine Auswahl besser war als einfach All-World. Verkaufserlöse zählen ab dem Verkauf nicht mehr mit.</p>`; }
+  const nm = (D.rows.find(r => r.id === bid) || {}).n || 'All-World', v1 = val[N - 1], e1 = etf[N - 1], i1 = inv[N - 1], c1 = cashD;
+  $('dleg').innerHTML = `<span><i style="background:${A}"></i>Dein Depot${c1 > 1 ? ' + Verkaufserlöse' : ''}</span><span><i style="background:${G}"></i>Gleiches Geld in ${esc(nm)}</span><span><i style="background:${Y}"></i>Eingesetzt (neues Geld)</span>`;
+  $('dsum').innerHTML = `<div class="grid" style="margin-top:10px"><div class="kv"><small>Dein Depot${c1 > 1 ? ' inkl. Erlöse' : ''}</small><b>${eur(v1)}</b></div><div class="kv"><small>Stattdessen All-World</small><b>${eur(e1)}</b></div><div class="kv"><small>Unterschied</small><b class="${cls(v1 - e1)}">${eur(v1 - e1)}</b></div><div class="kv"><small>Neues Geld eingesetzt</small><b>${eur(i1)}</b></div></div>${c1 > 1 ? `<p class="note">Davon ${eur(c1)} aus Verkäufen, die noch nicht wieder angelegt sind – sie zählen hier als Guthaben im Depot weiter, damit die Kurve bei einem Verkauf nicht einbricht.</p>` : ''}
+    <p class="note">Neues Geld fließt am selben Tag mit demselben Betrag auch in den ETF. Verkaufserlöse bleiben als Guthaben im Depot; kaufst du damit wieder, ist das kein neues Geld. So siehst du, ob deine Auswahl besser war als einfach All-World. Aktiensplits sind eingerechnet.</p>`; }
 function homePos(){ const ids = Object.keys(POSA).filter(k => POSA[k] && POSA[k].length && D.rows.find(r => r.id === k)); if (!ids.length) return '';
   let C = 0, V = 0; const rows = ids.map(id => { const r = D.rows.find(x => x.id === id), {S} = posCalc(r); C += S.c; V += S.v; const g = S.v - S.c;
     return `<div class="row" data-id="${id}" style="grid-template-columns:auto 1fr auto"><span>${sigPill(r.sig && r.sig.a).replace('font-size:13px;padding:4px 12px', 'font-size:10.5px;padding:2px 7px')}</span><div class="nm"><b>${esc(r.n)}</b><small>${S.n.toLocaleString('de-DE')} Stück · Ø ${eur(S.c / S.n)}</small></div><div class="rt"><b>${eur(S.v)}</b><small class="${cls(g)}">${eur(g)} ${pc1(S.c ? g / S.c * 100 : null)}</small></div></div>`; }).join('');
@@ -2403,8 +2412,9 @@ function importApply(){ if (!IMP) return; const done = new Set(JSON.parse(store(
         KP[sym] = L.filter(t => !(t.isin && t.etpN <= 1e-9)); }
       done.add(x.ref); }); if (KP[sym] && !KP[sym].length) delete KP[sym]; });
     localStorage.setItem('pos', JSON.stringify(KP)); }
-  IMP.forEach(g => { const L = POSA[g.r.id] = POSA[g.r.id] || []; g.L.forEach(x => { if (x.buy) L.push({p: +x.p.toFixed(4), n: x.n, d: x.d, ref: x.ref});
-      else { let need = x.n; L.sort((a, b) => (a.d || '9999').localeCompare(b.d || '9999')); for (const t of L) { if (need <= 1e-9) break; const q = Math.min(t.n, need); t.n = +(t.n - q).toFixed(8); need -= q; } POSA[g.r.id] = L.filter(t => t.n > 1e-9); }
+  IMP.forEach(g => { POSA[g.r.id] = POSA[g.r.id] || []; g.L.forEach(x => { const L = POSA[g.r.id] = POSA[g.r.id] || []; if (x.buy) L.push({p: +x.p.toFixed(4), n: x.n, d: x.d, ref: x.ref});
+      else { let need = x.n; const fs = spF(g.r, x.d); L.sort((a, b) => (a.d || '9999').localeCompare(b.d || '9999'));
+        for (const t of L) { if (need <= 1e-9) break; const k = t.d ? spF(g.r, t.d) / fs : 1, have = t.n * k, q = Math.min(have, need); t.n = +(t.n - q / k).toFixed(8); need -= q; } POSA[g.r.id] = L.filter(t => t.n > 1e-9); }
       (TX[g.r.id] = TX[g.r.id] || []).push([x.d, x.buy ? x.n : -x.n, +x.p.toFixed(4)]);
       done.add(x.ref); }); if (!POSA[g.r.id].length) delete POSA[g.r.id]; });
   posSave(); txSave(); store('imp', JSON.stringify([...done])); IMP = null; $('impBox').innerHTML = '<p class="note up">Übernommen. Deine Positionen stehen im Reiter „Depot“.</p>'; alertBox('Trades übernommen'); }
@@ -2449,13 +2459,13 @@ render(); strLoad().then(() => { if (tab === 'home') render(); }); if (location.
 .navswipe{transition:transform .15s ease,opacity .15s ease}
 /* Banking-Ansicht am PC (Finanzen und Aktien): Menü links, Inhalt breit in Spalten */
 @media (min-width:1000px){
-  html[data-app=hub] nav#nav,html[data-app=ak] nav#nav{top:0!important;bottom:0!important;right:auto!important;width:232px;flex-direction:column;justify-content:flex-start;align-items:stretch;gap:4px;padding:88px 14px 20px!important;border-top:0!important;border-right:1px solid var(--line);background:var(--card)!important}
-  html[data-app=hub] nav#nav button,html[data-app=ak] nav#nav button{flex:none!important;flex-direction:row;justify-content:flex-start;gap:12px;font-size:14px!important;padding:11px 14px!important;border-radius:12px;width:100%}
-  html[data-app=hub] nav#nav button svg,html[data-app=ak] nav#nav button svg{width:20px;height:20px}
-  html[data-app=hub] nav#nav button.on,html[data-app=ak] nav#nav button.on{background:var(--acc2);color:var(--acc)}
-  html[data-app=hub] header,html[data-app=ak] header{position:fixed!important;top:0;left:0;width:232px;z-index:12;background:transparent!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
-  html[data-app=hub] header .hrow,html[data-app=ak] header .hrow{max-width:none!important;margin:0!important;padding:20px 18px!important}
-  html[data-app=hub] body>.wrap,html[data-app=ak] body>.wrap{max-width:1320px!important;margin:0 0 0 232px!important;padding:56px 40px 60px!important}
+  html[data-app=ak] nav#nav{top:0!important;bottom:0!important;right:auto!important;width:232px;flex-direction:column;justify-content:flex-start;align-items:stretch;gap:4px;padding:88px 14px 20px!important;border-top:0!important;border-right:1px solid var(--line);background:var(--card)!important}
+  html[data-app=ak] nav#nav button{flex:none!important;flex-direction:row;justify-content:flex-start;gap:12px;font-size:14px!important;padding:11px 14px!important;border-radius:12px;width:100%}
+  html[data-app=ak] nav#nav button svg{width:20px;height:20px}
+  html[data-app=ak] nav#nav button.on{background:var(--acc2);color:var(--acc)}
+  html[data-app=ak] header{position:fixed!important;top:0;left:0;width:232px;z-index:12;background:transparent!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
+  html[data-app=ak] header .hrow{max-width:none!important;margin:0!important;padding:20px 18px!important}
+  html[data-app=ak] body>.wrap{max-width:1320px!important;margin:0 0 0 232px!important;padding:56px 40px 60px!important}
   .dgrid{display:grid;grid-template-columns:1fr 1fr;gap:0 26px;align-items:start}
   .dblk{min-width:0}.dblk.wide{grid-column:1/-1}.dblk>h2:first-child{margin-top:20px}
   html[data-app=ak] .ov{left:232px!important}
@@ -2493,7 +2503,7 @@ window.deskGroup = function(el){ try { if (!el || !matchMedia('(min-width:1000px
 (function(){ const mq = matchMedia('(min-width:1000px)'); let was = mq.matches; mq.addEventListener && mq.addEventListener('change', () => { if (mq.matches !== was) location.reload(); }); })();
 /* Abgleich Handy ↔ PC: verschlüsselt (AES-GCM, Schlüssel aus deinem Passwort) in einem geheimen GitHub-Gist */
 (function(){
-  const SK = ['ak_pos', 'ak_imp', 'ak_tx', 'ak_favs', 'pos', 'ksig', 'hub_acc', 'hub_hist'], FN = 'vermoegen-sync.json', API = 'https://api.github.com', LS = localStorage;
+  const SK = ['ak_pos', 'ak_imp', 'ak_tx', 'ak_favs', 'pos', 'ksig', 'hub_acc', 'hub_set', 'hub_hist'], FN = 'vermoegen-sync.json', API = 'https://api.github.com', LS = localStorage;
   const h = s => { s = s == null ? '∅' : s; let x = 5381, y = 52711; for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); x = Math.imul(x, 33) ^ c; y = Math.imul(y, 31) ^ c; } return (x >>> 0).toString(36) + (y >>> 0).toString(36) + s.length; };
   const cfg = () => { try { return JSON.parse(LS.getItem('sync_cfg') || 'null'); } catch (e) { return null; } };
   const st = (m, ok) => { LS.setItem('sync_st', JSON.stringify({m, ok, at: Date.now()})); dispatchEvent(new CustomEvent('hubsync', {detail: {m, ok}})); };
