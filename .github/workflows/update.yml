@@ -1,0 +1,53 @@
+name: Aktien Dashboard Update
+
+on:
+  schedule:
+    - cron: "23 6,16,22 * * 1-5"   # werktags morgens, nach Xetra-Schluss und nach US-Schluss (UTC)
+  workflow_dispatch:                # Knopf "Run workflow" zum manuellen Starten
+  push:
+    branches: [main]
+    paths: ["update.py", "wunsch.txt", "requirements.txt", ".github/workflows/update.yml"]
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Code holen
+        uses: actions/checkout@v4
+
+      - name: Python einrichten
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Pakete installieren
+        run: pip install -r requirements.txt
+
+      - name: Daten laden und Seite bauen
+        run: python update.py
+
+      - name: Pages vorbereiten
+        uses: actions/configure-pages@v5
+
+      - name: Seite hochladen
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+      - name: Auf GitHub Pages veröffentlichen
+        id: deployment
+        uses: actions/deploy-pages@v4
