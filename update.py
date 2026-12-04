@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 15 – 05.12.2026 00:21
-APP_VERSION = "15 (05.12.2026 00:21)"
+# Aktien-Dashboard – Version 16 – 05.12.2026 00:46
+APP_VERSION = "16 (05.12.2026 00:46)"
 import os, sys, json, time, math, re, datetime as dt
 import numpy as np
 import pandas as pd
@@ -2367,7 +2367,7 @@ document.addEventListener('click', e => { const a = e.target.closest('[data-padd
 function alertBox(m){ const x = document.createElement('div'); x.className = 'toast'; x.textContent = m; document.body.append(x); setTimeout(() => x.remove(), 2200); }
 
 // ---------- Sichern / Wiederherstellen (Aktien + Krypto-Positionen, gleiche Adresse) und Scalable-Import
-const KEYS = ['ak_pos', 'ak_imp', 'ak_tx', 'ak_favs', 'pos', 'ksig'];
+const KEYS = ['ak_pos', 'ak_imp', 'ak_tx', 'ak_favs', 'pos', 'ksig', 'kimp'];
 function backupSave(){ const o = {app: 'Aktien Score', v: D.v, at: new Date().toISOString(), data: {}}; KEYS.forEach(k => { const v = localStorage.getItem(k); if (v != null) o.data[k] = v; });
   const b = new Blob([JSON.stringify(o, null, 1)], {type: 'application/json'}), a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = `depot-sicherung-${new Date().toISOString().slice(0, 10)}.json`; document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000); alertBox('Sicherung gespeichert'); }
 function backupLoad(file){ const fr = new FileReader(); fr.onload = () => { try { const o = JSON.parse(fr.result); if (!o.data) throw 0; Object.entries(o.data).forEach(([k, v]) => { if (KEYS.includes(k)) localStorage.setItem(k, v); });
@@ -2495,7 +2495,7 @@ render(); strLoad().then(() => { if (tab === 'home') render(); }); if (location.
   addEventListener('pageshow', () => { nav.style.transform = ''; nav.style.opacity = ''; });
 } catch (e) {} })();
 /* Banking-Ansicht am PC: Abschnitte (Überschrift + Karten) nebeneinander */
-window.deskGroup = function(el){ try { if (!el || !matchMedia('(min-width:1000px)').matches || el.classList.contains('dgrid')) return; const kids = [...el.children]; if (kids.length < 2) return;
+window.deskGroup = function(el){ try { if (!el) return; el.classList.remove('dgrid'); if (!matchMedia('(min-width:1000px)').matches) return; const kids = [...el.children].filter(k => !k.classList.contains('dblk')); if (kids.length < 2) return;
   const groups = []; let g = null; kids.forEach(k => { if (k.tagName === 'H2' || !g) { g = []; groups.push(g); } g.push(k); });
   if (groups.length < 2) return; el.classList.add('dgrid');
   groups.forEach((g, i) => { const s = document.createElement('section'); s.className = 'dblk'; const big = g.some(x => x.matches && (x.matches('.chart,table,.tw') || x.querySelector('.chart,table,.tw,[id$="c"]')));
@@ -2503,7 +2503,7 @@ window.deskGroup = function(el){ try { if (!el || !matchMedia('(min-width:1000px
 (function(){ const mq = matchMedia('(min-width:1000px)'); let was = mq.matches; mq.addEventListener && mq.addEventListener('change', () => { if (mq.matches !== was) location.reload(); }); })();
 /* Abgleich Handy ↔ PC: verschlüsselt (AES-GCM, Schlüssel aus deinem Passwort) in einem geheimen GitHub-Gist */
 (function(){
-  const SK = ['ak_pos', 'ak_imp', 'ak_tx', 'ak_favs', 'pos', 'ksig', 'hub_acc', 'hub_set', 'hub_hist'], FN = 'vermoegen-sync.json', API = 'https://api.github.com', LS = localStorage;
+  const SK = ['ak_pos', 'ak_imp', 'ak_tx', 'ak_favs', 'pos', 'ksig', 'kimp', 'hub_acc', 'hub_set', 'hub_hist'], FN = 'vermoegen-sync.json', API = 'https://api.github.com', LS = localStorage;
   const h = s => { s = s == null ? '∅' : s; let x = 5381, y = 52711; for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); x = Math.imul(x, 33) ^ c; y = Math.imul(y, 31) ^ c; } return (x >>> 0).toString(36) + (y >>> 0).toString(36) + s.length; };
   const cfg = () => { try { return JSON.parse(LS.getItem('sync_cfg') || 'null'); } catch (e) { return null; } };
   const st = (m, ok) => { LS.setItem('sync_st', JSON.stringify({m, ok, at: Date.now()})); dispatchEvent(new CustomEvent('hubsync', {detail: {m, ok}})); };
