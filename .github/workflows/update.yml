@@ -1,4 +1,4 @@
-# Aktien-Dashboard Steuerdatei – Stand 04.12.2026 18:00 (mit SEC_EMAIL)
+# Aktien-Dashboard Steuerdatei – Stand 04.12.2026 18:30 (mit SEC_EMAIL und Telegram)
 name: Aktien Dashboard Update
 
 on:
@@ -42,6 +42,7 @@ jobs:
         run: python update.py
         env:
           SEC_EMAIL: ${{ secrets.SEC_EMAIL }}
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
 
       - name: Pages vorbereiten
         uses: actions/configure-pages@v5
