@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 8 – 04.12.2026 19:07
-APP_VERSION = "8 (04.12.2026 19:07)"
+# Aktien-Dashboard – Version 9 – 04.12.2026 19:48
+APP_VERSION = "9 (04.12.2026 19:48)"
 import os, sys, json, time, math, re, datetime as dt
 import numpy as np
 import pandas as pd
@@ -634,7 +634,7 @@ PSTRATS = {"mom10": "Momentum: die 10 stärksten Aktien", "etfrot": "ETF-Rotatio
            "lowvol": "Ruhige Aktien", "core": "Kern (80 % Welt) + Momentum (20 %)", "secrot": "Sektor-Rotation",
            "rev": "Umkehr: schwächste Aktie je Sektor", "revq": "Umkehr mit Qualitätsfilter", "revetf": "Umkehr mit Sektor-ETFs", "revcty": "Umkehr mit Länder-ETFs",
            "value": "Kaufzone: günstige Qualitätsaktien", "crash": "Welt-ETF mit Crash-Schutz (streng)", "crashs": "Welt-ETF mit Crash-Schutz (sanft)",
-           "crashsp": "S&P 500 mit Crash-Schutz", "crashdax": "DAX mit Crash-Schutz",
+           "crashsp": "S&P 500 mit Crash-Schutz", "crashdax": "DAX mit Crash-Schutz", "multi": "Welt-ETF Mehr-Faktoren (Trend, Bewertung, Benner)",
            "allw": "All-World halten (Messlatte)", "cash": "Tagesgeld"}
 PRULES = {
     "mom10": ["Einmal im Monat: alle Aktien nach ihrem Kursplus der letzten 12 Monate ordnen (der letzte Monat zählt nicht).", "Die 10 stärksten werden zu je 10 % gehalten. Wer aus den Top 10 fällt, wird verkauft."],
@@ -657,6 +657,8 @@ PRULES = {
     "crashs": ["Wie die strenge Variante, aber unter der 10-Monats-Linie wird nur auf 50 % reduziert.", "Das verpasst weniger schnelle Erholungen und kostet weniger Steuern."],
     "crashsp": ["10-Monats-Regel (streng) mit dem S&P-500-ETF statt All-World."],
     "crashdax": ["10-Monats-Regel (streng) mit dem DAX-ETF statt All-World."],
+    "multi": ["Einmal im Monat drei Faktoren prüfen: Trend (über der 10-Monats-Linie), Bewertung (Shiller-KGV unter seinem 20-Jahres-Median) und Benner-Zyklus (zwischen Kauf- und Verkaufsjahr).",
+              "Es zählen nur Faktoren, die im Langzeit-Test ab 1871 allein etwas gebracht haben. Alle gut: 100 % im All-World-ETF, mindestens die Hälfte: 70 %, sonst 40 %. Rest Tagesgeld."],
     "allw": ["Zum Start alles in den All-World-ETF und liegen lassen.", "Die Messlatte: so legt jemand an, der sich nicht kümmern will."],
     "cash": ["Alles auf dem Tagesgeld, verzinst mit dem EZB-Einlagezins.", "Zeigt, ob sich das Risiko überhaupt gelohnt hat."]}
 ETF_ROT = ["ALLW", "SXR8.DE", "EXSA.DE", "IS3N.DE", "SXRV.DE", "4GLD.DE"]
@@ -822,6 +824,22 @@ def portfolio(P, cal, meta, rfd, i0, key, budget=10000.0, log_trades=False):
             if len(held) < 10: out["ALLW"] = 0.1 * (10 - len(held))
             return out
         return port_run(P, cal, keys, tf_of, rfd, i0, t, monthly, budget, tol=0.04, log_trades=log_trades)
+    if key == "multi":
+        use = MF.get("use") or []
+        mstart = np.flatnonzero(first)
+        def t(j):
+            prev = mstart[mstart <= j][-11:-1]; good = []
+            if "trend" in use:
+                ma = np.nanmean(P["ALLW"][prev]) if len(prev) >= 10 else np.nan
+                good.append(not (ma > 0) or P["ALLW"][j] > ma)
+            if "cape" in use and MF.get("cape"):
+                mk = cal[j].year * 12 + cal[j].month; ks = [k for k in MF["cape"] if k < mk]
+                good.append(MF["cape"][max(ks)] if ks else True)
+            if "benner" in use:
+                good.append(benner_in(cal[j].year))
+            fr = sum(good) / len(good) if good else 1.0
+            return {"ALLW": 1.0 if fr >= 0.999 else 0.7 if fr >= 0.5 else 0.4}
+        return port_run(P, cal, keys, tf_of, rfd, i0, t, monthly, budget, tol=0.05, log_trades=log_trades)
     if key in ("crash", "crashs", "crashsp", "crashdax"):
         u = {"crash": "ALLW", "crashs": "ALLW", "crashsp": "SXR8.DE", "crashdax": "EXS1.DE"}[key]
         if u not in P: return None
@@ -961,7 +979,8 @@ def sec_fund(cikmap, sym):
     return res if "eps" in res else None
 
 
-YF_TYPES = ["quarterlyDilutedEPS", "annualDilutedEPS", "quarterlyBasicEPS", "annualBasicEPS", "annualDilutedAverageShares", "annualBasicAverageShares", "quarterlyDilutedAverageShares", "quarterlyTotalRevenue", "annualTotalRevenue", "quarterlyNetIncome", "annualNetIncome",
+YF_TYPES = ["quarterlyDilutedEPS", "annualDilutedEPS", "quarterlyBasicEPS", "annualBasicEPS", "annualDilutedAverageShares", "annualBasicAverageShares", "quarterlyDilutedAverageShares",
+            "annualOrdinarySharesNumber", "quarterlyOrdinarySharesNumber", "annualShareIssued", "quarterlyShareIssued", "quarterlyTotalRevenue", "annualTotalRevenue", "quarterlyNetIncome", "annualNetIncome",
             "annualTotalLiabilitiesNetMinorityInterest", "annualTotalAssets"]
 
 
@@ -982,6 +1001,24 @@ def yf_crumb():
         except Exception as e:
             diag("yf", f"Crumb: {e}")
     return CRUMB["c"]
+
+
+def yf_shares_now(sym):
+    c = yf_crumb()
+    for host in ("query2", "query1"):
+        try:
+            q = {"symbols": sym}
+            if c: q["crumb"] = c
+            r = S.get(f"https://{host}.finance.yahoo.com/v7/finance/quote", params=q, timeout=20)
+            if r.status_code == 200:
+                x = ((r.json().get("quoteResponse") or {}).get("result") or [{}])[0]
+                v = x.get("sharesOutstanding") or x.get("impliedSharesOutstanding")
+                if v: return float(v)
+            else:
+                diag("yf", f"{sym} Aktienzahl: HTTP {r.status_code}")
+        except Exception as e:
+            diag("yf", f"{sym} Aktienzahl: {str(e)[:60]}")
+    return None
 
 
 def yf_fund(sym):
@@ -1022,10 +1059,23 @@ def yf_fund(sym):
     if not res.get("eps"):                       # Ersatz 1: einfacher Gewinn je Aktie
         rows = [(e - 91, e, v, e + 60) for e, v in got.get("quarterlyBasicEPS", [])] + [(e - 365, e, v, e + 90) for e, v in got.get("annualBasicEPS", [])]
         if rows: res["eps"] = ttm_from_facts(rows)
-    if not res.get("eps") and got.get("annualNetIncome"):      # Ersatz 2: Gewinn ÷ Aktienzahl
-        sh = dict(got.get("annualDilutedAverageShares") or got.get("annualBasicAverageShares") or [])
-        rows = [(e - 365, e, v / sh[e], e + 90) for e, v in got["annualNetIncome"] if sh.get(e)]
-        if rows: res["eps"] = ttm_from_facts(rows)
+    if not res.get("eps") and res.get("ni"):                    # Ersatz 2: Gewinn (12 Monate) ÷ Aktienzahl
+        shs = []
+        for k in ("quarterlyOrdinarySharesNumber", "annualOrdinarySharesNumber", "quarterlyShareIssued", "annualShareIssued", "quarterlyDilutedAverageShares", "annualDilutedAverageShares", "annualBasicAverageShares"):
+            shs += [(e, v) for e, v in got.get(k, []) if v and v > 0]
+        src = "Bilanz"
+        if not shs:                                             # Ersatz 3: heutige Aktienzahl für alle Zeitpunkte
+            n_now = yf_shares_now(sym)
+            if n_now:
+                shs = [(0, n_now)]; src = "heute"
+        if shs:
+            shs.sort(); se = np.array([x[0] for x in shs]); sv = np.array([x[1] for x in shs], float)
+            def shares_at(e):
+                i = int(np.searchsorted(se, e + 45, side="right")) - 1
+                return sv[max(0, i)]
+            res["eps"] = [(a, v / shares_at(e), e) for a, v, e in res["ni"]]
+            res["epsnote"] = f"Gewinn ÷ Aktienzahl ({src})"
+            diag("yf", f"{sym}: Gewinn je Aktie aus Gewinn ÷ Aktienzahl ({src})") if src == "heute" else None
     for key, an in (("liab", "annualTotalLiabilitiesNetMinorityInterest"), ("assets", "annualTotalAssets")):
         if got.get(an):
             res[key] = sorted((e + 90, v, e) for e, v in got[an])
@@ -1129,13 +1179,13 @@ def val_series(f, t, raw_unsplit, raw_split):
     cur_lo = cur_hi = np.nan; start = None
     for j in range(n):
         if newm[j]:
-            h = pe[:j + 1]; h = h[~np.isnan(h)]
+            h = pe[max(0, j - 2520):j + 1]; h = h[~np.isnan(h)]          # Maßstab: die letzten 10 Jahre
             if len(h) >= 60:                        # so früh wie möglich (anfangs wenige Vergleichswerte)
                 h = np.clip(h, 0, 200); cur_lo, cur_hi = np.percentile(h, 20), np.percentile(h, 80)
         lo[j], hi[j] = cur_lo, cur_hi
     ok = ~np.isnan(pe)
     if ok.sum() > 250:
-        h = np.clip(pe[ok], 0, 200)
+        w = pe[-2520:]; w = w[~np.isnan(w)]; h = np.clip(w, 0, 200)
         last = pe[ok][-1]; pct_now = float((h < last).mean() * 100)
     else:
         pct_now = None
@@ -1214,6 +1264,25 @@ def thin(g, step=3):
     return [[d.year, d.month, sig(v)] for d, v in sel]
 
 
+# Benner-Zyklus (Samuel Benner, 1875; Jahreszahlen der bekannten Tafel ab 1924)
+BENNER_BUY = [1924, 1931, 1942, 1951, 1958, 1969, 1978, 1985, 1996, 2005, 2012, 2023, 2032, 2039, 2050]
+BENNER_SELL = [1926, 1935, 1945, 1953, 1962, 1972, 1980, 1989, 1999, 2007, 2016, 2026, 2034, 2043, 2053]
+MF = {"use": [], "factors": {}, "cape": {}}
+
+
+def benner_in(year):
+    ev = sorted([(y, 1) for y in BENNER_BUY] + [(y, 0) for y in BENNER_SELL])
+    st = 1
+    for y, v in ev:
+        if y <= year: st = v
+    return bool(st)
+
+
+def benner_next():
+    y = dt.date.today().year
+    return {"kauf": next((x for x in BENNER_BUY if x > y), None), "verkauf": next((x for x in BENNER_SELL if x >= y), None), "jetzt": "investiert" if benner_in(y) else "draußen"}
+
+
 def longterm():
     out = {"french": None, "shiller": None, "err": []}
     if OFFLINE:
@@ -1273,14 +1342,30 @@ def longterm():
         med = sh["cape"].rolling(240, min_periods=120).median()
         cheap = ((sh["cape"] <= med) | med.isna() | sh["cape"].isna()).astype(float).shift(1).fillna(1).values > 0
         r_hold = (tr - 1).values; cash = cash.values
+        ben = np.array([benner_in(d.year) for d in sh.index])
+        def run(good):
+            return np.where(good, r_hold, 0.4 * r_hold + 0.6 * cash)
+        F = {"trend": sig_in, "cape": cheap, "benner": ben}
         r_strict = np.where(sig_in, r_hold, cash)
         r_soft = np.where(sig_in, r_hold, 0.5 * r_hold + 0.5 * cash)
         r_cape = np.where(cheap, r_hold, 0.6 * r_hold + 0.4 * cash)
-        r_mix = np.where(sig_in, np.where(cheap, r_hold, 0.8 * r_hold + 0.2 * cash), 0.5 * r_hold + 0.5 * cash)
-        G = {"hold": pd.Series(1 + r_hold, index=sh.index).cumprod(), "strict": pd.Series(1 + r_strict, index=sh.index).cumprod(), "soft": pd.Series(1 + r_soft, index=sh.index).cumprod(),
-             "cape": pd.Series(1 + r_cape, index=sh.index).cumprod(), "mix": pd.Series(1 + r_mix, index=sh.index).cumprod()}
+        cum = lambda r: pd.Series(1 + r, index=sh.index).cumprod()
+        Gh = cum(r_hold); FT = {}
+        for k, good in F.items():                                 # jeder Faktor erst allein (100 % gut / 40 % schlecht)
+            g = cum(run(good)); a, b = lt_stats(g), lt_stats(Gh); w = win10(g, Gh)
+            ok = (a["cagr"] >= b["cagr"] - 0.3 and a["mdd"] >= b["mdd"] + 5) or (w[1] and w[0] / w[1] >= 0.5)
+            FT[k] = {"g": g, "ok": bool(ok), "now": bool(good[-1]) if k != "trend" else bool(sh["p"].iloc[-1] > ma10.iloc[-1])}
+        use = [k for k in F if FT[k]["ok"]]
+        if use:
+            cnt = sum(F[k].astype(float) for k in use) / len(use)
+            expo = np.where(cnt >= 0.999, 1.0, np.where(cnt >= 0.5, 0.7, 0.4))
+        else:
+            expo = np.ones(len(r_hold))
+        r_multi = expo * r_hold + (1 - expo) * cash
+        G = {"hold": Gh, "strict": cum(r_strict), "soft": cum(r_soft), "cape": FT["cape"]["g"], "benner": FT["benner"]["g"], "multi": cum(r_multi)}
         N = {"hold": "US-Markt halten (S&P mit Dividenden)", "strict": "10-Monats-Regel streng (0/100 %)", "soft": "10-Monats-Regel sanft (50/100 %)",
-             "cape": "Bewertung: teuer → 60 % (Shiller-KGV)", "mix": "Kombi: Trend sanft + Bewertung"}
+             "cape": "Bewertung allein: teuer → 40 % (Shiller-KGV)", "benner": "Benner-Zyklus allein: Verkaufsjahr → 40 %", "multi": ("Mehr-Faktoren (" + " + ".join({"trend": "Trend", "cape": "Bewertung", "benner": "Benner"}[k] for k in use) + ")") if use else "Mehr-Faktoren (kein Faktor trägt – entspricht Halten)"}
+        MF.update({"use": use, "factors": {k: {"ok": FT[k]["ok"], "now": FT[k]["now"]} for k in F}})
         sw = (sh["p"] > ma10).astype(int).diff().abs().sum()
         res = {}
         for k in G:
@@ -1296,7 +1381,10 @@ def longterm():
         cape_now = sh["cape"].dropna()
         out["shiller"] = {"lines": res, "crash": crashes, "from": f"{sh.index[0].year}", "switch_py": round(float(sw) / (len(sh) / 12), 2),
                           "cape": round(float(cape_now.iloc[-1]), 1) if len(cape_now) else None, "cape_med": round(float(med.dropna().iloc[-1]), 1) if med.notna().any() else None,
-                          "in": bool(sh["p"].iloc[-1] > ma10.iloc[-1])}
+                          "in": bool(sh["p"].iloc[-1] > ma10.iloc[-1]), "factors": MF["factors"], "use": use, "expo_now": float(expo[-1]),
+                          "benner_next": benner_next()}
+        # Bewertungs-Signal monatlich für die Welt-ETF-Strategie
+        MF["cape"] = {d.year * 12 + d.month: bool(v) for d, v in zip(sh.index, (sh["cape"] <= med) | med.isna())}
     return out
 
 
@@ -1503,6 +1591,19 @@ def main():
     today = str(dt.date.today()); vh[today] = {k: [round(float(v["pe"][-1]), 2) if v["pe"][-1] > 0 else None, sig(float(v["eps"][-1])) if v["eps"][-1] == v["eps"][-1] else None] for k, v in VS.items()}
     with open("site/data/valhist.json", "w") as f:
         json.dump(vh, f, separators=(",", ":"))
+    try:
+        LT = longterm()
+    except Exception as e:
+        LT = {"french": None, "shiller": None, "err": [f"Langzeit: {str(e)[:100]}"]}
+    if not LT.get("french") or not LT.get("shiller"):
+        old = prev_site("lt.json") or {}
+        for k in ("french", "shiller"):
+            if not LT.get(k) and old.get(k):
+                LT[k] = old[k]; LT["err"].append(f"{k}: Daten aus dem letzten Lauf")
+    for e in LT.get("err", []):
+        log(e)
+    if not MF.get("factors") and LT.get("shiller"):
+        MF["use"] = [k for k in LT["shiller"].get("use", []) if k != "cape" or MF.get("cape")]
     strat_out = {}
     for key in PSTRATS:
         res = {}
@@ -1649,17 +1750,6 @@ def main():
         rows.append({"id": fid, "n": m["n"], "isin": m["isin"], "wkn": m["wkn"], "sym": sym, "art": m["art"], "tf": m["tf"], "tile": m["tile"], "cur": m["cur"],
                      "p": sig(c[-1]), "ch": round((c[-1] / c[-2] - 1) * 100, 2), "d": int(t[-1]), "first": int(t[0]), "chg": ch, "arch": arch,
                      "sec": SECT.get(sym) or SECT_ETF.get(sym), "f": fs, "sig": sigo})
-    try:
-        LT = longterm()
-    except Exception as e:
-        LT = {"french": None, "shiller": None, "err": [f"Langzeit: {str(e)[:100]}"]}
-    if not LT.get("french") or not LT.get("shiller"):
-        old = prev_site("lt.json") or {}
-        for k in ("french", "shiller"):
-            if not LT.get(k) and old.get(k):
-                LT[k] = old[k]; LT["err"].append(f"{k}: Daten aus dem letzten Lauf")
-    for e in LT.get("err", []):
-        log(e)
     with open("site/data/lt.json", "w") as f:
         json.dump(LT, f, separators=(",", ":"), default=jdef)
     ltsum = {k: ({"lines": {a: {x: y for x, y in b.items() if x != "c"} for a, b in LT[k]["lines"].items()}, **{x: y for x, y in LT[k].items() if x != "lines"}} if LT.get(k) else None) for k in ("french", "shiller")}
@@ -1766,6 +1856,8 @@ a{color:var(--acc)}
 .tstrip{margin:2px -6px 6px;height:26px;border-radius:9px;background:var(--card2);color:var(--mut);font-size:11px;display:flex;align-items:center;justify-content:center;touch-action:none;user-select:none;cursor:ew-resize}
 .chart{touch-action:none}.vln{position:absolute;top:0;bottom:24px;width:0;border-left:1px dashed var(--mut);z-index:2;pointer-events:none;display:none}
 .sgs{display:block;font-size:10.5px;font-weight:800;margin-bottom:2px}.sgs.up{color:var(--up)}.sgs.dn{color:var(--dn)}
+.pform label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--mut);font-weight:600}.pform #pBtn{grid-column:1/-1}.suf{position:relative;display:block}.suf input{padding-right:52px!important}.suf em{position:absolute;right:12px;top:50%;transform:translateY(-50%);font-style:normal;color:var(--mut);font-size:13px;pointer-events:none}
+.imp{width:100%;border-collapse:collapse;font-size:13px}.btnrow{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}.btnrow .chip{border:1px solid var(--line2)}
 .why{margin:10px 0 0;padding-left:18px;font-size:14px;line-height:1.6}
 .pform{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px}.pform input{width:100%;border:1px solid var(--line2);background:var(--card2);border-radius:12px;padding:10px;font-size:14px;outline:none}.pform input:focus{border-color:var(--acc)}
 .toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);z-index:50;background:var(--txt);color:var(--bg);padding:10px 16px;border-radius:12px;font-size:14px;font-weight:600}
@@ -1913,7 +2005,7 @@ function mktList(){ if (query) { const q = query.toLowerCase(), L = D.rows.filte
   return `<div class="tiles">${TILES.map(([k, ic, nm, d]) => { const L = tileRows(k); if (!L.length) return ''; const avg = L.reduce((a, r) => a + r.ch, 0) / L.length;
     return `<div class="tile" data-tile="${k}"><div><span class="ic">${ic}</span><b>${esc(nm)}</b><small>${esc(d)}</small></div><small>${L.length} ${k === 'zone' ? 'Aktien' : 'Werte'} · heute <b class="${cls(avg)}" style="display:inline;font-size:12.5px">${pc1(avg)}</b></small></div>`; }).join('')}</div>`; }
 let ltSel = store('lt') || 'shiller', LT = null;
-const LTC = {mkt: '#9aa1ad', hold: '#9aa1ad', cheap: '#0e9f6e', dear: '#e5484d', los: '#0f9d8a', win: '#6366f1', mom: '#f59e0b', strict: '#0f9d8a', soft: '#6366f1', cape: '#f59e0b', mix: '#0e9f6e'};
+const LTC = {mkt: '#9aa1ad', hold: '#9aa1ad', cheap: '#0e9f6e', dear: '#e5484d', los: '#0f9d8a', win: '#6366f1', mom: '#f59e0b', strict: '#0f9d8a', benner: '#a855f7', multi: '#0e9f6e', soft: '#6366f1', cape: '#f59e0b', mix: '#0e9f6e'};
 function ltHtml(){ return `<h2>Langzeit-Check: funktioniert die Idee überhaupt?</h2><div class="card" id="ltc"><p class="note">lädt …</p></div>`; }
 async function renderLT(){ const el = $('ltc'); if (!el) return; if (!LT) { try { LT = await (await fetch('data/lt.json?v=' + encodeURIComponent(D.updated))).json(); } catch (e) { LT = {}; } }
   const sel = LT[ltSel] ? ltSel : (LT.shiller ? 'shiller' : 'french'), X = LT[sel]; if (!X) { el.innerHTML = '<p class="note">Die Langzeitdaten konnten nicht geladen werden.</p>'; return; }
@@ -1923,7 +2015,9 @@ async function renderLT(){ const el = $('ltc'); if (!el) return; if (!LT) { try 
     <div class="chart" id="ltch" style="height:240px"></div><div class="legend">${keys.map(k => `<span><i style="background:${LTC[k]}"></i>${esc(L[k].n)}</span>`).join('')}</div>
     <div class="tw" style="margin-top:10px"><table><tr><th></th><th class="v">pro Jahr</th><th class="v">größter Rückgang</th><th class="v">10-J.-Fenster vorn</th></tr>${keys.map(k => `<tr><td style="white-space:normal">${esc(L[k].n)}</td><td class="v">${yy(L[k].cagr)}</td><td class="v dn">${pc(L[k].mdd)}</td><td class="v">${L[k].w10 ? Math.round(L[k].w10[0] / L[k].w10[1] * 100) + ' %' : '–'}</td></tr>`).join('')}</table></div>
     ${sel === 'shiller' && X.crash ? `<h3 style="font-size:15px;margin:16px 0 4px">Verlust in den großen Abstürzen</h3><div class="tw"><table><tr><th></th>${keys.map(k => `<th class="v">${esc(short(k))}</th>`).join('')}</tr>${X.crash.map(r => `<tr><td>${r.n}</td>${keys.map(k => `<td class="v dn">${r[k] == null ? '–' : pc(r[k])}</td>`).join('')}</tr>`).join('')}</table></div>
-      <p class="note">Heute: US-Markt ${X.in ? '<b class="up">über</b>' : '<b class="dn">unter</b>'} seiner 10-Monats-Linie. Shiller-KGV ${X.cape ?? '–'} (Median der letzten 20 Jahre ${X.cape_med ?? '–'}). Die Regel wechselt im Schnitt ${String(X.switch_py).replace('.', ',')}-mal pro Jahr.</p>` : ''}
+      <p class="note">Heute: US-Markt ${X.in ? '<b class="up">über</b>' : '<b class="dn">unter</b>'} seiner 10-Monats-Linie. Shiller-KGV ${X.cape ?? '–'} (Median der letzten 20 Jahre ${X.cape_med ?? '–'}). Die Regel wechselt im Schnitt ${String(X.switch_py).replace('.', ',')}-mal pro Jahr.</p>
+      ${X.factors ? `<h3 style="font-size:15px;margin:16px 0 4px">Mehr-Faktoren: welcher Faktor trägt allein?</h3><div class="tw"><table><tr><th>Faktor</th><th>Test allein seit ${X.from}</th><th>heute</th></tr>${[['trend', 'Trend (10-Monats-Linie)'], ['cape', 'Bewertung (Shiller-KGV)'], ['benner', 'Benner-Zyklus']].map(([k, l]) => { const f = X.factors[k] || {}; return `<tr><td>${l}</td><td class="${f.ok ? 'up' : 'dn'}">${f.ok ? '✓ bringt etwas – dabei' : '✗ bringt allein nichts – nicht dabei'}</td><td>${f.now ? 'gut' : 'Vorsicht'}</td></tr>`; }).join('')}</table></div>
+      <p class="note">Mehr-Faktoren heute: ${Math.round((X.expo_now || 0) * 100)} % investiert. ${X.benner_next ? `Benner: zurzeit ${X.benner_next.jetzt}, nächstes Verkaufsjahr ${X.benner_next.verkauf ?? '–'}, nächstes Kaufjahr ${X.benner_next.kauf ?? '–'}.` : ''} Benners Jahreszahlen stammen aus der bekannten Tafel (Zyklen 16/18/20 Jahre) und gelten hier ab 1924; davor zählt der Faktor als neutral.</p>` : ''}` : ''}
     ${sel === 'french' && X.dec ? `<h3 style="font-size:15px;margin:16px 0 4px">Rendite pro Jahr je Jahrzehnt</h3><div class="tw"><table><tr><th></th>${keys.map(k => `<th class="v">${esc(short(k))}</th>`).join('')}</tr>${X.dec.map(r => `<tr><td>${r.d}</td>${keys.map(k => `<td class="v ${r[k] != null && r[base] != null && k !== base ? (r[k] > r[base] ? 'up' : 'dn') : ''}">${r[k] == null ? '–' : yy(r[k])}</td>`).join('')}</tr>`).join('')}</table></div>` : ''}
     <p class="note">${sel === 'french' ? 'Daten: Kenneth R. French Data Library – US-Aktien, wertgewichtet, regelmäßig neu sortiert, vor Steuern und Kosten, in US-Dollar. Forschungs-Depots, keine kaufbaren Produkte – sie zeigen, ob die Idee über fast 100 Jahre trägt.' : 'Daten: Robert Shiller (Yale) – S&P-Composite mit Dividenden, monatlich, vor Steuern, in US-Dollar. Bargeld mit dem US-Geldmarktzins. Signal am Monatsende, Umsetzung im Folgemonat.'} „10-J.-Fenster vorn“: Anteil aller 10-Jahres-Zeiträume, in denen die Linie den Markt schlug.</p>`;
   const Lw = window.LightweightCharts, ce = $('ltch'); if (!Lw || !ce) return; const cs = getComputedStyle(document.documentElement);
@@ -1969,6 +2063,10 @@ async function report(n){ let o = repHead(n);
   const b = new Blob([o], {type: 'text/plain;charset=utf-8'}), a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = name; document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000); }
 function moreHtml(){ const edit = D.repo ? `https://github.com/${D.repo}/edit/main/wunsch.txt` : '', fails = (D.log || []).filter(x => !/: ok|fertig/.test(x)).slice(-20);
   return `<h2>Bericht für Claude</h2><div class="card">${PK.map(([n, t, d]) => `<div class="pk" data-pk="${n}"><span class="n">${n}</span><span><b>Paket ${n}: ${t}</b><small>${d}</small></span></div>`).join('')}<p class="note">Tippen speichert eine Textdatei. Schick mir das Paket, nach dem ich frage.</p></div>
+    <h2>Meine Daten</h2><div class="card"><p class="note" style="margin-top:0">Deine Positionen liegen nur in diesem Browser. Sichere sie ab und zu als Datei, z. B. in Google Drive – damit kommst du auch auf einem neuen Handy wieder an sie heran.</p>
+      <div class="btnrow"><button class="chip on" data-bk="save">Sichern</button><button class="chip" data-bk="load">Wiederherstellen</button><button class="chip" data-bk="csv">Scalable-Datei einlesen</button></div>
+      <input type="file" id="fBk" accept=".json,application/json" hidden><input type="file" id="fCsv" accept=".csv,text/csv,text/plain" hidden><div id="impBox"></div>
+      <p class="note">Scalable: im Browser unter Transaktionen „Export CSV“. Die Datei wird nur hier im Browser gelesen. Bereits übernommene Trades werden beim nächsten Einlesen erkannt und nicht doppelt gezählt.</p></div>
     <h2>Wert fehlt?</h2><div class="card"><p class="note" style="margin:0">Trag die ISIN, WKN oder das Kürzel in die Datei <b>wunsch.txt</b> im Repo ein (eine Zeile je Wert). Ab dem nächsten Lauf steht er unter „Wunschliste“.${edit ? ` <a href="${edit}" target="_blank" rel="noopener">wunsch.txt bearbeiten ↗</a>` : ''}</p>${D.wish && D.wish.length ? `<p class="note">Letzter Lauf: ${D.wish.map(esc).join(' · ')}</p>` : ''}</div>
     <h2>So wird gerechnet</h2><div class="card note" style="margin-top:0">Kurse: Yahoo Finance (Ersatz Stooq), in Euro, dividendenbereinigt. Messlatte All-World: ${esc(D.bmsrc)} (verkettet). Bargeld/Tagesgeld: ${esc(D.rfsrc)}. Inflation: ${esc(D.inflsrc)}.<br>Steuer: Abgeltungsteuer ${String(D.tax.rate * 100).replace('.', ',')} %, Sparerpauschbetrag ${D.tax.free} €, Verlustvortrag, ETFs mit 30 % Teilfreistellung, offene Gewinne am Ende so gerechnet, als würde heute verkauft. Gebühr ${D.tax.fee * 100} % je Trade. Gold- und Rohstoff-ETCs vereinfacht wie Aktien besteuert. Signale zum Tagesschluss.<br>Keine Anlageberatung.</div>
     ${fails.length ? `<details class="card"><summary>Datenprobleme im letzten Lauf (${fails.length})</summary><p class="note">${fails.map(esc).join('<br>')}</p></details>` : ''}
@@ -1997,8 +2095,8 @@ function fundHtml(r){ const f = r.f; if (!f) return `<div class="card note">Für
   return `<h2>Bewertung</h2><div class="card"><div class="ctl"><b>${zone ? '<span class="pill z" style="font-size:13px">In der Kaufzone</span>' : dear ? '<span class="pill r" style="font-size:13px">Teuer</span>' : '<span class="pill" style="font-size:13px">Normal bewertet</span>'}</b><small class="mut">Quelle: ${esc(f.src)}</small></div>
     <div class="grid" style="margin-top:12px"><div class="kv"><small>KGV heute</small><b>${f.pe == null ? '–' : f.pe.toLocaleString('de-DE')}</b></div><div class="kv"><small>Kaufzone bis</small><b class="up">${f.lo ? eur(f.lo) : '–'}</b></div>
       <div class="kv"><small>Abstand zur Kaufzone</small><b class="${zone ? 'up' : ''}">${zone ? 'erreicht' : dist == null ? '–' : pc1(dist)}</b></div><div class="kv"><small>Teuer ab</small><b class="dn">${f.hi ? eur(f.hi) : '–'}</b></div></div>
-    ${pos != null ? `<div class="zbar"><i style="left:${pos}%"></i></div><div class="ctl note"><span>günstig</span><span>KGV billiger als in ${100 - pos} % der Zeit seit ${f.since ? new Date(f.since * 864e5).getFullYear() : ''}</span><span>teuer</span></div>` : ''}
-    <p class="note">Kaufzone = Kurs, bei dem das KGV (Kurs ÷ Gewinn der letzten 12 Monate) so niedrig ist wie in den günstigsten 20 % der eigenen Vergangenheit${f.pelo ? ' (KGV ' + f.pelo.toLocaleString('de-DE') + ')' : ''}; teuer = teuerste 20 %${f.pehi ? ' (KGV ' + f.pehi.toLocaleString('de-DE') + ')' : ''}. Die Zone wandert mit dem Gewinn: Sinkt der Gewinn, rutscht sie nach unten.</p>
+    ${pos != null ? `<div class="zbar"><i style="left:${pos}%"></i></div><div class="ctl note"><span>günstig</span><span>KGV billiger als in ${100 - pos} % der letzten 10 Jahre</span><span>teuer</span></div>` : ''}
+    <p class="note">Kaufzone = Kurs, bei dem das KGV (Kurs ÷ Gewinn der letzten 12 Monate) so niedrig ist wie in den günstigsten 20 % der letzten 10 Jahre${f.pelo ? ' (KGV ' + f.pelo.toLocaleString('de-DE') + ')' : ''}; teuer = teuerste 20 %${f.pehi ? ' (KGV ' + f.pehi.toLocaleString('de-DE') + ')' : ''}. Die Zone wandert mit dem Gewinn: Sinkt der Gewinn, rutscht sie nach unten.</p>
     ${f.ev ? `<div class="tw"><table><tr><th>Eintritt in …</th><th class="v">Anzahl</th><th class="v">Ø nach 1 J.</th><th class="v">davon im Plus</th><th class="v">Ø nach 3 J.</th></tr>${[['b', 'Kaufzone'], ['s', 'Verkaufszone']].map(([k, l]) => { const x = f.ev[k] || {}; return `<tr><td>${l}</td><td class="v">${x.n ?? 0}</td><td class="v ${cls(x.r1)}">${x.r1 == null ? '–' : pc1(x.r1)}</td><td class="v">${x.h1 == null ? '–' : x.h1 + ' %'}</td><td class="v ${cls(x.r3)}">${x.r3 == null ? '–' : pc1(x.r3)}</td></tr>`; }).join('')}</table></div><p class="note">Im Chart markiert (▲ Kaufzone, ▼ Verkaufszone) mit dem Kursergebnis ein Jahr später. Die ersten Monate einer Zone beruhen auf wenigen Vergleichswerten.</p>` : ''}</div>
     <h2>Qualitäts-Check</h2><div class="card"><div class="ql"><span>Gewinn der letzten 12 Monate positiv</span>${ok(f.ni == null ? null : f.ni > 0)}</div>
       <div class="ql"><span>Umsatz nicht geschrumpft${f.rg != null ? ` <small class="mut">(${pc1(f.rg)} zum Vorjahr)</small>` : ''}</span>${ok(f.rg == null ? null : f.rg >= -3)}</div>
@@ -2055,17 +2153,67 @@ function posCalc(r){ const L = (POSA[r.id] || []).map((e, i) => [e, i]).sort((a,
 function posHtml(r){ const {T, S} = posCalc(r), g = S.v - S.c;
   return `<h2>Meine Position</h2><div class="card">${T.length ? `<div class="grid"><div class="kv"><small>Wert</small><b>${eur(S.v)}</b></div><div class="kv"><small>Gewinn</small><b class="${cls(g)}">${eur(g)} <small>${pc1(S.c ? g / S.c * 100 : null)}</small></b></div>
       <div class="kv"><small>Ø Kaufkurs · Stück</small><b>${eur(S.c / S.n)} · ${S.n.toLocaleString('de-DE')}</b></div><div class="kv"><small>Steuer bei Verkauf ca.</small><b>${eur(S.t)}</b></div></div>
-    <div class="tw" style="margin-top:10px"><table><tr><th>#</th><th>Kauf</th><th class="v">Stück</th><th class="v">Gewinn</th><th class="v">Steuer</th><th>Einschätzung</th><th></th></tr>${T.map(x => `<tr><td>${x.k + 1}</td><td>${eur(x.e.p)}<br><small class="mut">${x.e.d ? dde(x.e.d) : 'ohne Datum'}</small></td><td class="v">${x.e.n.toLocaleString('de-DE')}</td><td class="v ${cls(x.g)}">${eur(x.g)}<br><small>${pc1(x.g / x.cost * 100)}</small></td><td class="v">${eur(x.tax)}</td><td style="white-space:normal;min-width:120px" class="${/verkaufen/.test(x.tip) ? 'dn' : ''}">${esc(x.tip)}</td><td><button class="chip" data-pdel="${x.i}" style="padding:4px 9px">×</button></td></tr>`).join('')}</table></div>
+    <div class="tw" style="margin-top:10px"><table><tr><th>#</th><th>Kauf</th><th class="v">Stück</th><th class="v">Gewinn</th><th class="v">Steuer</th><th>Einschätzung</th><th></th></tr>${T.map(x => `<tr><td>${x.k + 1}</td><td>${eur(x.e.p)}<br><small class="mut">${x.e.d ? dde(x.e.d) : 'ohne Datum'}</small></td><td class="v">${x.e.n.toLocaleString('de-DE')}</td><td class="v ${cls(x.g)}">${eur(x.g)}<br><small>${pc1(x.g / x.cost * 100)}</small></td><td class="v">${eur(x.tax)}</td><td style="white-space:normal;min-width:120px" class="${/verkaufen/.test(x.tip) ? 'dn' : ''}">${esc(x.tip)}</td><td style="white-space:nowrap"><button class="chip" data-pedit="${x.i}" style="padding:4px 8px" aria-label="bearbeiten">✎</button><button class="chip" data-pdel="${x.i}" style="padding:4px 9px">×</button></td></tr>`).join('')}</table></div>
     <p class="note">Reihenfolge nach Kaufdatum: zuerst gekauft = zuerst verkauft (so rechnet auch das Finanzamt). Steuer grob mit 26,375 %${r.art === 'E' ? ' auf 70 % des Gewinns (Teilfreistellung)' : ''}, ohne Pauschbetrag und Verlusttöpfe.</p>` : '<p class="note" style="margin-top:0">Trag deine Käufe ein – Ausführungspreis und Stückzahl, das Datum ist freiwillig. Gespeichert wird nur auf diesem Gerät.</p>'}
-    <div class="pform"><input id="pP" type="number" inputmode="decimal" placeholder="Kaufkurs €"><input id="pN" type="number" inputmode="decimal" placeholder="Stück"><input id="pD" type="date"><button class="chip on" data-padd="${r.id}">+ Tranche</button></div></div>`; }
+    <div class="pform"><label>Kaufkurs<span class="suf"><input id="pP" type="number" inputmode="decimal" step="any" min="0"><em>€</em></span></label><label>Anzahl<span class="suf"><input id="pN" type="number" inputmode="decimal" step="any" min="0"><em>Stück</em></span></label>
+      <label>Kaufdatum <small class="mut">(freiwillig)</small><input id="pD" type="date" max="${new Date().toISOString().slice(0, 10)}"></label><input type="hidden" id="pE" value="">
+      <button class="chip on" data-padd="${r.id}" id="pBtn">+ Tranche</button></div></div>`; }
 function homePos(){ const ids = Object.keys(POSA).filter(k => POSA[k] && POSA[k].length && D.rows.find(r => r.id === k)); if (!ids.length) return '';
   let C = 0, V = 0; const rows = ids.map(id => { const r = D.rows.find(x => x.id === id), {S} = posCalc(r); C += S.c; V += S.v; const g = S.v - S.c;
     return `<div class="row" data-id="${id}" style="grid-template-columns:auto 1fr auto"><span>${sigPill(r.sig && r.sig.a).replace('font-size:13px;padding:4px 12px', 'font-size:10.5px;padding:2px 7px')}</span><div class="nm"><b>${esc(r.n)}</b><small>${S.n.toLocaleString('de-DE')} Stück · Ø ${eur(S.c / S.n)}</small></div><div class="rt"><b>${eur(S.v)}</b><small class="${cls(g)}">${eur(g)} ${pc1(S.c ? g / S.c * 100 : null)}</small></div></div>`; }).join('');
   return `<h2>Mein Depot</h2><div class="card" style="padding:12px"><div class="ctl"><span class="big" style="font-size:26px">${eur(V)}</span><b class="${cls(V - C)}">${eur(V - C)} · ${pc1(C ? (V / C - 1) * 100 : null)}</b></div>${rows}</div>`; }
 document.addEventListener('click', e => { const a = e.target.closest('[data-padd]'); if (a) { const id = a.dataset.padd, p = +($('pP') || {}).value, n = +($('pN') || {}).value, d = ($('pD') || {}).value;
-    if (!(p > 0 && n > 0)) { alertBox('Bitte Kaufkurs und Stückzahl eintragen.'); return; } const t = {p, n}; if (d) t.d = d; (POSA[id] = POSA[id] || []).push(t); posSave(); reopen(); return; }
+    if (!(p > 0 && n > 0)) { alertBox('Bitte Kaufkurs und Stückzahl eintragen.'); return; }
+    if (d && d > new Date().toISOString().slice(0, 10)) { alertBox('Das Kaufdatum liegt in der Zukunft.'); return; }
+    const t = {p, n}; if (d) t.d = d; const ed = ($('pE') || {}).value; POSA[id] = POSA[id] || [];
+    if (ed !== '' && POSA[id][+ed]) { t.ref = POSA[id][+ed].ref; POSA[id][+ed] = t; } else POSA[id].push(t); posSave(); reopen(); return; }
+  const ed = e.target.closest('[data-pedit]'); if (ed) { const id = ($('ov').dataset.k || '').slice(2), t = (POSA[id] || [])[+ed.dataset.pedit]; if (!t) return;
+    $('pP').value = t.p; $('pN').value = t.n; $('pD').value = t.d || ''; $('pE').value = ed.dataset.pedit; $('pBtn').textContent = '✓ Änderung speichern'; $('pP').focus(); $('pP').scrollIntoView({block: 'center', behavior: 'smooth'}); return; }
   const d = e.target.closest('[data-pdel]'); if (d) { if (!d.dataset.sure) { d.dataset.sure = '1'; d.textContent = 'löschen?'; return; } const id = ($('ov').dataset.k || '').slice(2); (POSA[id] || []).splice(+d.dataset.pdel, 1); if (POSA[id] && !POSA[id].length) delete POSA[id]; posSave(); reopen(); } }, true);
 function alertBox(m){ const x = document.createElement('div'); x.className = 'toast'; x.textContent = m; document.body.append(x); setTimeout(() => x.remove(), 2200); }
+
+// ---------- Sichern / Wiederherstellen (Aktien + Krypto-Positionen, gleiche Adresse) und Scalable-Import
+const KEYS = ['ak_pos', 'ak_imp', 'ak_favs', 'pos', 'ksig'];
+function backupSave(){ const o = {app: 'Aktien Score', v: D.v, at: new Date().toISOString(), data: {}}; KEYS.forEach(k => { const v = localStorage.getItem(k); if (v != null) o.data[k] = v; });
+  const b = new Blob([JSON.stringify(o, null, 1)], {type: 'application/json'}), a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = `depot-sicherung-${new Date().toISOString().slice(0, 10)}.json`; document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000); alertBox('Sicherung gespeichert'); }
+function backupLoad(file){ const fr = new FileReader(); fr.onload = () => { try { const o = JSON.parse(fr.result); if (!o.data) throw 0; Object.entries(o.data).forEach(([k, v]) => { if (KEYS.includes(k)) localStorage.setItem(k, v); });
+    POSA = JSON.parse(localStorage.getItem('ak_pos') || '{}'); favs = new Set(JSON.parse(localStorage.getItem('ak_favs') || '[]')); alertBox('Wiederhergestellt (Stand ' + new Date(o.at).toLocaleDateString('de-DE') + ')'); render(); } catch (e) { alertBox('Datei nicht erkannt'); } }; fr.readAsText(file); }
+const numDE = x => { let s = String(x ?? '').trim().replace(/[€\s]/g, ''); if (!s) return NaN; if (/,\d{1,6}$/.test(s) || (s.includes(',') && !s.includes('.'))) s = s.replace(/\./g, '').replace(',', '.'); else s = s.replace(/,/g, ''); return parseFloat(s); };
+function parseCSV(txt){ txt = txt.replace(/^﻿/, ''); const first = txt.split(/\r?\n/)[0], del = (first.match(/;/g) || []).length >= (first.match(/,/g) || []).length ? ';' : ',';
+  const rows = []; let cur = [], f = '', q = false;
+  for (let i = 0; i < txt.length; i++) { const c = txt[i]; if (q) { if (c === '"') { if (txt[i + 1] === '"') { f += '"'; i++; } else q = false; } else f += c; }
+    else if (c === '"') q = true; else if (c === del) { cur.push(f); f = ''; } else if (c === '\n' || c === '\r') { if (c === '\r' && txt[i + 1] === '\n') i++; cur.push(f); f = ''; if (cur.some(x => x.trim())) rows.push(cur); cur = []; } else f += c; }
+  if (f || cur.length) { cur.push(f); if (cur.some(x => x.trim())) rows.push(cur); } return rows; }
+function scalableRows(txt){ const R = parseCSV(txt); if (R.length < 2) return {err: 'leer', cols: []}; const H = R[0].map(h => h.trim().toLowerCase());
+  const col = (...names) => { let i = H.findIndex(h => names.includes(h)); if (i < 0) i = H.findIndex(h => names.some(n => n.length > 2 && h.includes(n))); return i; };
+  const c = {date: col('date', 'datum'), time: col('time', 'zeit'), status: col('status'), ref: col('reference', 'referenz', 'id'), desc: col('description', 'beschreibung', 'name'), type: col('type', 'typ', 'art'),
+    isin: col('isin'), sh: col('shares', 'stück', 'anzahl', 'quantity', 'menge'), px: col('price', 'kurs', 'preis'), amt: col('amount', 'betrag'), fee: col('fee', 'gebühr'), assetType: col('assettype', 'asset type')};
+  if (c.isin < 0 || c.sh < 0 || c.date < 0) return {err: 'Spalten nicht erkannt', cols: H};
+  const out = []; R.slice(1).forEach((r, i) => { const ty = String(r[c.type] ?? '').toLowerCase(), st = c.status >= 0 ? String(r[c.status] ?? '').toLowerCase() : 'executed';
+    if (st && !/execut|ausgef|settled|abgerechnet|done/.test(st)) return; const buy = /buy|kauf|savings|sparplan/.test(ty) && !/verkauf|sell/.test(ty), sell = /sell|verkauf/.test(ty); if (!buy && !sell) return;
+    const isin = String(r[c.isin] || '').trim().toUpperCase(); if (!/^[A-Z]{2}[A-Z0-9]{9}\d$/.test(isin)) return;
+    let n = Math.abs(numDE(r[c.sh])), p = c.px >= 0 ? Math.abs(numDE(r[c.px])) : NaN; const amt = c.amt >= 0 ? Math.abs(numDE(r[c.amt])) : NaN; if (!(p > 0) && amt > 0 && n > 0) p = amt / n; if (!(n > 0 && p > 0)) return;
+    let d = String(r[c.date] || '').trim(); const m = d.match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})$/); if (m) d = `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`; d = d.slice(0, 10);
+    const ref = (c.ref >= 0 && r[c.ref]) ? String(r[c.ref]).trim() : `${d}|${isin}|${n}|${p}|${i}`;
+    out.push({d, isin, n, p, buy, ref, name: c.desc >= 0 ? String(r[c.desc] || '') : '', crypto: c.assetType >= 0 && /crypto|krypto/.test(String(r[c.assetType]).toLowerCase())}); });
+  return {rows: out.sort((a, b) => a.d.localeCompare(b.d)), cols: H}; }
+let IMP = null;
+function importPreview(txt){ const box = $('impBox'), res = scalableRows(txt); if (res.err || !res.rows.length) { box.innerHTML = `<p class="note"><b>Datei nicht erkannt.</b> Gefundene Spalten (ohne deine Zahlen): ${esc(res.cols.join(' · ') || '–')}. Schick mir diese Spaltennamen, dann passe ich das Einlesen an.</p>`; return; }
+  const done = new Set(JSON.parse(store('imp') || '[]')), byIsin = {}; let skip = 0;
+  res.rows.forEach(x => { if (done.has(x.ref)) { skip++; return; } (byIsin[x.isin] = byIsin[x.isin] || []).push(x); });
+  const G = Object.entries(byIsin).map(([isin, L]) => { const r = D.rows.find(z => z.isin === isin); return {isin, r, L, nm: r ? r.n : (L[0].name || isin), buys: L.filter(x => x.buy).length, sells: L.filter(x => !x.buy).length, crypto: L.some(x => x.crypto)}; });
+  IMP = G.filter(g => g.r && !g.crypto);
+  box.innerHTML = `<h3 style="font-size:15px;margin:14px 0 6px">Vorschau</h3>${skip ? `<p class="note">${skip} Trades waren schon übernommen und werden übersprungen.</p>` : ''}<div class="tw"><table class="imp"><tr><th>Wert</th><th class="v">Käufe</th><th class="v">Verkäufe</th><th></th></tr>${G.map(g => `<tr><td style="white-space:normal">${esc(g.nm)}<br><small class="mut">${g.isin}</small></td><td class="v">${g.buys}</td><td class="v">${g.sells}</td><td>${g.crypto ? '<small class="mut">Krypto – auf der Krypto-Seite eintragen</small>' : g.r ? '<small class="up">✓</small>' : '<small class="dn">nicht in der Liste – über wunsch.txt ergänzen</small>'}</td></tr>`).join('') || '<tr><td colspan="4">Keine neuen Trades.</td></tr>'}</table></div>
+    ${IMP.length ? `<div class="btnrow"><button class="chip on" data-imp="ok">${IMP.length} Werte übernehmen</button><button class="chip" data-imp="no">Abbrechen</button></div>` : ''}`; }
+function importApply(){ if (!IMP) return; const done = new Set(JSON.parse(store('imp') || '[]'));
+  IMP.forEach(g => { const L = POSA[g.r.id] = POSA[g.r.id] || []; g.L.forEach(x => { if (x.buy) L.push({p: +x.p.toFixed(4), n: x.n, d: x.d, ref: x.ref});
+      else { let need = x.n; L.sort((a, b) => (a.d || '9999').localeCompare(b.d || '9999')); for (const t of L) { if (need <= 1e-9) break; const q = Math.min(t.n, need); t.n = +(t.n - q).toFixed(8); need -= q; } POSA[g.r.id] = L.filter(t => t.n > 1e-9); }
+      done.add(x.ref); }); if (!POSA[g.r.id].length) delete POSA[g.r.id]; });
+  posSave(); store('imp', JSON.stringify([...done])); IMP = null; $('impBox').innerHTML = '<p class="note up">Übernommen. Deine Positionen stehen auf der Übersicht unter „Mein Depot“.</p>'; alertBox('Trades übernommen'); }
+document.addEventListener('click', e => { const b = e.target.closest('[data-bk]'); if (b) { const k = b.dataset.bk; if (k === 'save') backupSave(); else if (k === 'load') $('fBk').click(); else $('fCsv').click(); return; }
+  const im = e.target.closest('[data-imp]'); if (im) { if (im.dataset.imp === 'ok') importApply(); else { IMP = null; $('impBox').innerHTML = ''; } } });
+document.addEventListener('change', e => { if (e.target.id === 'fBk' && e.target.files[0]) { backupLoad(e.target.files[0]); e.target.value = ''; }
+  if (e.target.id === 'fCsv' && e.target.files[0]) { const fr = new FileReader(); fr.onload = () => importPreview(String(fr.result)); fr.readAsText(e.target.files[0], 'utf-8'); e.target.value = ''; } });
 function reopen(){ const k = $('ov').dataset.k || ''; if (k.startsWith('st:')) openStrat(k.slice(3)); else if (k.startsWith('v:')) openVal(k.slice(2)); }
 function closeOv(){ $('ov').classList.remove('open'); $('ov').dataset.k = ''; document.body.style.overflow = ''; render(); }
 // ---------- Bedienung
