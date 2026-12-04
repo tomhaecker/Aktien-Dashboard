@@ -1,0 +1,4 @@
+# Wunschliste: eine ISIN, WKN oder ein Kürzel je Zeile, z. B.
+# IE00B4L5Y983
+# A0RPWH
+# AAPL
