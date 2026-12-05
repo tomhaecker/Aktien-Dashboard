@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 18 – 05.12.2026 02:07
-APP_VERSION = "18 (05.12.2026 02:07)"
+# Aktien-Dashboard – Version 19 – 05.12.2026 02:45
+APP_VERSION = "19 (05.12.2026 02:45)"
 import os, sys, json, time, math, re, datetime as dt
 import numpy as np
 import pandas as pd
@@ -1932,7 +1932,7 @@ if len(sys.argv) > 1 and sys.argv[1] == "--telegram":
 
 HTML = r'''<!DOCTYPE html>
 <html lang="de" data-theme="dark" data-app="ak"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Aktien</title><meta name="theme-color" content="#0b0c0f">
+<title>Aktien</title><script>try{if(localStorage.getItem('lock_cfg')&&sessionStorage.getItem('unl')!=='1')document.documentElement.classList.add('locked')}catch(e){}</script><style>html.locked body>*:not(#lockov){visibility:hidden!important}</style><meta name="theme-color" content="#0b0c0f">
 <link rel="manifest" href="/manifest.webmanifest"><link rel="icon" type="image/png" sizes="192x192" href="icon-192.png"><link rel="apple-touch-icon" href="icon-192.png">
 <style>
 :root,html[data-theme=light]{--bg:#f6f7f9;--card:#fff;--card2:#f0f2f5;--line:rgba(16,24,40,.07);--line2:rgba(16,24,40,.13);--txt:#0d1117;--mut:#6b7280;--up:#0e9f6e;--dn:#e5484d;--acc:#0f9d8a;--acc2:#e6f6f3;--shadow:0 1px 2px rgba(16,24,40,.04),0 6px 20px rgba(16,24,40,.05);--chart:#fff}
@@ -2526,6 +2526,9 @@ render(); strLoad().then(() => { if (tab === 'home') render(); }); if (location.
 .appsw .incg{width:36px;height:34px;border-radius:11px;display:grid;place-items:center;border:0;background:none;color:#9aa3af;cursor:pointer;margin-right:2px;border-right:1px solid rgba(255,255,255,.08);border-radius:11px 0 0 11px}.appsw .incg svg{width:19px;height:19px}
 .appsw .incg.on{color:#fbbf24;background:rgba(251,191,36,.14)}html.incog .appsw .incg svg path{stroke-dasharray:2 3}
 .appsw a.on{opacity:1;background:color-mix(in srgb,var(--c) 22%,transparent);box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--c) 70%,transparent)}
+#lockov{position:fixed;inset:0;z-index:9999;background:#0b0c0f;display:grid;place-items:center;font-family:Inter,-apple-system,Roboto,sans-serif;color:#f3f4f6}
+#lockov .lkb{display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center}#lockov .lki{width:64px;height:64px;border-radius:20px;background:rgba(52,211,153,.14);color:#34d399;display:grid;place-items:center}#lockov .lki svg{width:30px;height:30px}
+#lockov b{font-size:20px}#lockov p{margin:0;color:#8b919c;font-size:14px}#lockov button{margin-top:10px;border:0;border-radius:14px;background:#34d399;color:#05130c;font-weight:750;font-size:15px;padding:12px 26px;cursor:pointer}#lockov small{color:#fbbf24;min-height:16px}
 .navswipe{transition:transform .15s ease,opacity .15s ease}
 /* Banking-Ansicht am PC (Finanzen und Aktien): Menü links, Inhalt breit in Spalten */
 @media (min-width:1000px){
@@ -2575,11 +2578,43 @@ window.deskGroup = function(el){ try { if (!el) return; el.classList.remove('dgr
   groups.forEach((g, i) => { const s = document.createElement('section'); s.className = 'dblk'; const big = g.some(x => x.matches && (x.matches('.chart,table,.tw') || x.querySelector('.chart,table,.tw,[id$="c"]')));
     if ((i === 0 && g[0].tagName !== 'H2') || big || g.length > 3) s.classList.add('wide'); el.insertBefore(s, g[0]); g.forEach(x => s.appendChild(x)); }); } catch (e) {} };
 (function(){ const mq = matchMedia('(min-width:1000px)'); let was = mq.matches; mq.addEventListener && mq.addEventListener('change', () => { if (mq.matches !== was) location.reload(); }); })();
+/* Sperre per Fingerabdruck (Passkey) beim App-Start + Tresor für Zugangsdaten (GitHub-Schlüssel, Bitget) */
+(function(){
+  const LS = localStorage, SS = sessionStorage, b64 = u => { u = new Uint8Array(u); let s = ''; for (let i = 0; i < u.length; i++) s += String.fromCharCode(u[i]); return btoa(s); }, ub = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+  const rnd = n => crypto.getRandomValues(new Uint8Array(n)), VK = ['sync_cfg', 'bg_cfg'];
+  const LC = () => { try { return JSON.parse(LS.getItem('lock_cfg') || 'null'); } catch (e) { return null; } };
+  const sec = () => { try { return JSON.parse(SS.getItem('sec') || 'null'); } catch (e) { return null; } };
+  async function keyFrom(raw){ return crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt', 'decrypt']); }
+  async function seal(obj){ const k = SS.getItem('seck'); if (!k) return false; const iv = rnd(12), ct = await crypto.subtle.encrypt({name: 'AES-GCM', iv}, await keyFrom(ub(k)), new TextEncoder().encode(JSON.stringify(obj))); LS.setItem('vault', JSON.stringify({iv: b64(iv), ct: b64(ct)})); return true; }
+  window.HubLock = {
+    get: k => { const v = LS.getItem('vault'); if (v) { const s = sec(); return s ? (s[k] ?? null) : null; } try { return JSON.parse(LS.getItem(k) || 'null'); } catch (e) { return null; } },
+    set: async (k, val) => { if (LS.getItem('vault')) { const s = sec() || {}; if (val == null) delete s[k]; else s[k] = val; SS.setItem('sec', JSON.stringify(s)); await seal(s); } else if (val == null) LS.removeItem(k); else LS.setItem(k, JSON.stringify(val)); },
+    locked: () => !!LC() && SS.getItem('unl') !== '1', ready: () => !LS.getItem('vault') || !!sec(), cfg: LC,
+    async setup(){ if (!window.PublicKeyCredential || !navigator.credentials) throw new Error('Dieses Gerät/dieser Browser unterstützt keinen Passkey.');
+      const salt = rnd(32), cr = await navigator.credentials.create({publicKey: {challenge: rnd(32), rp: {name: 'Finanzen'}, user: {id: rnd(16), name: 'Finanzen', displayName: 'Finanzen'},
+        pubKeyCredParams: [{type: 'public-key', alg: -7}, {type: 'public-key', alg: -257}], authenticatorSelection: {authenticatorAttachment: 'platform', userVerification: 'required', residentKey: 'preferred'}, timeout: 60000, extensions: {prf: {eval: {first: salt}}}}});
+      const ex = cr.getClientExtensionResults ? cr.getClientExtensionResults() : {}; let out = ex.prf && ex.prf.results && ex.prf.results.first;
+      const cfg = {id: b64(cr.rawId), salt: b64(salt), prf: false}; LS.setItem('lock_cfg', JSON.stringify(cfg));
+      if (!out && ex.prf && ex.prf.enabled) { try { out = await this.unlock(true); } catch (e) {} }
+      if (out) { const secrets = {}; VK.forEach(k => { try { const v = JSON.parse(LS.getItem(k) || 'null'); if (v) secrets[k] = v; } catch (e) {} }); SS.setItem('seck', b64(out)); SS.setItem('sec', JSON.stringify(secrets)); await seal(secrets); VK.forEach(k => LS.removeItem(k)); cfg.prf = true; LS.setItem('lock_cfg', JSON.stringify(cfg)); }
+      SS.setItem('unl', '1'); return cfg; },
+    async unlock(raw, signal){ const c = LC(); if (!c) return null; const a = await navigator.credentials.get({signal, publicKey: {challenge: rnd(32), allowCredentials: [{type: 'public-key', id: ub(c.id), transports: ['internal', 'hybrid']}], userVerification: 'required', timeout: 60000, extensions: {prf: {eval: {first: ub(c.salt)}}}}});
+      const ex = a.getClientExtensionResults ? a.getClientExtensionResults() : {}, out = ex.prf && ex.prf.results && ex.prf.results.first; if (raw) return out ? new Uint8Array(out) : null;
+      if (LS.getItem('vault') && !out) SS.setItem('vfail', '1'); else if (LS.getItem('vault')) { const v = JSON.parse(LS.getItem('vault')), pt = await crypto.subtle.decrypt({name: 'AES-GCM', iv: ub(v.iv)}, await keyFrom(new Uint8Array(out)), ub(v.ct)); SS.setItem('seck', b64(out)); SS.setItem('sec', new TextDecoder().decode(pt)); }
+      SS.setItem('unl', '1'); dispatchEvent(new Event('hubunlock')); return true; },
+    async off(){ if (HubLock.locked() || !HubLock.ready()) await HubLock.unlock(); const s = sec(); if (LS.getItem('vault') && s) VK.forEach(k => { if (s[k]) LS.setItem(k, JSON.stringify(s[k])); }); ['vault', 'lock_cfg'].forEach(k => LS.removeItem(k)); ['sec', 'seck'].forEach(k => SS.removeItem(k)); }};
+  if (!HubLock.locked()) { document.documentElement.classList.remove('locked'); return; }
+  const ov = document.createElement('div'); ov.id = 'lockov';
+  ov.innerHTML = `<div class="lkb"><div class="lki"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2.5"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></div><b>Gesperrt</b><p>Mit Fingerabdruck entsperren</p><button id="lkgo">Entsperren</button><small id="lkmsg"></small></div>`;
+  document.body.appendChild(ov); document.documentElement.classList.add('locked');
+  let ac = null; const go = async () => { try { if (ac) ac.abort(); ac = new AbortController(); await HubLock.unlock(false, ac.signal); ov.remove(); document.documentElement.classList.remove('locked'); } catch (e) { document.getElementById('lkmsg').textContent = e && e.name === 'AbortError' ? '' : e && e.name === 'NotAllowedError' ? 'Abgebrochen – nochmal antippen.' : (e.message || 'Hat nicht geklappt.'); } };
+  document.getElementById('lkgo').onclick = go; setTimeout(go, 250);
+})();
 /* Abgleich Handy ↔ PC: verschlüsselt (AES-GCM, Schlüssel aus deinem Passwort) in einem geheimen GitHub-Gist */
 (function(){
   const SK = ['ak_pos', 'ak_imp', 'ak_tx', 'ak_favs', 'pos', 'ksig', 'kimp', 'hub_acc', 'hub_set', 'hub_hist'], FN = 'vermoegen-sync.json', API = 'https://api.github.com', LS = localStorage;
   const h = s => { s = s == null ? '∅' : s; let x = 5381, y = 52711; for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); x = Math.imul(x, 33) ^ c; y = Math.imul(y, 31) ^ c; } return (x >>> 0).toString(36) + (y >>> 0).toString(36) + s.length; };
-  const cfg = () => { try { return JSON.parse(LS.getItem('sync_cfg') || 'null'); } catch (e) { return null; } };
+  const cfg = () => window.HubLock ? HubLock.get('sync_cfg') : null;
   const st = (m, ok) => { LS.setItem('sync_st', JSON.stringify({m, ok, at: Date.now()})); dispatchEvent(new CustomEvent('hubsync', {detail: {m, ok}})); };
   const b64 = u => { u = new Uint8Array(u); let s = ''; for (let i = 0; i < u.length; i += 8192) s += String.fromCharCode.apply(null, u.subarray(i, i + 8192)); return btoa(s); };
   const ub = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
@@ -2613,7 +2648,7 @@ window.deskGroup = function(el){ try { if (!el) return; el.classList.remove('dgr
       if (push) { const content = await enc(c.p, salt, {at: new Date().toISOString(), data: M});
         if (c.id) await gh(c, '/gists/' + c.id, {method: 'PATCH', body: JSON.stringify({files: {[FN]: {content}}})});
         else { const n = await gh(c, '/gists', {method: 'POST', body: JSON.stringify({description: 'Mein Vermögen – verschlüsselter Abgleich (nur mit deinem Passwort lesbar)', public: false, files: {[FN]: {content}}})}); c.id = n.id; } }
-      const nb = {}; SK.forEach(k => nb[k] = h(M[k])); LS.setItem('sync_base', JSON.stringify(nb)); LS.setItem('sync_cfg', JSON.stringify(c));
+      const nb = {}; SK.forEach(k => nb[k] = h(M[k])); LS.setItem('sync_base', JSON.stringify(nb)); await HubLock.set('sync_cfg', c);
       st(applied.length ? 'Neuer Stand vom anderen Gerät übernommen' : push ? 'Änderungen gespeichert' : 'Alles aktuell', true);
       if (applied.length && !o.noReload) { const t = +sessionStorage.getItem('sync_rl') || 0; if (Date.now() - t > 15000) { sessionStorage.setItem('sync_rl', Date.now()); location.reload(); } }
       return {ok: true, applied};
@@ -2621,10 +2656,11 @@ window.deskGroup = function(el){ try { if (!el) return; el.classList.remove('dgr
   const dirty = () => { let b = null; try { b = JSON.parse(LS.getItem('sync_base') || 'null'); } catch (e) {} return !b || SK.some(k => h(LS.getItem(k)) !== b[k]); };
   window.HubSync = {
     on: () => !!cfg(), status: () => { try { return JSON.parse(LS.getItem('sync_st') || 'null'); } catch (e) { return null; } }, now: () => sync(),
-    connect: async (t, p) => { LS.setItem('sync_cfg', JSON.stringify({t: t.trim(), p})); LS.removeItem('sync_base'); KEY = null; const r = await sync({noReload: true}); if (!r.ok) { LS.removeItem('sync_cfg'); LS.removeItem('sync_base'); } return r; },
-    off: () => { ['sync_cfg', 'sync_base', 'sync_st'].forEach(k => LS.removeItem(k)); KEY = null; st('Abgleich ausgeschaltet', true); }};
-  if (cfg()) { setTimeout(() => sync(), 300); setInterval(() => { if (cfg() && dirty()) sync(); }, 15000);
-    document.addEventListener('visibilitychange', () => { if (!cfg()) return; if (document.visibilityState === 'visible') sync(); else if (dirty()) sync(); }); }
+    connect: async (t, p) => { await HubLock.set('sync_cfg', {t: t.trim(), p}); LS.removeItem('sync_base'); KEY = null; const r = await sync({noReload: true}); if (!r.ok) { await HubLock.set('sync_cfg', null); LS.removeItem('sync_base'); } return r; },
+    off: () => { HubLock.set('sync_cfg', null); ['sync_base', 'sync_st'].forEach(k => LS.removeItem(k)); KEY = null; st('Abgleich ausgeschaltet', true); }};
+  let started = false; const start = () => { if (started || !cfg()) return; started = true; setTimeout(() => sync(), 300); setInterval(() => { if (cfg() && dirty()) sync(); }, 15000);
+    document.addEventListener('visibilitychange', () => { if (!cfg()) return; if (document.visibilityState === 'visible') sync(); else if (dirty()) sync(); }); };
+  start(); addEventListener('hubunlock', start);
 })();
 </script>
 <!--/APPBAR-->
