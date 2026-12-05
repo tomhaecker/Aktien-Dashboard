@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 16 – 05.12.2026 00:46
-APP_VERSION = "16 (05.12.2026 00:46)"
+# Aktien-Dashboard – Version 17 – 05.12.2026 01:26
+APP_VERSION = "17 (05.12.2026 01:26)"
 import os, sys, json, time, math, re, datetime as dt
 import numpy as np
 import pandas as pd
@@ -1977,7 +1977,7 @@ h2{font-size:18px;font-weight:800;margin:24px 2px 10px;letter-spacing:-.015em}
 .back{border:0;background:none;color:var(--acc);font-weight:700;font-size:15px;padding:8px 0;cursor:pointer}
 .ov{position:fixed;inset:0;z-index:20;background:var(--bg);overflow-y:auto;display:none}.ov.open{display:block}
 .otop{position:sticky;top:0;z-index:6;background:color-mix(in srgb,var(--bg) 92%,transparent);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);padding:10px 16px;display:flex;gap:10px;align-items:center}
-.otop{padding-right:140px!important}.otop .t{flex:1;min-width:0}.otop .t b{display:block;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.otop .t small{color:var(--mut);font-size:12px}
+.otop{padding-right:186px!important}.otop .t{flex:1;min-width:0}.otop .t b{display:block;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.otop .t small{color:var(--mut);font-size:12px}
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.kv{background:var(--card2);border-radius:14px;padding:10px 12px}.kv small{display:block;color:var(--mut);font-size:12px}.kv b{font-size:17px;font-variant-numeric:tabular-nums}
 table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:8px 6px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}th{color:var(--mut);font-weight:600;font-size:12px}.v{text-align:right;font-variant-numeric:tabular-nums}.tw{overflow-x:auto}
 .note{font-size:12.5px;color:var(--mut);line-height:1.5}
@@ -2011,7 +2011,8 @@ a{color:var(--acc)}
 :root{--ab-bg:color-mix(in srgb,var(--card) 96%,transparent);--ab-line:var(--line);--ab-mut:var(--mut);--ab-acc:#60a5fa}
 nav#nav{bottom:0;padding:7px 4px calc(6px + env(safe-area-inset-bottom));touch-action:pan-y;border-top:1px solid var(--line);background:color-mix(in srgb,var(--bg) 94%,transparent)}
 nav#nav button{font-size:10.5px;padding:3px 4px;flex:1;min-width:0}nav#nav button svg{width:19px;height:19px}
-.wrap{padding-bottom:120px}.toast{bottom:100px}
+.wrap{padding-bottom:120px}
+.sugd{position:fixed;inset:0;z-index:95;background:rgba(0,0,0,.55);display:grid;place-items:center;padding:16px}.sugc{max-width:420px;width:100%}.sugc .pform{display:grid;grid-template-columns:1fr 1fr;gap:8px}.sugc label{display:flex;flex-direction:column;font-size:12px;color:var(--mut);gap:4px}.sugc input{width:100%;padding:9px;border-radius:10px;border:1px solid var(--line2);background:var(--card2);color:var(--txt)}.toast{bottom:100px}
 .brand .bi{width:36px;height:36px;border-radius:11px;background:var(--acc2);color:var(--acc);display:grid;place-items:center}.brand .bi svg{width:21px;height:21px}
 .dleg{display:flex;flex-wrap:wrap;gap:12px;font-size:12.5px;margin-top:8px}.dleg i{display:inline-block;width:10px;height:3px;border-radius:3px;margin-right:5px;vertical-align:middle}
 </style></head><body>
@@ -2031,6 +2032,8 @@ nav#nav button{font-size:10.5px;padding:3px 4px;flex:1;min-width:0}nav#nav butto
 const D = __DATA__;
 const $ = id => document.getElementById(id), esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
 const store = (k, v) => { try { if (v === undefined) return localStorage.getItem('ak_' + k); localStorage.setItem('ak_' + k, v); } catch (e) { return null; } };
+const INC = (() => { try { return sessionStorage.getItem('incog') === '1'; } catch (e) { return false; } })(), DESK = matchMedia('(pointer:fine)').matches;
+const eurP = v => INC && v != null && isFinite(v) ? '•••• €' : eur(v);
 const eur = v => v == null || !isFinite(v) ? '–' : (Math.abs(v) >= 1000 ? Math.round(v).toLocaleString('de-DE') : v.toLocaleString('de-DE', {minimumFractionDigits: 2, maximumFractionDigits: 2})) + ' €';
 const pc = v => v == null || !isFinite(v) ? '–' : (v >= 0 ? '+' : '−') + Math.abs(Math.round(v)).toLocaleString('de-DE') + ' %';
 const pc1 = v => v == null || !isFinite(v) ? '–' : (v >= 0 ? '+' : '−') + Math.abs(v).toLocaleString('de-DE', {minimumFractionDigits: 1, maximumFractionDigits: 1}) + ' %';
@@ -2070,7 +2073,7 @@ function homeHtml(){ const R = scoreRows(per), B = sumOf('allw', per); if (!R.le
       <div style="margin-top:8px"><b style="font-size:17px">${esc(PS[best.k])}</b></div>
       <div class="ctl" style="align-items:baseline;margin-top:4px"><span class="big ${cls(best.ret)}">${pp(best.ret)}</span><span class="mut" style="font-size:13px">${esc(PER.find(x => x[0] === per)[1])} · seit ${dstr(best.s)}</span></div>
       <div class="sub">All-World ${pp(best.bret)} · <b class="${cls(best.diff)}">Vorsprung ${ppk(best.diff)}</b></div>
-      <div class="chart" id="hc" style="height:240px"></div><div class="tstrip" id="hcs">◂ ziehen = verschieben · zwei Finger = zoomen ▸</div>
+      <div class="chart" id="hc" style="height:240px"></div><div class="tstrip" id="hcs">${HINT()}</div>
       <div class="legend lg">${top.map((r, i) => `<button data-hid="${r.k}" class="${hidden.has(r.k) ? 'off' : ''}"><i style="background:${SCOL[i]}"></i>${esc(PS[r.k])}</button>`).join('')}${moreOpen ? rest.map((r, i) => `<button data-hid="${r.k}" class="${hidden.has(r.k) ? 'off' : ''}"><i style="background:${SCOL[(i + 5) % SCOL.length]}"></i>${esc(PS[r.k])}</button>`).join('') : ''}<button data-hid="allw" class="${hidden.has('allw') ? 'off' : ''}"><i style="background:${GREY}"></i>All-World</button><button data-hid="infl" class="${hidden.has('infl') ? 'off' : ''}"><i style="background:var(--dn);opacity:.7"></i>Bargeld ohne Zins (Kaufkraft)</button></div>
       ${perChips()}</div>
     <h2>Top 5 auf lange Sicht</h2><div class="card" style="padding:6px 14px">${top.map((r, i) => stRow(r, i, SCOL[i])).join('')}
@@ -2090,6 +2093,7 @@ function stratListHtml(){ const R = scoreRows(per), A = scoreRows(per, true), B 
     ${R.map((r, i) => card(r, i, i === 0 ? '<span class="tag">Langfristig vorn</span>' : '')).join('')}
     ${A.length ? `<details class="card"><summary>Archiv: Einzelaktien-Strategien (geschönt, ${A.length})</summary><p class="note">Diese Strategien wählen aus den heute größten Firmen. Firmen, die früher groß waren und abgestürzt sind, fehlen – dadurch sehen sie besser aus, als sie damals gewesen wären. Ein ehrlicher Test mit den damaligen Index-Mitgliedern folgt.</p>${A.map(r => card(r, null, '<span class="tag l">geschönt</span>')).join('')}</details>` : ''}` + ltHtml(); }
 // ---------- Charts
+const HINT = () => DESK ? '◂ Leiste ziehen = verschieben · Mausrad = zoomen · im Chart klicken und ziehen = messen ▸' : '◂ ziehen = verschieben · zwei Finger = zoomen ▸';
 function clearCharts(){ charts.forEach(c => { try { c.remove(); } catch (e) {} }); charts = []; }
 const eurAx = v => (Math.abs(v) >= 1000 ? Math.round(v).toLocaleString('de-DE') : v.toLocaleString('de-DE', {maximumFractionDigits: 2})) + ' €';
 function chartOpts(){ const cs = getComputedStyle(document.documentElement); return {autoSize: true, layout: {background: {type: 'solid', color: 'transparent'}, textColor: cs.getPropertyValue('--mut').trim(), fontFamily: 'Inter, sans-serif', fontSize: 11},
@@ -2101,7 +2105,8 @@ function lineChart(el, series, opts){ const L = window.LightweightCharts; if (!L
   series.forEach((s, i) => { const o = {lineWidth: s.w || 2, priceLineVisible: false, lastValueVisible: i === 0, crosshairMarkerVisible: i === 0};
     const x = i === 0 && s.area !== false ? ch.addAreaSeries(Object.assign(o, {lineColor: s.col, topColor: s.col + '33', bottomColor: s.col + '00'})) : ch.addLineSeries(Object.assign(o, {color: s.col, lineStyle: s.dash ? 2 : 0}));
     x.setData(s.d.map(([d, v]) => ({time: d * 86400, value: v}))); if (i === 0) ch._main = x; });
-  ch.timeScale().fitContent(); charts.push(ch); if (series[0] && !opts?.noMeasure) attachMeasure(el, ch, series[0].d, ch._main); attachStrip(opts && opts.strip, ch); return ch; }
+  if (opts && opts.fmt) ch.applyOptions({localization: {locale: 'de-DE', priceFormatter: opts.fmt}}); if (opts && opts.hideAx) ch.applyOptions({rightPriceScale: {visible: false}});
+  ch.timeScale().fitContent(); charts.push(ch); if (series[0] && !opts?.noMeasure) attachMeasure(el, ch, series[0].d, ch._main, opts && opts.unit, opts && opts.priv); attachStrip(opts && opts.strip, ch); return ch; }
 // Zeitleiste unter dem Chart: ein Finger = verschieben, zwei Finger = zoomen
 function attachStrip(st, ch){ if (!st || !ch) return; let g = null; const ts = ch.timeScale();
   const W = () => st.getBoundingClientRect().width || 300;
@@ -2116,24 +2121,26 @@ function attachStrip(st, ch){ if (!st || !ch) return; let g = null; const ts = c
   window.addEventListener('mouseup', () => { md = null; });
   st.addEventListener('wheel', e => { e.preventDefault(); const r = ts.getVisibleLogicalRange(); if (!r) return; const span = r.to - r.from, ns = Math.max(10, span * (e.deltaY > 0 ? 1.15 : 0.87)), mid = (r.from + r.to) / 2; ts.setVisibleLogicalRange({from: mid - ns / 2, to: mid + ns / 2}); }, {passive: false}); }
 // ---------- Messen: ein Finger = Blase mit Kurs und Datum (läuft mit), zwei Finger = Veränderung mit Linien zur Preisskala
-function attachMeasure(el, ch, data, main){ if (!data || data.length < 2) return; const T = data.map(x => x[0]);
+function attachMeasure(el, ch, data, main, UNIT, PRIV){ if (!data || data.length < 2) return; const T = data.map(x => x[0]); const fmtU = v => v.toLocaleString('de-DE', {maximumFractionDigits: 1}) + ' %';
   const box = document.createElement('div'); box.className = 'meas'; const band = document.createElement('div'); band.className = 'mband'; const inf = document.createElement('div'); inf.className = 'chi'; const vl = document.createElement('div'); vl.className = 'vln'; el.append(box, band, inf, vl);
   const at = x => { const tm = ch.timeScale().coordinateToTime(x); if (tm == null) return null; const d = Math.round(tm / 86400); let lo = 0, hi = T.length - 1; while (lo < hi) { const m = (lo + hi) >> 1; if (T[m] < d) lo = m + 1; else hi = m; } return data[lo]; };
   const fmt = v => v.toLocaleString('de-DE', {maximumFractionDigits: v >= 1000 ? 0 : 2});
   let PL = [], tmr = null; const clrPL = () => { if (main) PL.forEach(p => { try { main.removePriceLine(p); } catch (e) {} }); PL = []; };
   const one = cx => { const r = el.getBoundingClientRect(), a = at(cx - r.left); if (!a) return; clearTimeout(tmr); const x = ch.timeScale().timeToCoordinate(a[0] * 86400);
-    vl.style.left = (x == null ? cx - r.left : x) + 'px'; vl.style.display = 'block'; box.innerHTML = `${fmt(a[1])} €<br><small class="mut" style="font-weight:600">${dstr(a[0])}</small>`; box.style.display = 'block'; band.style.display = 'none'; inf.style.display = 'none'; clrPL(); };
+    vl.style.left = (x == null ? cx - r.left : x) + 'px'; vl.style.display = 'block'; box.innerHTML = `${UNIT === '%' ? fmtU(a[1]) : PRIV ? '' : fmt(a[1]) + ' €'}<br><small class="mut" style="font-weight:600">${dstr(a[0])}</small>`; box.style.display = 'block'; band.style.display = 'none'; inf.style.display = 'none'; clrPL(); };
   const two = (x1, x2) => { const r = el.getBoundingClientRect(); let a = at(x1 - r.left), b = at(x2 - r.left); if (!a || !b) return; if (a[0] > b[0]) [a, b] = [b, a]; clearTimeout(tmr);
     const p = (b[1] / a[1] - 1) * 100, days = Math.round(b[0] - a[0]), up = p >= 0, c = up ? 'var(--up)' : 'var(--dn)', cc = getComputedStyle(document.documentElement).getPropertyValue(up ? '--up' : '--dn').trim();
-    box.innerHTML = `<span style="color:${c}">${pc1(p)}</span> · <span style="color:${c}">${(b[1] - a[1] >= 0 ? '+' : '−') + fmt(Math.abs(b[1] - a[1]))} €</span> · ${days} Tage<br><small class="mut" style="font-weight:600">${dstr(a[0])} → ${dstr(b[0])}</small>`; box.style.display = 'block'; vl.style.display = 'none';
+    box.innerHTML = `${UNIT === '%' ? `${fmtU(a[1])} → ${fmtU(b[1])} · <span style="color:${c}">${(b[1] - a[1] >= 0 ? '+' : '−') + fmt(Math.abs(b[1] - a[1]))} %-Pkt.</span>` : `${PRIV ? '' : `${fmt(a[1])} € → ${fmt(b[1])} € · <span style="color:${c}">${(b[1] - a[1] >= 0 ? '+' : '−') + fmt(Math.abs(b[1] - a[1]))} €</span> · `}<span style="color:${c}">${pc1(p)}</span>`} · ${days} Tage<br><small class="mut" style="font-weight:600">${dstr(a[0])} → ${dstr(b[0])}</small>`; box.style.display = 'block'; vl.style.display = 'none';
     const l = Math.min(x1, x2) - r.left, w = Math.abs(x2 - x1); band.style.left = l + 'px'; band.style.width = w + 'px'; band.style.display = 'block'; band.style.background = `color-mix(in srgb,${c} 12%,transparent)`; inf.style.display = 'none';
     if (main) { clrPL(); PL = [a, b].map(q => main.createPriceLine({price: q[1], color: cc, lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: ''})); } };
   const hide = () => { clearTimeout(tmr); tmr = setTimeout(() => { box.style.display = 'none'; band.style.display = 'none'; vl.style.display = 'none'; inf.style.display = ''; clrPL(); }, 1800); };
   el.addEventListener('touchstart', e => { e.preventDefault(); if (e.touches.length >= 2) two(e.touches[0].clientX, e.touches[1].clientX); else one(e.touches[0].clientX); }, {passive: false});
   el.addEventListener('touchmove', e => { e.preventDefault(); if (e.touches.length >= 2) two(e.touches[0].clientX, e.touches[1].clientX); else one(e.touches[0].clientX); }, {passive: false});
   el.addEventListener('touchend', e => { if (!e.touches.length) hide(); });
-  let md = null; el.addEventListener('mousedown', e => { md = e.clientX; }); el.addEventListener('mousemove', e => { if (md != null && Math.abs(e.clientX - md) > 6) two(md, e.clientX); }); window.addEventListener('mouseup', () => { if (md != null) { md = null; hide(); } });
-  ch.subscribeCrosshairMove(p => { if (!p || p.time == null || box.style.display === 'block') { inf.textContent = ''; return; } const d = Math.round(p.time / 86400), v = at(ch.timeScale().timeToCoordinate(p.time)); if (v) inf.textContent = dstr(d) + ' · ' + fmt(v[1]) + ' €'; }); }
+  let md = null, moved = false, anc = null; el.addEventListener('mousedown', e => { md = e.clientX; moved = false; }); el.addEventListener('mousemove', e => { if (md != null && Math.abs(e.clientX - md) > 6) { moved = true; anc = null; two(md, e.clientX); } else if (anc != null) two(anc, e.clientX); });
+  window.addEventListener('mouseup', e => { if (md == null) return; const x = md; md = null; if (moved) { hide(); return; } if (anc == null) { anc = x; one(x); } else { two(anc, e.clientX); anc = null; hide(); } });
+  el.addEventListener('wheel', e => { if (!DESK) return; e.preventDefault(); const ts = ch.timeScale(), r = ts.getVisibleLogicalRange(); if (!r) return; const span = r.to - r.from, ns = Math.max(10, span * (e.deltaY > 0 ? 1.15 : 0.87)), mid = (r.from + r.to) / 2; ts.setVisibleLogicalRange({from: mid - ns / 2, to: mid + ns / 2}); }, {passive: false});
+  ch.subscribeCrosshairMove(p => { if (!p || p.time == null || box.style.display === 'block') { inf.textContent = ''; return; } const d = Math.round(p.time / 86400), v = at(ch.timeScale().timeToCoordinate(p.time)); if (v) inf.textContent = dstr(d) + (UNIT === '%' ? ' · ' + fmtU(v[1]) : PRIV ? '' : ' · ' + fmt(v[1]) + ' €'); }); }
 const ACC = () => getComputedStyle(document.documentElement).getPropertyValue('--acc').trim(), GREY = '#9aa1ad';
 async function strLoad(){ if (STR) return STR; try { STR = await (await fetch('data/strat.json?v=' + encodeURIComponent(D.updated))).json(); } catch (e) { STR = {}; } return STR; }
 async function bmLoad(){ if (BM) return BM; try { BM = await (await fetch('data/bm.json?v=' + encodeURIComponent(D.updated))).json(); } catch (e) { BM = {t: [], c: []}; } return BM; }
@@ -2232,7 +2239,7 @@ async function openStrat(k){ await strLoad(); const ov = $('ov'), s = STR[k] && 
   const nm = x => (D.names && D.names[x]) || x;
   ov.innerHTML = `<div class="otop"><button class="ibtn" data-close="1">‹</button><div class="t"><b>${esc(PS[k])}</b><small>Depot-Strategie · Start 10.000 €</small></div></div><div class="wrap">
     <div class="card"><div class="big">${eur(s.net * endF)}</div><div class="sub">${k !== 'allw' ? `<b class="${cls(vs)}">${pc1(vs)}</b> <span class="mut">gegen All-World</span> · ` : ''}<span class="mut">seit ${dstr(s.s)}${real ? ' · nach Inflation' : ''}</span></div>
-      <div class="chart" id="sc"></div><div class="tstrip" id="scs">◂ ziehen = verschieben · zwei Finger = zoomen ▸</div><div class="legend"><span><i style="background:var(--acc)"></i>${esc(PS[k])}</span>${k !== 'allw' ? `<span><i style="background:${GREY}"></i>All-World</span>` : ''}<span><i style="background:${GREY};opacity:.5"></i>Tagesgeld</span></div>
+      <div class="chart" id="sc"></div><div class="tstrip" id="scs">${HINT()}</div><div class="legend"><span><i style="background:var(--acc)"></i>${esc(PS[k])}</span>${k !== 'allw' ? `<span><i style="background:${GREY}"></i>All-World</span>` : ''}<span><i style="background:${GREY};opacity:.5"></i>Tagesgeld</span></div>
       <div class="ctl">${perChips()}${realSeg()}</div></div>
     <div class="grid"><div class="kv"><small>größter Rückgang</small><b>${pc(s.mdd)}</b></div><div class="kv"><small>All-World: größter Rückgang</small><b>${pc((sumOf('allw', per) || {}).mdd)}</b></div>
       <div class="kv"><small>Trades pro Jahr</small><b>${(s.trades / Math.max(0.5, s.y)).toLocaleString('de-DE', {maximumFractionDigits: 1})}</b></div><div class="kv"><small>Jahresfenster vorn (seit ${m ? new Date(m.s * 864e5).getFullYear() : ''})</small><b>${ro[1] ? Math.round(ro[0] / ro[1] * 100) + ' %' : '–'}</b></div></div>
@@ -2265,9 +2272,11 @@ async function openVal(id){ const r = D.rows.find(x => x.id === id); if (!r) ret
   const ar = r.arch && r.arch[{m1: '1', m6: '1'}[vper] || vper], hasC = VAL.o && VAL.h && VAL.l, cand = hasC && vmode === 'candle', Z = (VAL.z || []).filter(z => z[0] >= t[i0]);
   ov.innerHTML = `<div class="otop"><button class="ibtn" data-close="1">‹</button><div class="t"><b>${esc(r.n)}</b><small>${esc(r.sym)}${r.isin ? ' · ' + esc(r.isin) : ''}${r.wkn ? ' · WKN ' + esc(r.wkn) : ''}${r.sec && D.sectn[r.sec] ? ' · ' + esc(D.sectn[r.sec]) : ''}</small></div><button class="star${favs.has(r.id) ? ' on' : ''}" data-fav="${r.id}" style="font-size:24px">★</button></div><div class="wrap">
     <div class="card"><div class="big">${eur(c[n - 1])}</div><div class="sub"><b class="${cls(ch)}">${pc1(ch)}</b> <span class="mut">${esc(VPER.find(x => x[0] === vper)[1])}</span>${bch != null ? ` · <span class="mut">All-World ${pc1(bch)}</span>` : ''}</div>
-      <div class="chart" id="vc" style="height:260px"></div><div class="tstrip" id="vcs">◂ ziehen = verschieben · zwei Finger = zoomen ▸</div><div class="legend">${cand ? '<span>Kerzen (Tag)</span>' : `<span><i style="background:var(--acc)"></i>${esc(r.n)}</span>${bok ? `<span><i style="background:${GREY}"></i>All-World (gleicher Start)</span>` : ''}`}${Z.length ? '<span><i style="background:var(--up);opacity:.6"></i>Kaufzone</span><span><i style="background:var(--dn);opacity:.6"></i>Verkaufszone</span><span>▲▼ Eintritte (Ergebnis nach 1 Jahr)</span>' : ''}</div>
+      <div class="chart" id="vc" style="height:260px"></div><div class="tstrip" id="vcs">${HINT()}</div><div class="legend">${cand ? '<span>Kerzen (Tag)</span>' : `<span><i style="background:var(--acc)"></i>${esc(r.n)}</span>${bok ? `<span><i style="background:${GREY}"></i>All-World (gleicher Start)</span>` : ''}`}${Z.length ? '<span><i style="background:var(--up);opacity:.6"></i>Kaufzone</span><span><i style="background:var(--dn);opacity:.6"></i>Verkaufszone</span><span>▲▼ Eintritte (Ergebnis nach 1 Jahr)</span>' : ''}</div>
       <div class="chips">${VPER.map(([k, l]) => `<button class="chip${vper === k ? ' on' : ''}" data-vper="${k}">${l}</button>`).join('')}</div>
-      ${hasC ? `<div class="ctl" style="margin-top:6px"><span class="seg"><button data-vmode="line" class="${cand ? '' : 'on'}">Linie</button><button data-vmode="candle" class="${cand ? 'on' : ''}">Kerzen</button></span><small class="mut">Zwei Finger: messen</small></div>` : ''}</div>
+      <p class="note" style="margin:6px 0 0"><span style="color:#15803d">▲ Kauf</span> / <span style="color:#b91c1c">▼ Verkauf</span> = was du gemacht hast · <span style="color:#86efac">▲ Kaufen?</span> / <span style="color:#fca5a5">▼ Verkaufen?</span> = Vorschlag der Einschätzung – antippen zum Bestätigen.</p>
+      ${(VAL.ev || []).length ? `<div class="chips" style="margin-top:6px">${(VAL.ev || []).slice(-4).reverse().map((e, k) => `<button class="chip" data-sug="${(VAL.ev || []).length - 1 - k}" style="font-size:12px;padding:5px 10px;color:${e[1] === 'b' ? '#86efac' : '#fca5a5'}">${e[1] === 'b' ? 'Kaufen?' : 'Verkaufen?'} ${dstr(e[0])}</button>`).join('')}</div>` : ''}
+      ${hasC ? `<div class="ctl" style="margin-top:6px"><span class="seg"><button data-vmode="line" class="${cand ? '' : 'on'}">Linie</button><button data-vmode="candle" class="${cand ? 'on' : ''}">Kerzen</button></span><small class="mut">${DESK ? 'Klicken und ziehen: messen' : 'Zwei Finger: messen'}</small></div>` : ''}</div>
     <div class="grid">${[['1 Jahr', '1j'], ['3 Jahre', '3j'], ['5 Jahre', '5j'], ['1 Monat', '1m']].map(([l, k]) => `<div class="kv"><small>${l}</small><b class="${cls(r.chg[k])}">${pc1(r.chg[k])}</b></div>`).join('')}</div>
     ${sigHtml(r)}${posHtml(r)}
     ${r.art === 'A' ? fundHtml(r) : ''}
@@ -2275,16 +2284,22 @@ async function openVal(id){ const r = D.rows.find(x => x.id === id); if (!r) ret
     ${ar ? `<details class="card"><summary>Archiv: einfache Regeln für diesen Wert (${esc(VPER.find(x => x[0] === ({m1: '1', m6: '1'}[vper] || vper))[1])}, gegen All-World)</summary><div class="tw"><table><tr><th>Regel</th><th class="v">aus 10.000 €</th><th class="v">gegen All-World</th></tr>${Object.entries(ar.st).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<tr><td>${esc(D.strats[k])}</td><td class="v">${eur(v * 10000)}</td><td class="v ${cls(ar.b ? (v / ar.b - 1) * 100 : null)}">${ar.b ? pc((v / ar.b - 1) * 100) : '–'}</td></tr>`).join('')}</table></div><p class="note">Diese Regeln für einzelne Werte sind in den Tests durchgefallen und bleiben nur zum Nachschauen. Start ${dstr(ar.s)}, nach Steuern.</p></details>` : ''}</div>`;
   const F = j => real ? cpiAt(t[i0]) / cpiAt(t[j]) : 1, el = $('vc'), L = window.LightweightCharts;
   const main = t.slice(i0).map((x, k) => [x, c[i0 + k] * F(i0 + k)]);
-  if (!cand) { const chh = lineChart(el, [{col: ACC(), d: main}].concat(bok ? [{col: GREY, w: 1.5, d: t.slice(i0).map((x, k) => [x, ba[i0 + k] / ba[i0] * c[i0] * F(i0 + k)])}] : []), {pre: zoneSeries, strip: $('vcs')}); if (chh && chh._main) chh._main.setMarkers(evMarks()); }
+  if (!cand) { const chh = lineChart(el, [{col: ACC(), d: main}].concat(bok ? [{col: GREY, w: 1.5, d: t.slice(i0).map((x, k) => [x, ba[i0 + k] / ba[i0] * c[i0] * F(i0 + k)])}] : []), {pre: zoneSeries, strip: $('vcs')}); if (chh && chh._main) chh._main.setMarkers(evMarks()); sugClick(chh); }
   else if (L && el) { const cs = getComputedStyle(document.documentElement), up = cs.getPropertyValue('--up').trim(), dn = cs.getPropertyValue('--dn').trim();
     const chh = L.createChart(el, chartOpts());
     zoneSeries(chh);
     const cs2 = chh.addCandlestickSeries({upColor: up, downColor: dn, borderUpColor: up, borderDownColor: dn, wickUpColor: up, wickDownColor: dn, priceLineVisible: false});
     let rows = []; for (let j = i0; j < n; j++) { const f = F(j); rows.push({time: t[j] * 86400, open: VAL.o[j] * f, high: VAL.h[j] * f, low: VAL.l[j] * f, close: c[j] * f}); }
     if (rows.length > 700) { const wk = []; let cur = null; for (const x of rows) { const w = Math.floor((x.time / 86400 + 3) / 7); if (!cur || cur.w !== w) { if (cur) wk.push(cur.k); cur = {w, k: Object.assign({}, x)}; } else { cur.k.high = Math.max(cur.k.high, x.high); cur.k.low = Math.min(cur.k.low, x.low); cur.k.close = x.close; } } if (cur) wk.push(cur.k); rows = wk; }
-    cs2.setData(rows); cs2.setMarkers(evMarks().map(m => { let tt = rows[0].time; for (const x of rows) { if (x.time <= m.time) tt = x.time; else break; } return Object.assign(m, {time: tt}); })); chh.timeScale().fitContent(); charts.push(chh); attachMeasure(el, chh, main, cs2); attachStrip($('vcs'), chh); }
+    cs2.setData(rows); cs2.setMarkers(evMarks().map(m => { let tt = rows[0].time; for (const x of rows) { if (x.time <= m.time) tt = x.time; else break; } return Object.assign(m, {time: tt}); })); chh.timeScale().fitContent(); charts.push(chh); attachMeasure(el, chh, main, cs2); attachStrip($('vcs'), chh); sugClick(chh); }
   function evMarks(){ const cs = getComputedStyle(document.documentElement), up = cs.getPropertyValue('--up').trim(), dn = cs.getPropertyValue('--dn').trim();
-    const t0 = vmode === 'candle' && (t.length - i0) > 700 ? 0 : 0; return (VAL.ev || []).filter(e => e[0] >= t[i0]).map(([d, k, p, r1]) => ({time: d * 86400, position: k === 'b' ? 'belowBar' : 'aboveBar', shape: k === 'b' ? 'arrowUp' : 'arrowDown', color: k === 'b' ? up : dn, text: r1 == null ? 'neu' : pc(r1)})); }
+    const snap = d => { let lo = i0, hi = n - 1; if (d <= t[i0]) return t[i0]; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (t[m] <= d) lo = m; else hi = m - 1; } return t[lo]; };
+    const M = (VAL.ev || []).filter(e => e[0] >= t[i0]).map(([d, k, p, r1]) => ({time: snap(d) * 86400, position: k === 'b' ? 'belowBar' : 'aboveBar', shape: k === 'b' ? 'arrowUp' : 'arrowDown', color: k === 'b' ? '#86efac' : '#fca5a5', text: (k === 'b' ? 'Kaufen?' : 'Verkaufen?') + (r1 == null ? '' : ' ' + pc1(r1))}));
+    txList(r).E.filter(e => e.d && Math.floor(Date.parse(e.d + 'T12:00:00Z') / 864e5) >= t[i0]).forEach(e => { const d = Math.floor(Date.parse(e.d + 'T12:00:00Z') / 864e5), b = e.n > 0;
+      M.push({time: snap(d) * 86400, position: b ? 'belowBar' : 'aboveBar', shape: b ? 'arrowUp' : 'arrowDown', color: b ? '#15803d' : '#b91c1c', text: (b ? 'Kauf' : 'Verkauf') + (INC ? ' · ' + eur(e.p) : ` · ${Math.abs(e.n).toLocaleString('de-DE', {maximumFractionDigits: 4})} Stk · ${eur(e.p)} · ${eur(Math.abs(e.n * e.p))}`)}); });
+    return M.sort((a, b) => a.time - b.time); }
+  function sugClick(chh){ if (!chh) return; chh.subscribeClick(p => { if (!p || p.time == null) return; const d = Math.round(p.time / 86400), wk = cand && (n - i0) > 700 ? 8 : 4;
+      const ev = (VAL.ev || []).filter(e => Math.abs(e[0] - d) <= wk).sort((a, b) => Math.abs(a[0] - d) - Math.abs(b[0] - d))[0]; if (ev) sugDialog(r, ev); }); }
   function zoneSeries(chh){ if (!Z.length) return; const cs = getComputedStyle(document.documentElement), up = cs.getPropertyValue('--up').trim(), dn = cs.getPropertyValue('--dn').trim(), fz = d => real ? cpiAt(t[i0]) / cpiAt(Math.min(d, t[n - 1])) : 1;
     const a = chh.addAreaSeries({lineColor: up + '99', topColor: up + '40', bottomColor: up + '08', lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false});
     a.setData(Z.map(z => ({time: z[0] * 86400, value: z[1] * fz(z[0])})));
@@ -2307,13 +2322,13 @@ function posCalc(r){ const L = (POSA[r.id] || []).map((e, i) => [e, i]).sort((a,
     return {e, i, k, cost, val, g, tax, tip}; });
   const S = T.reduce((a, x) => ({n: a.n + x.e.n, c: a.c + x.cost, v: a.v + x.val, t: a.t + x.tax}), {n: 0, c: 0, v: 0, t: 0}); return {T, S}; }
 function posHtml(r){ const {T, S} = posCalc(r), g = S.v - S.c;
-  return `<h2>Meine Position</h2><div class="card">${T.length ? `<div class="grid"><div class="kv"><small>Wert</small><b>${eur(S.v)}</b></div><div class="kv"><small>Gewinn</small><b class="${cls(g)}">${eur(g)} <small>${pc1(S.c ? g / S.c * 100 : null)}</small></b></div>
-      <div class="kv"><small>Ø Kaufkurs · Stück</small><b>${eur(S.c / S.n)} · ${S.n.toLocaleString('de-DE')}</b></div><div class="kv"><small>Steuer bei Verkauf ca.</small><b>${eur(S.t)}</b></div></div>
-    <div class="tw" style="margin-top:10px"><table><tr><th>#</th><th>Kauf</th><th class="v">Stück</th><th class="v">Gewinn</th><th class="v">Steuer</th><th>Einschätzung</th><th></th></tr>${T.map(x => `<tr><td>${x.k + 1}</td><td>${eur(x.e.p)}<br><small class="mut">${x.e.d ? dde(x.e.d) : 'ohne Datum'}</small></td><td class="v">${x.e.n.toLocaleString('de-DE')}</td><td class="v ${cls(x.g)}">${eur(x.g)}<br><small>${pc1(x.g / x.cost * 100)}</small></td><td class="v">${eur(x.tax)}</td><td style="white-space:normal;min-width:120px" class="${/verkaufen/.test(x.tip) ? 'dn' : ''}">${esc(x.tip)}</td><td style="white-space:nowrap"><button class="chip" data-pedit="${x.i}" style="padding:4px 8px" aria-label="bearbeiten">✎</button><button class="chip" data-pdel="${x.i}" style="padding:4px 9px">×</button></td></tr>`).join('')}</table></div>
+  return `<h2>Meine Position</h2><div class="card">${T.length ? `<div class="grid"><div class="kv"><small>Wert</small><b>${eurP(S.v)}</b></div><div class="kv"><small>Gewinn</small><b class="${cls(g)}">${eurP(g)} <small>${pc1(S.c ? g / S.c * 100 : null)}</small></b></div>
+      <div class="kv"><small>Ø Kaufkurs · Stück</small><b>${eurP(S.c / S.n)} · ${S.n.toLocaleString('de-DE')}</b></div><div class="kv"><small>Steuer bei Verkauf ca.</small><b>${eurP(S.t)}</b></div></div>
+    <div class="tw" style="margin-top:10px"><table><tr><th>#</th><th>Kauf</th><th class="v">Stück</th><th class="v">Gewinn</th><th class="v">Steuer</th><th>Einschätzung</th><th></th></tr>${T.map(x => `<tr><td>${x.k + 1}</td><td>${eurP(x.e.p)}<br><small class="mut">${x.e.d ? dde(x.e.d) : 'ohne Datum'}</small></td><td class="v">${x.e.n.toLocaleString('de-DE')}</td><td class="v ${cls(x.g)}">${eurP(x.g)}<br><small>${pc1(x.g / x.cost * 100)}</small></td><td class="v">${eurP(x.tax)}</td><td style="white-space:normal;min-width:120px" class="${/verkaufen/.test(x.tip) ? 'dn' : ''}">${esc(x.tip)}</td><td style="white-space:nowrap"><button class="chip" data-pedit="${x.i}" style="padding:4px 8px" aria-label="bearbeiten">✎</button><button class="chip" data-pdel="${x.i}" style="padding:4px 9px">×</button></td></tr>`).join('')}</table></div>
     <p class="note">Reihenfolge nach Kaufdatum: zuerst gekauft = zuerst verkauft (so rechnet auch das Finanzamt). Steuer grob mit 26,375 %${r.art === 'E' ? ' auf 70 % des Gewinns (Teilfreistellung)' : ''}, ohne Pauschbetrag und Verlusttöpfe.</p>` : '<p class="note" style="margin-top:0">Trag deine Käufe ein – Ausführungspreis und Stückzahl, das Datum ist freiwillig. Gespeichert wird nur auf diesem Gerät.</p>'}
     <div class="pform"><label>Kaufkurs<span class="suf"><input id="pP" type="number" inputmode="decimal" step="any" min="0"><em>€</em></span></label><label>Anzahl<span class="suf"><input id="pN" type="number" inputmode="decimal" step="any" min="0"><em>Stück</em></span></label>
       <label>Kaufdatum <small class="mut">(freiwillig)</small><input id="pD" type="date" max="${new Date().toISOString().slice(0, 10)}"></label><input type="hidden" id="pE" value="">
-      <button class="chip on" data-padd="${r.id}" id="pBtn">+ Tranche</button></div></div>`; }
+      <button class="chip on" data-padd="${r.id}" id="pBtn">+ Tranche</button></div></div>` + txHtml(r); }
 // ---------- Depot-Reiter: Positionen + Verlauf aus deinen Käufen/Verkäufen, verglichen mit All-World (gleiche Ein- und Auszahlungen)
 let TX = {}; try { TX = JSON.parse(store('tx') || '{}') || {}; } catch (e) { TX = {}; }
 const txSave = () => store('tx', JSON.stringify(TX));
@@ -2323,14 +2338,17 @@ function depotEvents(){ const ev = {}; let undated = 0, oldImp = false;
   for (const [id, L] of Object.entries(POSA)) for (const t of L || []) { if (t.ref && TX[id]) continue; if (t.ref) oldImp = true; if (!t.d) { undated++; continue; } const f = spF(RW(id), t.d); (ev[id] = ev[id] || []).push([dnum(t.d), t.n * f, t.p / f]); }
   Object.values(ev).forEach(L => L.sort((a, b) => a[0] - b[0])); return {ev, undated, oldImp}; }
 function depotHtml(){ const ids = Object.keys(POSA).filter(k => POSA[k] && POSA[k].length && D.rows.find(r => r.id === k)), {undated, oldImp} = depotEvents();
-  if (!ids.length) return `<h2>Depot</h2><div class="card"><p class="note" style="margin-top:0">Noch keine Positionen. Trag Käufe bei einem Wert unter „Meine Position“ ein oder lies unter „Mehr → Meine Daten“ deine Scalable-Datei ein.</p></div>`;
+  if (!ids.length) return soldHtml() + `<h2>Depot</h2><div class="card"><p class="note" style="margin-top:0">Noch keine Positionen. Trag Käufe bei einem Wert unter „Meine Position“ ein oder lies unter „Mehr → Meine Daten“ deine Scalable-Datei ein.</p></div>`;
   let C = 0, V = 0; const rows = ids.map(id => { const r = D.rows.find(x => x.id === id), {S} = posCalc(r); C += S.c; V += S.v; return {r, S}; }).sort((a, b) => b.S.v - a.S.v).map(({r, S}) => { const g = S.v - S.c;
-    return `<div class="row" data-id="${r.id}" style="grid-template-columns:auto 1fr auto"><span>${sigPill(r.sig && r.sig.a).replace('font-size:13px;padding:4px 12px', 'font-size:10.5px;padding:2px 7px')}</span><div class="nm"><b>${esc(r.n)}</b><small>${S.n.toLocaleString('de-DE')} Stück · Ø ${eur(S.c / S.n)}</small></div><div class="rt"><b>${eur(S.v)}</b><small class="${cls(g)}">${eur(g)} ${pc1(S.c ? g / S.c * 100 : null)}</small></div></div>`; }).join('');
-  return `<h2>Depot</h2><div class="card"><small class="mut">Wert heute</small><div class="ctl" style="align-items:baseline"><span class="big">${eur(V)}</span><b class="${cls(V - C)}">${eur(V - C)} · ${pc1(C ? (V / C - 1) * 100 : null)}</b></div>
-      <div class="chart" id="dc" style="height:240px;margin-top:10px"></div><div id="dcs"></div><div class="dleg" id="dleg"><span class="mut">Verlauf wird berechnet …</span></div><div id="dsum"></div>
+    return `<div class="row" data-id="${r.id}" style="grid-template-columns:auto 1fr auto"><span>${sigPill(r.sig && r.sig.a).replace('font-size:13px;padding:4px 12px', 'font-size:10.5px;padding:2px 7px')}</span><div class="nm"><b>${esc(r.n)}</b><small>${S.n.toLocaleString('de-DE')} Stück · Ø ${eurP(S.c / S.n)}</small></div><div class="rt"><b>${eurP(S.v)}</b><small class="${cls(g)}">${eurP(g)} ${pc1(S.c ? g / S.c * 100 : null)}</small></div></div>`; }).join('');
+  return `<h2>Depot</h2><div class="card"><small class="mut">Wert heute</small><div class="ctl" style="align-items:baseline"><span class="big">${eurP(V)}</span><b class="${cls(V - C)}">${eurP(V - C)} · ${pc1(C ? (V / C - 1) * 100 : null)}</b></div>
+      <div class="ctl" style="margin-top:10px"><span class="seg" id="dmseg"><button data-dm="eur" class="${DM() === 'eur' ? 'on' : ''}">€</button><button data-dm="pct" class="${DM() === 'pct' ? 'on' : ''}">%</button></span><small class="mut">${DM() === 'pct' ? 'Gewinn in % des eingesetzten Geldes' : 'Wert in Euro'}</small></div>
+      <div class="chart" id="dc" style="height:240px;margin-top:6px"></div><div id="dcs"></div><div class="dleg" id="dleg"><span class="mut">Verlauf wird berechnet …</span></div><div id="dsum"></div>
       ${undated ? `<p class="note">${undated} Kauf/Käufe ohne Datum fehlen im Verlauf – Datum beim Wert nachtragen.</p>` : ''}
       ${oldImp ? `<p class="note">Deine Scalable-Käufe sind noch ohne Verkäufe gespeichert. Für einen genauen Verlauf: unter „Mehr → Meine Daten“ auf „Einlesen zurücksetzen“ tippen und die Datei noch einmal einlesen.</p>` : ''}</div>
-    <h2>Positionen</h2><div class="card" style="padding:12px">${rows}</div><p class="note">Ohne Dividenden. Kurse in Euro, Stand ${new Date(D.updated).toLocaleString('de-DE', {dateStyle: 'short', timeStyle: 'short'})}.</p>`; }
+    <h2>Positionen</h2><div class="card" style="padding:12px">${rows}</div>${soldHtml()}<p class="note">Ohne Dividenden. Kurse in Euro, Stand ${new Date(D.updated).toLocaleString('de-DE', {dateStyle: 'short', timeStyle: 'short'})}.</p>`; }
+const DM = () => INC ? 'pct' : (store('dm') || 'eur');
+document.addEventListener('click', e => { const b = e.target.closest('[data-dm]'); if (!b) return; if (INC && b.dataset.dm === 'eur') { alertBox('Im Inkognito-Modus nur Prozent'); return; } store('dm', b.dataset.dm); render(); });
 const BMID = () => ['IUSQ_DE', 'VWCE_DE', 'EUNL_DE'].find(id => D.rows.some(r => r.id === id));
 const pxCache = {};
 async function pxOf(id){ if (pxCache[id]) return pxCache[id]; try { const j = await (await fetch('data/' + id + '.json')).json(); pxCache[id] = j; return j; } catch (e) { return null; } }
@@ -2347,15 +2365,48 @@ async function depotChart(){ const el = $('dc'); if (!el) return; const {ev} = d
     val[d] = hold[d] + cashD; inv[d] = newIn; etf[d] = bp[d] > 0 ? etfSh * bp[d] : (d ? etf[d - 1] : 0); }
   const toS = a => Array.from(a, (v, d) => [start + d, Math.round(v * 100) / 100]);
   const cs = getComputedStyle(document.documentElement), A = cs.getPropertyValue('--acc').trim(), G = '#9aa3af', Y = '#f59e0b';
-  lineChart(el, [{col: A, d: toS(val), w: 2.2}, {col: G, d: toS(etf), w: 1.6}, {col: Y, d: toS(inv), w: 1.3, dash: 1}], {strip: $('dcs')});
+  if (DM() === 'pct') { const pS = a => { const o = []; for (let d = 0; d < N; d++) if (inv[d] > 0) o.push([start + d, Math.round((a[d] / inv[d] - 1) * 1000) / 10]); return o; };
+    lineChart(el, [{col: A, d: pS(val), w: 2.2}, {col: G, d: pS(etf), w: 1.6}], {strip: $('dcs'), fmt: v => v.toLocaleString('de-DE', {maximumFractionDigits: 1}) + ' %', unit: '%'}); }
+  else lineChart(el, [{col: A, d: toS(val), w: 2.2}, {col: G, d: toS(etf), w: 1.6}, {col: Y, d: toS(inv), w: 1.3, dash: 1}], {strip: $('dcs'), hideAx: INC, priv: INC});
   const nm = (D.rows.find(r => r.id === bid) || {}).n || 'All-World', v1 = val[N - 1], e1 = etf[N - 1], i1 = inv[N - 1], c1 = cashD;
-  $('dleg').innerHTML = `<span><i style="background:${A}"></i>Dein Depot${c1 > 1 ? ' + Verkaufserlöse' : ''}</span><span><i style="background:${G}"></i>Gleiches Geld in ${esc(nm)}</span><span><i style="background:${Y}"></i>Eingesetzt (neues Geld)</span>`;
-  $('dsum').innerHTML = `<div class="grid" style="margin-top:10px"><div class="kv"><small>Dein Depot${c1 > 1 ? ' inkl. Erlöse' : ''}</small><b>${eur(v1)}</b></div><div class="kv"><small>Stattdessen All-World</small><b>${eur(e1)}</b></div><div class="kv"><small>Unterschied</small><b class="${cls(v1 - e1)}">${eur(v1 - e1)}</b></div><div class="kv"><small>Neues Geld eingesetzt</small><b>${eur(i1)}</b></div></div>${c1 > 1 ? `<p class="note">Davon ${eur(c1)} aus Verkäufen, die noch nicht wieder angelegt sind – sie zählen hier als Guthaben im Depot weiter, damit die Kurve bei einem Verkauf nicht einbricht.</p>` : ''}
+  $('dleg').innerHTML = `<span><i style="background:${A}"></i>Dein Depot${c1 > 1 ? ' + Verkaufserlöse' : ''}</span><span><i style="background:${G}"></i>Gleiches Geld in ${esc(nm)}</span>${DM() === 'pct' ? '' : `<span><i style="background:${Y}"></i>Eingesetzt (neues Geld)</span>`}`;
+  $('dsum').innerHTML = `<div class="grid" style="margin-top:10px"><div class="kv"><small>Dein Depot${c1 > 1 ? ' inkl. Erlöse' : ''}</small><b>${eurP(v1)}</b></div><div class="kv"><small>Stattdessen All-World</small><b>${eurP(e1)}</b></div><div class="kv"><small>Unterschied</small><b class="${cls(v1 - e1)}">${eurP(v1 - e1)}</b></div><div class="kv"><small>Neues Geld eingesetzt</small><b>${eurP(i1)}</b></div></div>${c1 > 1 ? `<p class="note">Davon ${eurP(c1)} aus Verkäufen, die noch nicht wieder angelegt sind – sie zählen hier als Guthaben im Depot weiter, damit die Kurve bei einem Verkauf nicht einbricht.</p>` : ''}
     <p class="note">Neues Geld fließt am selben Tag mit demselben Betrag auch in den ETF. Verkaufserlöse bleiben als Guthaben im Depot; kaufst du damit wieder, ist das kein neues Geld. So siehst du, ob deine Auswahl besser war als einfach All-World. Aktiensplits sind eingerechnet.</p>`; }
+const isoD = d => new Date(d * 864e5).toISOString().slice(0, 10);
+// ---------- Meine Transaktionen (auch verkaufte Werte), Gewinn je Verkauf nach „zuerst gekauft, zuerst verkauft“
+function txList(r){ const id = r.id, E = [];
+  (TX[id] || []).forEach(x => E.push({d: x[0], n: x[1], p: x[2], src: x[3] === 'm' ? 'bestätigt' : 'Scalable'}));
+  (POSA[id] || []).forEach(t => { if (t.ref && TX[id]) return; E.push({d: t.d || '', n: t.n, p: t.p, src: t.sug ? 'bestätigt' : 'eigene Eingabe', keep: true}); });
+  E.sort((a, b) => (a.d || '').localeCompare(b.d || '') || b.n - a.n); const lots = []; let real = 0, cost = 0;
+  E.forEach(e => { const f = spF(r, e.d), u = e.n * f, pu = e.p / f; if (u > 0) { lots.push({u, pu}); cost += u * pu; e.amt = e.n * e.p; }
+    else { let need = -u, c = 0; while (need > 1e-9 && lots.length) { const l = lots[0], q = Math.min(l.u, need); c += q * l.pu; l.u -= q; need -= q; if (l.u <= 1e-9) lots.shift(); } e.amt = -e.n * e.p; e.g = e.amt - c; e.gp = c ? e.g / c * 100 : null; real += e.g; } });
+  return {E, real, held: lots.reduce((a, l) => a + l.u, 0), cost}; }
+function txHtml(r){ const {E, real} = txList(r); if (!E.length) return '';
+  return `<details class="card"${E.length <= 6 ? ' open' : ''}><summary><b>Meine Transaktionen (${E.length})</b>${E.some(e => e.g != null) ? ` · realisiert <span class="${cls(real)}">${eurP(real)}</span>` : ''}</summary>
+    <div class="tw" style="margin-top:8px"><table><tr><th>Datum</th><th>Art</th><th class="v">Stück</th><th class="v">Kurs</th><th class="v">Betrag</th><th class="v">Gewinn</th></tr>
+    ${E.slice().reverse().map(e => `<tr><td>${e.d ? dde(e.d) : '–'}<br><small class="mut">${esc(e.src)}</small></td><td><b class="${e.n > 0 ? 'up' : 'dn'}">${e.n > 0 ? 'Kauf' : 'Verkauf'}</b></td><td class="v">${INC ? '••' : Math.abs(e.n).toLocaleString('de-DE', {maximumFractionDigits: 4})}</td><td class="v">${eur(e.p)}</td><td class="v">${eurP(e.amt)}</td><td class="v">${e.g != null ? `<span class="${cls(e.g)}">${eurP(e.g)}<br><small>${pc1(e.gp)}</small></span>` : ''}</td></tr>`).join('')}</table></div>
+    <p class="note">Gewinn je Verkauf nach „zuerst gekauft, zuerst verkauft“, vor Steuern und ohne Gebühren. Aktiensplits sind eingerechnet.</p></details>`; }
+function soldHtml(){ const out = []; for (const id of Object.keys(TX)) { const r = D.rows.find(x => x.id === id); if (!r) continue; const x = txList(r); if (x.held > 1e-6) continue; const sells = x.E.filter(e => e.g != null); if (!sells.length) continue;
+    const c = sells.reduce((a, e) => a + (e.amt - e.g), 0); out.push({r, g: x.real, c, d: sells[sells.length - 1].d}); }
+  if (!out.length) return ''; out.sort((a, b) => b.d.localeCompare(a.d)); const G = out.reduce((a, x) => a + x.g, 0);
+  return `<h2>Verkauft</h2><div class="card" style="padding:12px"><div class="ctl"><small class="mut">${out.length} Werte komplett verkauft · Ergebnis</small><b class="${cls(G)}">${eurP(G)}</b></div>
+    ${out.map(x => `<div class="row" data-id="${x.r.id}" style="grid-template-columns:1fr auto"><div class="nm"><b>${esc(x.r.n)}</b><small>zuletzt verkauft ${dde(x.d)}</small></div><div class="rt"><b class="${cls(x.g)}">${eurP(x.g)}</b><small class="${cls(x.g)}">${pc1(x.c ? x.g / x.c * 100 : null)}</small></div></div>`).join('')}</div>`; }
+// Vorschlag (heller Pfeil) bestätigen: echter Ausführungspreis und Stückzahl → dunkler Pfeil + Tranche
+function sugDialog(r, ev){ const k = ev[1] === 'b' ? 'buy' : 'sell', box = document.createElement('div'); box.className = 'sugd';
+  box.innerHTML = `<div class="sugc card"><b>${k === 'buy' ? 'Kauf' : 'Verkauf'} bestätigen</b><p class="note" style="margin:4px 0 10px">Vorschlag vom ${dstr(ev[0])} bei etwa ${eur(ev[2])}. Trag ein, was du wirklich ausgeführt hast.</p>
+    <div class="pform"><label>Ausführungspreis<span class="suf"><input id="sgP" type="number" inputmode="decimal" step="any" value="${(+ev[2]).toFixed(2)}"><em>€</em></span></label><label>Stückzahl<span class="suf"><input id="sgN" type="number" inputmode="decimal" step="any"><em>Stk</em></span></label>
+    <label>Datum<input id="sgD" type="date" value="${isoD(ev[0])}" max="${new Date().toISOString().slice(0, 10)}"></label></div>
+    <div class="btnrow"><button class="chip on" id="sgOk">Bestätigen</button><button class="chip" id="sgNo">Abbrechen</button></div></div>`;
+  document.body.append(box); box.querySelector('#sgNo').onclick = () => box.remove(); box.onclick = e => { if (e.target === box) box.remove(); };
+  box.querySelector('#sgOk').onclick = () => { const p = +$('sgP').value, n = +$('sgN').value, d = $('sgD').value; if (!(p > 0 && n > 0 && d)) { alertBox('Bitte Preis und Stückzahl eintragen'); return; }
+    if (k === 'buy') { (POSA[r.id] = POSA[r.id] || []).push({p, n, d, sug: isoD(ev[0])}); }
+    else { (TX[r.id] = TX[r.id] || []).push([d, -n, p, 'm']); let need = n * spF(r, d); const L = (POSA[r.id] || []).sort((a, b) => (a.d || '').localeCompare(b.d || ''));
+      for (const t of L) { if (need <= 1e-9) break; const f = spF(r, t.d), q = Math.min(t.n * f, need); t.n = +(t.n - q / f).toFixed(8); need -= q; } POSA[r.id] = L.filter(t => t.n > 1e-9); if (!POSA[r.id].length) delete POSA[r.id]; txSave(); }
+    posSave(); box.remove(); alertBox(k === 'buy' ? 'Kauf gespeichert' : 'Verkauf gespeichert'); reopen(); }; }
 function homePos(){ const ids = Object.keys(POSA).filter(k => POSA[k] && POSA[k].length && D.rows.find(r => r.id === k)); if (!ids.length) return '';
   let C = 0, V = 0; const rows = ids.map(id => { const r = D.rows.find(x => x.id === id), {S} = posCalc(r); C += S.c; V += S.v; const g = S.v - S.c;
-    return `<div class="row" data-id="${id}" style="grid-template-columns:auto 1fr auto"><span>${sigPill(r.sig && r.sig.a).replace('font-size:13px;padding:4px 12px', 'font-size:10.5px;padding:2px 7px')}</span><div class="nm"><b>${esc(r.n)}</b><small>${S.n.toLocaleString('de-DE')} Stück · Ø ${eur(S.c / S.n)}</small></div><div class="rt"><b>${eur(S.v)}</b><small class="${cls(g)}">${eur(g)} ${pc1(S.c ? g / S.c * 100 : null)}</small></div></div>`; }).join('');
-  return `<h2>Mein Depot</h2><div class="card" style="padding:12px"><div class="ctl"><span class="big" style="font-size:26px">${eur(V)}</span><b class="${cls(V - C)}">${eur(V - C)} · ${pc1(C ? (V / C - 1) * 100 : null)}</b></div>${rows}</div>`; }
+    return `<div class="row" data-id="${id}" style="grid-template-columns:auto 1fr auto"><span>${sigPill(r.sig && r.sig.a).replace('font-size:13px;padding:4px 12px', 'font-size:10.5px;padding:2px 7px')}</span><div class="nm"><b>${esc(r.n)}</b><small>${S.n.toLocaleString('de-DE')} Stück · Ø ${eurP(S.c / S.n)}</small></div><div class="rt"><b>${eurP(S.v)}</b><small class="${cls(g)}">${eurP(g)} ${pc1(S.c ? g / S.c * 100 : null)}</small></div></div>`; }).join('');
+  return `<h2>Mein Depot</h2><div class="card" style="padding:12px"><div class="ctl"><span class="big" style="font-size:26px">${eurP(V)}</span><b class="${cls(V - C)}">${eurP(V - C)} · ${pc1(C ? (V / C - 1) * 100 : null)}</b></div>${rows}</div>`; }
 document.addEventListener('click', e => { const a = e.target.closest('[data-padd]'); if (a) { const id = a.dataset.padd, p = +($('pP') || {}).value, n = +($('pN') || {}).value, d = ($('pD') || {}).value;
     if (!(p > 0 && n > 0)) { alertBox('Bitte Kaufkurs und Stückzahl eintragen.'); return; }
     if (d && d > new Date().toISOString().slice(0, 10)) { alertBox('Das Kaufdatum liegt in der Zukunft.'); return; }
@@ -2364,6 +2415,7 @@ document.addEventListener('click', e => { const a = e.target.closest('[data-padd
   const ed = e.target.closest('[data-pedit]'); if (ed) { const id = ($('ov').dataset.k || '').slice(2), t = (POSA[id] || [])[+ed.dataset.pedit]; if (!t) return;
     $('pP').value = t.p; $('pN').value = t.n; $('pD').value = t.d || ''; $('pE').value = ed.dataset.pedit; $('pBtn').textContent = '✓ Änderung speichern'; $('pP').focus(); $('pP').scrollIntoView({block: 'center', behavior: 'smooth'}); return; }
   const d = e.target.closest('[data-pdel]'); if (d) { if (!d.dataset.sure) { d.dataset.sure = '1'; d.textContent = 'löschen?'; return; } const id = ($('ov').dataset.k || '').slice(2); (POSA[id] || []).splice(+d.dataset.pdel, 1); if (POSA[id] && !POSA[id].length) delete POSA[id]; posSave(); reopen(); } }, true);
+document.addEventListener('click', e => { const b = e.target.closest('[data-sug]'); if (!b || !VAL) return; const r = D.rows.find(x => x.id === VAL.id), ev = (VAL.ev || [])[+b.dataset.sug]; if (r && ev) sugDialog(r, ev); });
 function alertBox(m){ const x = document.createElement('div'); x.className = 'toast'; x.textContent = m; document.body.append(x); setTimeout(() => x.remove(), 2200); }
 
 // ---------- Sichern / Wiederherstellen (Aktien + Krypto-Positionen, gleiche Adresse) und Scalable-Import
@@ -2455,6 +2507,8 @@ render(); strLoad().then(() => { if (tab === 'home') render(); }); if (location.
 .appsw{position:fixed;top:calc(12px + env(safe-area-inset-top));right:12px;z-index:90;display:flex;gap:4px;padding:4px;border-radius:15px;background:rgba(18,20,26,.88);border:1px solid rgba(255,255,255,.08);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);box-shadow:0 6px 20px rgba(0,0,0,.35)}
 .appsw a{width:36px;height:34px;border-radius:11px;display:grid;place-items:center;color:var(--c);opacity:.6;transition:opacity .15s,background .15s}
 .appsw a svg{width:19px;height:19px}.appsw a:hover{opacity:1}
+.appsw .incg{width:36px;height:34px;border-radius:11px;display:grid;place-items:center;border:0;background:none;color:#9aa3af;cursor:pointer;margin-right:2px;border-right:1px solid rgba(255,255,255,.08);border-radius:11px 0 0 11px}.appsw .incg svg{width:19px;height:19px}
+.appsw .incg.on{color:#fbbf24;background:rgba(251,191,36,.14)}html.incog .appsw .incg svg path{stroke-dasharray:2 3}
 .appsw a.on{opacity:1;background:color-mix(in srgb,var(--c) 22%,transparent);box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--c) 70%,transparent)}
 .navswipe{transition:transform .15s ease,opacity .15s ease}
 /* Banking-Ansicht am PC (Finanzen und Aktien): Menü links, Inhalt breit in Spalten */
@@ -2473,6 +2527,7 @@ render(); strLoad().then(() => { if (tab === 'home') render(); }); if (location.
 }
 </style>
 <div class="appsw" id="appsw" role="navigation" aria-label="Bereich wechseln">
+ <button type="button" class="incg" id="incg" title="Inkognito: nur Prozente zeigen" aria-label="Inkognito"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></button>
  <a data-app="hub" href="/" title="Finanzen" style="--c:#34d399"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h13a1 1 0 0 1 1 1v3"/><path d="M3 7v11a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-9a1 1 0 0 0-1-1H5a2 2 0 0 1-2-2z"/><circle cx="16.5" cy="14.5" r="1.3"/></svg></a>
  <a data-app="ak" href="/Aktien-Dashboard/" title="Aktien" style="--c:#60a5fa"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></svg></a>
  <a data-app="kr" href="/Krypto-Dashboard/" title="Krypto" style="--c:#f7931a"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.5 8h4a2 2 0 0 1 0 4h-4zm0 4h4.5a2 2 0 0 1 0 4H9.5zM9.5 6.5v11M12 6.5V8M12 16v1.5"/></svg></a>
@@ -2485,6 +2540,9 @@ render(); strLoad().then(() => { if (tab === 'home') render(); }); if (location.
   if (me !== 'hub') { const here = location.pathname.replace(/[^/]*$/, ''); if (P[me] !== here) { P[me] = here; localStorage.setItem('hub_paths', JSON.stringify(P)); } }
   const href = k => k === 'hub' ? '/' : (P[k] || (k === 'ak' ? '/Aktien-Dashboard/' : '/Krypto-Dashboard/'));
   document.querySelectorAll('#appsw a').forEach(a => { const k = a.dataset.app; a.href = href(k); if (k === me) a.classList.add('on'); });
+  const ib = document.getElementById('incg'), inc = (() => { try { return sessionStorage.getItem('incog') === '1'; } catch (e) { return false; } })();
+  if (inc) { ib.classList.add('on'); document.documentElement.classList.add('incog'); ib.title = 'Inkognito an – tippen zum Ausschalten'; }
+  ib.onclick = () => { try { sessionStorage.setItem('incog', inc ? '0' : '1'); } catch (e) {} location.reload(); };
   const nav = document.querySelector(document.documentElement.dataset.nav || '#nav'); if (!nav) return;
   const go = d => { const k = ORD[(ORD.indexOf(me) + d + 3) % 3]; nav.style.transform = `translateX(${-d * 30}%)`; nav.style.opacity = '0'; setTimeout(() => { location.href = href(k); }, 140); };
   let x0 = null, y0 = 0, dx = 0, sw = false;
