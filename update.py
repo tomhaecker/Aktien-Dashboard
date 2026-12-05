@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 17 – 05.12.2026 01:26
-APP_VERSION = "17 (05.12.2026 01:26)"
+# Aktien-Dashboard – Version 18 – 05.12.2026 02:07
+APP_VERSION = "18 (05.12.2026 02:07)"
 import os, sys, json, time, math, re, datetime as dt
 import numpy as np
 import pandas as pd
@@ -2012,6 +2012,10 @@ a{color:var(--acc)}
 nav#nav{bottom:0;padding:7px 4px calc(6px + env(safe-area-inset-bottom));touch-action:pan-y;border-top:1px solid var(--line);background:color-mix(in srgb,var(--bg) 94%,transparent)}
 nav#nav button{font-size:10.5px;padding:3px 4px;flex:1;min-width:0}nav#nav button svg{width:19px;height:19px}
 .wrap{padding-bottom:120px}
+.atab{width:100%;border-collapse:collapse;font-size:13px}.atab th{font-size:11px;color:var(--mut);font-weight:650;text-align:right;padding:6px;border-bottom:1px solid var(--line);cursor:pointer;user-select:none;white-space:nowrap}.atab th.on{color:var(--acc)}.atab th.c-n{text-align:left}
+.atab td{padding:9px 6px;border-bottom:1px solid var(--line);text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.atab td.c-n{text-align:left;white-space:normal}.atab tr[data-id]{cursor:pointer}.atab tr[data-id]:hover td{background:color-mix(in srgb,var(--card2) 60%,transparent)}
+.acn{display:flex;align-items:center;gap:10px}.acn b{display:block;font-size:14px}.acn small{color:var(--mut);font-size:11.5px}.alg{flex:none;width:32px;height:32px;border-radius:10px;display:grid;place-items:center;font-size:12px;font-weight:800}
+@media (max-width:699px){.atab .c-q,.atab .c-a{display:none}.atab td,.atab th{padding:8px 4px}}
 .sugd{position:fixed;inset:0;z-index:95;background:rgba(0,0,0,.55);display:grid;place-items:center;padding:16px}.sugc{max-width:420px;width:100%}.sugc .pform{display:grid;grid-template-columns:1fr 1fr;gap:8px}.sugc label{display:flex;flex-direction:column;font-size:12px;color:var(--mut);gap:4px}.sugc input{width:100%;padding:9px;border-radius:10px;border:1px solid var(--line2);background:var(--card2);color:var(--txt)}.toast{bottom:100px}
 .brand .bi{width:36px;height:36px;border-radius:11px;background:var(--acc2);color:var(--acc);display:grid;place-items:center}.brand .bi svg{width:21px;height:21px}
 .dleg{display:flex;flex-wrap:wrap;gap:12px;font-size:12.5px;margin-top:8px}.dleg i{display:inline-block;width:10px;height:3px;border-radius:3px;margin-right:5px;vertical-align:middle}
@@ -2337,16 +2341,28 @@ function depotEvents(){ const ev = {}; let undated = 0, oldImp = false;
   const RW = id => D.rows.find(r => r.id === id); for (const [id, L] of Object.entries(TX)) for (const x of L) { const f = x[1] > 0 ? spF(RW(id), x[0]) : spF(RW(id), x[0]); (ev[id] = ev[id] || []).push([dnum(x[0]), x[1] * f, x[2] / f]); }
   for (const [id, L] of Object.entries(POSA)) for (const t of L || []) { if (t.ref && TX[id]) continue; if (t.ref) oldImp = true; if (!t.d) { undated++; continue; } const f = spF(RW(id), t.d); (ev[id] = ev[id] || []).push([dnum(t.d), t.n * f, t.p / f]); }
   Object.values(ev).forEach(L => L.sort((a, b) => a[0] - b[0])); return {ev, undated, oldImp}; }
+
+// Depot als Tabelle: Name, Stück, Ø Kaufkurs, Wert, Gewinn, %, Einschätzung – Spaltenkopf antippen = sortieren
+let ASORT = (() => { try { return JSON.parse(store('dsort') || 'null') || {k: 'v', d: -1}; } catch (e) { return {k: 'v', d: -1}; } })();
+const ACOLS = [['n', 'Aktie / ETF'], ['q', 'Stück'], ['a', 'Ø Kauf'], ['v', 'Wert heute'], ['g', 'Gewinn'], ['gp', '%']];
+const ini = s => { const w = String(s || '?').replace(/[^A-Za-zÄÖÜäöü0-9 ]/g, '').split(' ').filter(Boolean); return ((w[0] || '?')[0] + (w[1] ? w[1][0] : (w[0] || '')[1] || '')).toUpperCase(); };
+const hueOf = s => { let h = 0; for (const ch of String(s)) h = (h * 31 + ch.charCodeAt(0)) % 360; return h; };
+function depTab(L){ const val = (x, k) => k === 'n' ? x.r.n : k === 'q' ? x.n : k === 'a' ? (x.n ? x.c / x.n : 0) : k === 'v' ? x.v : k === 'g' ? x.g : (x.c ? x.g / x.c : 0);
+  const R = L.slice().sort((a, b) => { const A = val(a, ASORT.k), B = val(b, ASORT.k); return (typeof A === 'string' ? A.localeCompare(B) : A - B) * ASORT.d; });
+  return `<div class="tw"><table class="atab"><thead><tr>${ACOLS.map(([k, l]) => `<th data-as="${k}" class="c-${k}${ASORT.k === k ? ' on' : ''}">${l}${ASORT.k === k ? (ASORT.d > 0 ? ' ▲' : ' ▼') : ''}</th>`).join('')}</tr></thead><tbody>
+    ${R.map(x => { const gp = x.c ? x.g / x.c * 100 : null; return `<tr data-id="${x.r.id}"><td class="c-n"><span class="acn"><span class="alg" style="background:hsl(${hueOf(x.r.n)} 45% 22%);color:hsl(${hueOf(x.r.n)} 80% 75%)">${esc(ini(x.r.n))}</span><span><b>${esc(x.r.n)}</b><small>${esc(x.r.sym)}${x.r.sig ? ' · ' + ({kaufen: '<span class="up">Kaufen</span>', halten: 'Halten', verkaufen: '<span class="dn">Verkaufen</span>'}[x.r.sig.a] || '') : ''}</small></span></span></td>
+      <td class="c-q">${INC ? '••' : x.n.toLocaleString('de-DE', {maximumFractionDigits: 4})}</td><td class="c-a">${eurP(x.n ? x.c / x.n : null)}</td><td class="c-v"><b>${eurP(x.v)}</b></td><td class="c-g ${cls(x.g)}">${eurP(x.g)}</td><td class="c-gp ${cls(x.g)}">${pc1(gp)}</td></tr>`; }).join('')}</tbody></table></div>`; }
+document.addEventListener('click', e => { const h = e.target.closest('[data-as]'); if (!h) return; e.stopPropagation(); const k = h.dataset.as; ASORT = ASORT.k === k ? {k, d: -ASORT.d} : {k, d: k === 'n' ? 1 : -1}; store('dsort', JSON.stringify(ASORT)); render(); }, true);
 function depotHtml(){ const ids = Object.keys(POSA).filter(k => POSA[k] && POSA[k].length && D.rows.find(r => r.id === k)), {undated, oldImp} = depotEvents();
   if (!ids.length) return soldHtml() + `<h2>Depot</h2><div class="card"><p class="note" style="margin-top:0">Noch keine Positionen. Trag Käufe bei einem Wert unter „Meine Position“ ein oder lies unter „Mehr → Meine Daten“ deine Scalable-Datei ein.</p></div>`;
-  let C = 0, V = 0; const rows = ids.map(id => { const r = D.rows.find(x => x.id === id), {S} = posCalc(r); C += S.c; V += S.v; return {r, S}; }).sort((a, b) => b.S.v - a.S.v).map(({r, S}) => { const g = S.v - S.c;
-    return `<div class="row" data-id="${r.id}" style="grid-template-columns:auto 1fr auto"><span>${sigPill(r.sig && r.sig.a).replace('font-size:13px;padding:4px 12px', 'font-size:10.5px;padding:2px 7px')}</span><div class="nm"><b>${esc(r.n)}</b><small>${S.n.toLocaleString('de-DE')} Stück · Ø ${eurP(S.c / S.n)}</small></div><div class="rt"><b>${eurP(S.v)}</b><small class="${cls(g)}">${eurP(g)} ${pc1(S.c ? g / S.c * 100 : null)}</small></div></div>`; }).join('');
+  let C = 0, V = 0; const L = ids.map(id => { const r = D.rows.find(x => x.id === id), {S} = posCalc(r); C += S.c; V += S.v; return {r, S, v: S.v, c: S.c, g: S.v - S.c, n: S.n}; });
+  const rows = depTab(L);
   return `<h2>Depot</h2><div class="card"><small class="mut">Wert heute</small><div class="ctl" style="align-items:baseline"><span class="big">${eurP(V)}</span><b class="${cls(V - C)}">${eurP(V - C)} · ${pc1(C ? (V / C - 1) * 100 : null)}</b></div>
       <div class="ctl" style="margin-top:10px"><span class="seg" id="dmseg"><button data-dm="eur" class="${DM() === 'eur' ? 'on' : ''}">€</button><button data-dm="pct" class="${DM() === 'pct' ? 'on' : ''}">%</button></span><small class="mut">${DM() === 'pct' ? 'Gewinn in % des eingesetzten Geldes' : 'Wert in Euro'}</small></div>
       <div class="chart" id="dc" style="height:240px;margin-top:6px"></div><div id="dcs"></div><div class="dleg" id="dleg"><span class="mut">Verlauf wird berechnet …</span></div><div id="dsum"></div>
       ${undated ? `<p class="note">${undated} Kauf/Käufe ohne Datum fehlen im Verlauf – Datum beim Wert nachtragen.</p>` : ''}
       ${oldImp ? `<p class="note">Deine Scalable-Käufe sind noch ohne Verkäufe gespeichert. Für einen genauen Verlauf: unter „Mehr → Meine Daten“ auf „Einlesen zurücksetzen“ tippen und die Datei noch einmal einlesen.</p>` : ''}</div>
-    <h2>Positionen</h2><div class="card" style="padding:12px">${rows}</div>${soldHtml()}<p class="note">Ohne Dividenden. Kurse in Euro, Stand ${new Date(D.updated).toLocaleString('de-DE', {dateStyle: 'short', timeStyle: 'short'})}.</p>`; }
+    <h2>Positionen</h2><div class="card" style="padding:8px 12px">${rows}</div>${soldHtml()}<p class="note">Ohne Dividenden. Kurse in Euro, Stand ${new Date(D.updated).toLocaleString('de-DE', {dateStyle: 'short', timeStyle: 'short'})}.</p>`; }
 const DM = () => INC ? 'pct' : (store('dm') || 'eur');
 document.addEventListener('click', e => { const b = e.target.closest('[data-dm]'); if (!b) return; if (INC && b.dataset.dm === 'eur') { alertBox('Im Inkognito-Modus nur Prozent'); return; } store('dm', b.dataset.dm); render(); });
 const BMID = () => ['IUSQ_DE', 'VWCE_DE', 'EUNL_DE'].find(id => D.rows.some(r => r.id === id));
@@ -2498,7 +2514,7 @@ document.addEventListener('click', e => { const g = s => e.target.closest(s);
   if ((b = g('[data-pk]'))) { report(+b.dataset.pk); return; }
   if ((b = g('[data-tile]'))) { tileSel = b.dataset.tile || null; render(); window.scrollTo(0, 0); return; }
   if ((b = g('[data-st]'))) { location.hash = 'st:' + b.dataset.st; return; }
-  if ((b = g('.row[data-id]'))) { location.hash = 'v:' + b.dataset.id; return; } });
+  if ((b = g('.row[data-id], tr[data-id]'))) { location.hash = 'v:' + b.dataset.id; return; } });
 window.addEventListener('hashchange', () => { const h = decodeURIComponent(location.hash.slice(1)); if (h.startsWith('st:')) openStrat(h.slice(3)); else if (h.startsWith('v:')) openVal(h.slice(2)); else if ($('ov').classList.contains('open')) closeOv(); });
 render(); strLoad().then(() => { if (tab === 'home') render(); }); if (location.hash.length > 1) window.dispatchEvent(new HashChangeEvent('hashchange'));
 </script><!--APPBAR-->
