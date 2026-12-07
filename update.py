@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 21 – 07.12.2026 18:40
-APP_VERSION = "21 (07.12.2026 18:40)"
+# Aktien-Dashboard – Version 22 – 07.12.2026 19:47
+APP_VERSION = "22 (07.12.2026 19:47)"
 import os, sys, json, time, math, re, datetime as dt
 import numpy as np
 import pandas as pd
@@ -63,7 +63,7 @@ UNIVERSE = [
  ("Roche GS", "CH0012032048", "855167", "ROG.SW|RO.SW|RHHBY", "A", 1, "eu"), ("TotalEnergies", "FR0000120271", "850727", "TTE.PA", "A", 1, "eu"),
  # ---- Asien und Schwellenländer
  ("iShares Core MSCI EM IMI", "IE00BKM4GZ66", "A111X9", "IS3N.DE", "E", 0.7, "asia"), ("Xtrackers MSCI Japan", "LU0274209740", "DBX0NH", "DBXJ.DE", "E", 0.7, "asia"),
- ("Xtrackers MSCI China", "LU0514695690", "DBX0NJ", "XCS6.DE", "E", 0.7, "asia"), ("iShares MSCI India", "IE00BZCQB185", "A2DPAM", "QDV5.DE", "E", 0.7, "asia"),
+ ("Xtrackers MSCI China", "LU0514695690", "DBX0NJ", "XCS6.DE", "E", 0.7, "asia"), ("Tracker Fund of Hong Kong (Hang Seng)", "HK2800008867", "", "2800.HK", "E", 0.1, "asia"), ("iShares MSCI India", "IE00BZCQB185", "A2DPAM", "QDV5.DE", "E", 0.7, "asia"),
  ("TSMC (ADR)", "US8740391003", "909800", "TSM", "A", 1, "asia"), ("Alibaba (ADR)", "US01609W1027", "A117ME", "BABA", "A", 1, "asia"),
  ("Toyota (ADR)", "US8923313071", "884019", "TM", "A", 1, "asia"), ("Sony (ADR)", "US8356993076", "853688", "SONY", "A", 1, "asia"),
  ("Tencent", "KYG875721634", "A1138D", "0700.HK", "A", 1, "asia"), ("Xiaomi", "KYG9830T1067", "A2JNY1", "1810.HK", "A", 1, "asia"),
@@ -972,8 +972,12 @@ def sec_get(url):
 
 
 FLOW = {"eps": ["EarningsPerShareDiluted", "EarningsPerShareBasic"], "ni": ["NetIncomeLoss", "ProfitLoss"],
-        "rev": ["Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax", "SalesRevenueNet", "RevenuesNetOfInterestExpense"]}
-INST = {"liab": ["Liabilities"], "assets": ["Assets"]}
+        "rev": ["Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax", "SalesRevenueNet", "RevenuesNetOfInterestExpense"],
+        # v22: weitere Kennzahlen (freiwillig – fehlen sie, bleibt die Anzeige leer)
+        "gp": ["GrossProfit"], "op": ["OperatingIncomeLoss"], "ocf": ["NetCashProvidedByUsedInOperatingActivities", "NetCashProvidedByUsedInOperatingActivitiesContinuingOperations"],
+        "capex": ["PaymentsToAcquirePropertyPlantAndEquipment", "PaymentsToAcquireProductiveAssets"], "intx": ["InterestExpense", "InterestExpenseNonoperating", "InterestExpenseDebt"],
+        "div": ["PaymentsOfDividends", "PaymentsOfDividendsCommonStock"]}
+INST = {"liab": ["Liabilities"], "assets": ["Assets"], "eq": ["StockholdersEquity", "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"]}
 
 
 def ttm_from_facts(rows):
@@ -1031,14 +1035,16 @@ def sec_fund(cikmap, sym):
                         if e not in first or f < first[e][1]:
                             first[e] = (float(x["val"]), f)
                 v = sorted((f, val, e) for e, (val, f) in first.items())
-            if len(v) >= 4:
+            if len(v) >= (4 if key in ("eps", "ni", "rev", "liab", "assets") else 1):
                 res[key] = v; break
     return res if "eps" in res else None
 
 
 YF_TYPES = ["quarterlyDilutedEPS", "annualDilutedEPS", "quarterlyBasicEPS", "annualBasicEPS", "annualDilutedAverageShares", "annualBasicAverageShares", "quarterlyDilutedAverageShares",
             "annualOrdinarySharesNumber", "quarterlyOrdinarySharesNumber", "annualShareIssued", "quarterlyShareIssued", "quarterlyTotalRevenue", "annualTotalRevenue", "quarterlyNetIncome", "annualNetIncome",
-            "annualTotalLiabilitiesNetMinorityInterest", "annualTotalAssets"]
+            "annualTotalLiabilitiesNetMinorityInterest", "annualTotalAssets",
+            "quarterlyGrossProfit", "annualGrossProfit", "quarterlyOperatingIncome", "annualOperatingIncome", "quarterlyOperatingCashFlow", "annualOperatingCashFlow",
+            "quarterlyCapitalExpenditure", "annualCapitalExpenditure", "quarterlyInterestExpense", "annualInterestExpense", "quarterlyCashDividendsPaid", "annualCashDividendsPaid", "annualStockholdersEquity"]
 
 
 CRUMB = {}
@@ -1133,9 +1139,17 @@ def yf_fund(sym):
             res["eps"] = [(a, v / shares_at(e), e) for a, v, e in res["ni"]]
             res["epsnote"] = f"Gewinn ÷ Aktienzahl ({src})"
             diag("yf", f"{sym}: Gewinn je Aktie aus Gewinn ÷ Aktienzahl ({src})") if src == "heute" else None
-    for key, an in (("liab", "annualTotalLiabilitiesNetMinorityInterest"), ("assets", "annualTotalAssets")):
+    for key, an in (("liab", "annualTotalLiabilitiesNetMinorityInterest"), ("assets", "annualTotalAssets"), ("eq", "annualStockholdersEquity")):
         if got.get(an):
             res[key] = sorted((e + 90, v, e) for e, v in got[an])
+    for key, qn, an in (("gp", "quarterlyGrossProfit", "annualGrossProfit"), ("op", "quarterlyOperatingIncome", "annualOperatingIncome"), ("ocf", "quarterlyOperatingCashFlow", "annualOperatingCashFlow"),
+                        ("capex", "quarterlyCapitalExpenditure", "annualCapitalExpenditure"), ("intx", "quarterlyInterestExpense", "annualInterestExpense"), ("div", "quarterlyCashDividendsPaid", "annualCashDividendsPaid")):
+        try:
+            ab = key in ("capex", "div")
+            rows = [(e - 91, e, abs(v) if ab else v, e + 60) for e, v in got.get(qn, [])] + [(e - 365, e, abs(v) if ab else v, e + 90) for e, v in got.get(an, [])]
+            if rows: res[key] = ttm_from_facts(rows)
+        except Exception:
+            pass
     if not res.get("eps"):
         diag("yf", f"{sym}: kein Gewinn je Aktie – geliefert: {', '.join(sorted(got)) or 'nichts'}")
     return res if res.get("eps") else None
@@ -1210,6 +1224,47 @@ def asof(series, days):
     v = np.where(ix >= 0, vals[np.clip(ix, 0, None)], np.nan); e = np.where(ix >= 0, ends[np.clip(ix, 0, None)], np.nan)
     stale = (days - e) > 550                        # Zahlen älter als 1,5 Jahre gelten nicht mehr
     return np.where(stale, np.nan, v), np.where(stale, np.nan, e)
+
+
+def fmetrics(f, px_now, pe_now, ps_now):
+    """v22: Fundamental-Kennzahlen zum letzten Stand + Qualitäts-Note 0–100 (Profitabilität, Wachstum, Gesundheit, Cashflow).
+    Fehlt eine Zahl, bleibt sie leer – die Note wird dann nur aus den vorhandenen Punkten gerechnet."""
+    def last(k, back=0):
+        L = sorted(f.get(k) or [], key=lambda x: x[2])
+        if not L: return None, None
+        if not back: return float(L[-1][1]), L[-1][2]
+        tgt = L[-1][2] - back; c = [x for x in L if abs(x[2] - tgt) <= 75]
+        return (float(c[-1][1]), c[-1][2]) if c else (None, None)
+    g = lambda k, b=0: last(k, b)[0]
+    rev, ni, eps, gp, op, ocf, capex, intx, div, eq, liab, asst = (g(k) for k in ("rev", "ni", "eps", "gp", "op", "ocf", "capex", "intx", "div", "eq", "liab", "assets"))
+    rev3, eps3, rev1, ni1, eps1 = g("rev", 1095), g("eps", 1095), g("rev", 365), g("ni", 365), g("eps", 365)
+    sh = ni / eps if ni and eps and abs(eps) > 1e-9 and ni * eps > 0 else None
+    sh1 = ni1 / eps1 if ni1 and eps1 and abs(eps1) > 1e-9 and ni1 * eps1 > 0 else None
+    mcap = sh * px_now if sh and px_now and px_now > 0 else (pe_now * ni if pe_now and ni and ni > 0 else (ps_now * rev if ps_now and rev else None))
+    dv = lambda a, b: a / b if a is not None and b not in (None, 0) else None
+    cagr = lambda a, b, y: ((a / b) ** (1 / y) - 1) * 100 if a and b and a > 0 and b > 0 else None
+    fcf = ocf - capex if ocf is not None and capex is not None else (ocf if ocf is not None and capex is None else None)
+    m = {"gm": dv(gp, rev), "om": dv(op, rev), "nm": dv(ni, rev), "roe": dv(ni, eq) if eq and eq > 0 else None, "fcf": fcf, "fcfm": dv(fcf, rev), "fcfy": dv(fcf, mcap),
+         "rg3": cagr(rev, rev3, 3), "eg3": cagr(eps, eps3, 3), "rg1": (rev / rev1 - 1) * 100 if rev and rev1 and rev1 > 0 else None,
+         "la": dv(liab, asst), "de": dv(liab, eq) if eq and eq > 0 else None, "ic": dv(op, intx) if intx and intx > 0 else None, "pb": dv(mcap, eq) if eq and eq > 0 else None,
+         "pcf": dv(mcap, ocf) if ocf and ocf > 0 else None, "dy": dv(div, mcap), "po": dv(div, ni) if ni and ni > 0 else None, "bb": (sh / sh1 - 1) * 100 if sh and sh1 else None, "mcap": mcap}
+    for k in ("gm", "om", "nm", "roe", "fcfm", "fcfy", "la", "dy", "po"):
+        if m[k] is not None: m[k] = m[k] * 100
+    eg = m["eg3"]; m["peg"] = pe_now / eg if pe_now and eg and eg > 0 else None
+    # Note: je Säule bis 25 Punkte, nur aus vorhandenen Zahlen hochgerechnet
+    P = {}
+    def pillar(name, parts):
+        got = [(pts, mx) for pts, mx in parts if pts is not None]
+        P[name] = round(sum(p for p, _ in got) / sum(mx for _, mx in got) * 25) if got else None
+    sc = lambda v, steps: None if v is None else next((p for th, p in steps if v >= th), 0)
+    pillar("p", [(sc(m["nm"], [(10, 5), (0.001, 3)]), 5), (sc(m["om"], [(15, 5), (8, 3)]), 5), (sc(m["roe"], [(15, 10), (8, 5)]), 10), (sc(m["gm"], [(40, 5), (25, 3)]), 5)])
+    pillar("g", [(sc(m["rg3"], [(8, 10), (3, 6), (0, 3)]), 10), (sc(m["eg3"], [(8, 10), (3, 6), (0, 3)]), 10), (sc(m["rg1"], [(-3, 5)]), 5)])
+    pillar("h", [(sc(-m["la"] if m["la"] is not None else None, [(-60, 10), (-90, 5)]), 10), ((10 if m["ic"] is None and intx is None and op is not None else sc(m["ic"], [(8, 10), (3, 5)])), 10), ((5 if eq > 0 else 0) if eq is not None else None, 5)])
+    pillar("c", [((10 if fcf > 0 else 0) if fcf is not None else None, 10), (sc(m["fcfm"], [(10, 10), (5, 5)]), 10), ((5 if ocf >= 0.8 * ni else 0) if ocf is not None and ni is not None and ni > 0 else None, 5)])
+    have = [v for v in P.values() if v is not None]
+    qs = round(sum(have) / len(have) * 4) if len(have) >= 2 else None
+    rnd = lambda v: None if v is None or v != v else (round(v, 1) if abs(v) < 1000 else sig(v))
+    return {k: rnd(v) for k, v in m.items()}, qs, P
 
 
 def val_series(f, t, raw_unsplit, raw_split):
@@ -1798,6 +1853,11 @@ def main():
                   "rg": round(rg, 1) if rg is not None and rg == rg else None, "de": round(float(v["li"][-1] / v["assets"][-1]) * 100) if v["assets"][-1] > 0 and v["li"][-1] == v["li"][-1] else None,
                   "eps": sig(float(v["eps"][-1])) if v["eps"][-1] == v["eps"][-1] else None, "cur": (F[sym].get("pcur") if v.get("note") else F[sym].get("cur")), "note": v.get("note"),
                   "since": int(t[np.flatnonzero(v["pe"] > 0)[0]]) if (v["pe"] > 0).any() else None}
+            try:
+                mm, qs, qp = fmetrics(F[sym], float(v["px"][-1]) if v["px"][-1] == v["px"][-1] else None, float(pe) if pe > 0 else None, float(v["ps"][-1]) if v.get("ps") is not None and v["ps"][-1] > 0 else None)
+                fs.update({"m": mm, "qs": qs, "qp": qp})
+            except Exception as e:
+                log(f"Kennzahlen {sym}: {e}")
             if kuv:
                 fs.update({"kuv": 1, "ps": round(float(v["ps"][-1]), 2), "pslo": round(float(v["pslo"][-1]), 2), "pshi": round(float(v["pshi"][-1]), 2) if v["pshi"][-1] > 0 else None,
                            "pct": round(v["ps_pct"]) if v["ps_pct"] is not None else None})
@@ -1833,9 +1893,18 @@ def main():
             elif fs["lo"] and c[-1] <= fs["lo"] * 1.1: sc += 1; why.insert(0, "nahe der Kaufzone")
             elif fs["hi"] and c[-1] >= fs["hi"]: sc -= 2; why.insert(0, "in der Verkaufszone (teuer bewertet)")
             else: why.insert(0, "normal bewertet")
-            if fs["q"] == 0: sc -= 1; why.append("Qualitäts-Check nicht bestanden")
+            qs = fs.get("qs")
+            if qs is not None:
+                if qs < 35: sc -= 1
+                why.append(f"Qualitäts-Note {qs} von 100")
+            elif fs["q"] == 0: sc -= 1; why.append("Qualitäts-Check nicht bestanden")
             elif fs["q"] == 1: why.append("Qualitäts-Check bestanden")
             sg = "kaufen" if sc >= 2 else "verkaufen" if sc <= -2 else "halten"
+            if sg == "kaufen" and qs is not None and qs < 50:
+                sg = "halten"; why.append("Kauf erst ab Qualitäts-Note 50 – billig kann auch heißen, dass die Firma Probleme hat")
+            mm = fs.get("m") or {}
+            if qs is not None and qs >= 75 and mm.get("peg") and mm["peg"] <= 1.5 and not (fs["hi"] and c[-1] >= fs["hi"]):
+                why.append(f"Variante „fair bewertet + Top-Qualität“: PEG {str(mm['peg']).replace('.', ',')} – wird noch ehrlich getestet")
         elif m["art"] != "A":
             _ss = pd.Series(c, index=s.index); mt = _ss.groupby(s.index.year * 12 + s.index.month).last(); why = []
             if len(mt) >= 11:
@@ -1969,6 +2038,10 @@ P.removeItem=function(k){if(this===LS&&isV(k)){if(!unl)return;r.call(SS,'d:'+k);
 .ybars{display:flex;align-items:flex-end;gap:3px;height:66px;margin-top:12px;overflow-x:auto}.yb{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;min-width:18px;flex:1}.yb span{width:70%;border-radius:3px 3px 0 0}.yb span.p{background:var(--up)}.yb span.n{background:var(--dn);opacity:.85}.yb small{font-size:9px;color:var(--mut);margin-top:2px}
 .dfields{margin-top:10px}.dfields .kv.wide{grid-column:1/-1}.dfields .kv small.mut{display:block;font-size:11px;margin-top:2px}
 .meas .mko{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;font-weight:600}.meas .mko i{width:8px;height:8px;border-radius:50%;display:inline-block}
+.qpb{display:grid;grid-template-columns:1fr 90px 46px;align-items:center;gap:10px;margin-top:8px;font-size:13px}.qpb i{height:7px;border-radius:4px;background:var(--line);overflow:hidden}.qpb i em{display:block;height:100%;background:var(--acc)}.qpb b{text-align:right}
+.mcards{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}.mcard{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:11px 12px;display:flex;flex-direction:column;gap:2px;cursor:pointer;min-width:0}
+.mcard b{font-size:17px}.mcard span{font-size:12.5px;font-weight:700}.mcard .mtag{align-self:flex-start;margin-top:5px;font-size:10.5px;font-weight:800;padding:2px 8px;border-radius:999px;background:var(--line)}.mcard .mtag.up{background:color-mix(in srgb,var(--up) 18%,transparent);color:var(--up)}.mcard .mtag.dn{background:color-mix(in srgb,var(--dn) 18%,transparent);color:var(--dn)}
+@media (min-width:1000px){.mcards{grid-template-columns:repeat(3,1fr)}}
 </style><meta name="theme-color" content="#0b0c0f">
 <link rel="manifest" href="/manifest.webmanifest"><link rel="icon" type="image/png" sizes="192x192" href="icon-192.png"><link rel="apple-touch-icon" href="icon-192.png">
 <style>
@@ -2133,8 +2206,14 @@ function balHtml(k){ if (k === 'allw') return ''; const B = balOf(k); if (!B) re
   const mx = Math.max(1, ...B.Y.map(y => Math.abs(y[1])));
   return `<h2>Bilanz gegen All-World</h2><div class="card"><div class="tw"><table><tr><th>Abschnitt</th><th class="v">besser als All-World</th><th class="v">Ø Vorsprung</th></tr>${row('Monate', B.m)}${row('Kalenderjahre', B.y)}${row('5-Jahres-Abschnitte', B.f)}</table></div>
     ${B.Y.length ? `<div class="ybars">${B.Y.map(([y, d]) => `<div class="yb" title="${y}: ${d >= 0 ? '+' : '−'}${Math.abs(d).toFixed(1).replace('.', ',')} %-Pkt."><span class="${d >= 0 ? 'p' : 'n'}" style="height:${Math.max(2, Math.abs(d) / mx * 46)}px"></span><small>${String(y).slice(2)}</small></div>`).join('')}</div><p class="note">Balken je Kalenderjahr: grün = besser als All-World, rot = schlechter. Ab ${dstr(aDay())}, nach Steuern.</p>` : ''}</div>`; }
+// v22: Übersicht oben – die wichtigsten Märkte mit Kurs, Tagesveränderung und Einschätzung
+const HCARDS = [['VWCE_DE', 'All-World'], ['SXR8_DE', 'S&P 500'], ['SXRV_DE', 'Nasdaq 100'], ['EXS1_DE', 'DAX'], ['2800_HK', 'Hang Seng'], ['XCS6_DE', 'MSCI China']];
+function mcardsHtml(){ const L = HCARDS.map(([id, nm]) => [D.rows.find(r => r.id === id) || (id === 'VWCE_DE' ? D.rows.find(r => r.id === 'IUSQ_DE') : null), nm]).filter(x => x[0]); if (!L.length) return '';
+  const SN = {kaufen: ['Kaufen', 'up'], halten: ['Halten', ''], verkaufen: ['Verkaufen', 'dn']};
+  return `<div class="mcards">${L.map(([r, nm]) => { const sg = r.sig && SN[r.sig.a]; return `<div class="mcard" data-id="${r.id}"><small class="mut">${esc(nm)}</small><b>${eur(r.p)}</b><span class="${cls(r.ch)}">${pc1(r.ch)}</span>${sg ? `<span class="mtag ${sg[1]}">${sg[0]}</span>` : ''}</div>`; }).join('')}</div>
+    <p class="note" style="margin-top:6px">Einschätzung je Index nach der Crash-Schutz-Regel (10-Monats-Linie). Kurse der ETFs in Euro.</p>`; }
 function homeHtml(){ const zoneN = D.rows.filter(r => r.art === 'A' && inZone(r)).length;
-  return `${homePos() || `<h2>Mein Depot</h2><div class="card note">Noch keine Positionen – unter „Depot“ oder bei einem Wert eintragen.</div>`}
+  return `${mcardsHtml()}${homeDepLine()}
     ${favHtml()}
     <h2>Marktlage</h2>${mktList()}
     <p class="note">${zoneN ? `${zoneN} Aktien sind gerade in ihrer Kaufzone. ` : ''}Die Strategien und ihr Vergleich stehen unter „Strategien“.</p>`; }
@@ -2342,7 +2421,23 @@ function fundHtml(r){ const f = r.f; if (!f) return `<div class="card note">Für
       <div class="ql"><span>Umsatz nicht geschrumpft${f.rg != null ? ` <small class="mut">(${pc1(f.rg)} zum Vorjahr)</small>` : ''}</span>${ok(f.rg == null ? null : f.rg >= -3)}</div>
       <div class="ql"><span>Schulden höchstens 90 % der Bilanz${f.de != null ? ` <small class="mut">(${f.de} %)</small>` : ''}</span>${ok(f.de == null ? null : f.de <= 90)}</div>
       <div class="ql"><span>Gewinn je Aktie (12 Monate)</span><b>${f.eps == null ? '–' : f.eps.toLocaleString('de-DE', {maximumFractionDigits: 2}) + ' ' + esc(cur)}</b></div><div class="ql"><span>Gewinn (12 Monate)</span><b>${big(f.ni)} ${esc(cur)}</b></div>
-      <p class="note">Gesamt: ${f.q == null ? 'unbekannt' : f.q ? '<b class="up">bestanden</b>' : '<b class="dn">nicht bestanden</b>'}. Banken und Versicherungen haben naturgemäß hohe Verbindlichkeiten.</p></div>`; }
+      <p class="note">Gesamt: ${f.q == null ? 'unbekannt' : f.q ? '<b class="up">bestanden</b>' : '<b class="dn">nicht bestanden</b>'}. Banken und Versicherungen haben naturgemäß hohe Verbindlichkeiten.</p></div>` + kennHtml(f, cur, big); }
+// v22: Fundamental-Kennzahlen und Qualitäts-Note
+function kennHtml(f, cur, big){ const m = f.m; if (!m) return ''; const P = f.qp || {}, q = f.qs;
+  const v = (x, u, d) => x == null ? '<span class="mut">–</span>' : x.toLocaleString('de-DE', {maximumFractionDigits: d ?? 1}) + (u || ''), cl = (x, good, bad) => x == null ? '' : x >= good ? 'up' : x <= bad ? 'dn' : '';
+  const row = (l, x, info) => `<div class="ql"><span>${l}${info ? ` <small class="mut">${info}</small>` : ''}</span><b>${x}</b></div>`;
+  const pil = (k, l) => `<div class="qpb"><span>${l}</span><i><em style="width:${P[k] == null ? 0 : P[k] * 4}%"></em></i><b>${P[k] == null ? '–' : P[k] + '/25'}</b></div>`;
+  return `<h2>Qualitäts-Note</h2><div class="card"><div class="ctl"><span class="big ${q == null ? '' : q >= 65 ? 'up' : q < 40 ? 'dn' : ''}" style="font-size:30px">${q == null ? '–' : q}</span><small class="mut">von 100 · ${q == null ? 'zu wenig Zahlen' : q >= 75 ? 'Top-Qualität' : q >= 50 ? 'solide' : q >= 35 ? 'mittelmäßig' : 'schwach'}</small></div>
+      ${pil('p', 'Profitabilität')}${pil('g', 'Wachstum')}${pil('h', 'Finanzielle Gesundheit')}${pil('c', 'Cashflow')}
+      <p class="note">Kaufen zeigt die Einschätzung nur noch ab Note 50 – billig kann auch heißen, dass die Firma Probleme hat. Fehlende Zahlen zählen nicht, die Note wird aus den vorhandenen gerechnet.</p></div>
+    <h2>Kennzahlen</h2><div class="card">
+      <small class="mut">Profitabilität</small>${row('Bruttomarge', `<span class="${cl(m.gm, 40, 15)}">${v(m.gm, ' %')}</span>`)}${row('Operative Marge', `<span class="${cl(m.om, 15, 0)}">${v(m.om, ' %')}</span>`)}${row('Nettomarge', `<span class="${cl(m.nm, 10, 0)}">${v(m.nm, ' %')}</span>`)}${row('Eigenkapitalrendite', `<span class="${cl(m.roe, 15, 0)}">${v(m.roe, ' %')}</span>`)}
+      <small class="mut" style="display:block;margin-top:10px">Wachstum (pro Jahr)</small>${row('Umsatz, 3 Jahre', `<span class="${cl(m.rg3, 5, 0)}">${v(m.rg3, ' %')}</span>`)}${row('Gewinn je Aktie, 3 Jahre', `<span class="${cl(m.eg3, 5, 0)}">${v(m.eg3, ' %')}</span>`)}
+      <small class="mut" style="display:block;margin-top:10px">Finanzielle Gesundheit</small>${row('Schulden ÷ Bilanzsumme', v(m.la, ' %', 0))}${row('Schulden ÷ Eigenkapital', v(m.de, '', 2))}${row('Zinsdeckung', m.ic == null ? '<span class="mut">–</span>' : `<span class="${cl(m.ic, 8, 2)}">${v(m.ic, '×')}</span>`, 'operativer Gewinn ÷ Zinsen')}
+      <small class="mut" style="display:block;margin-top:10px">Cashflow</small>${row('Freier Cashflow (12 M.)', m.fcf == null ? '<span class="mut">–</span>' : `<span class="${m.fcf >= 0 ? 'up' : 'dn'}">${big(m.fcf)} ${esc(cur)}</span>`)}${row('Cashflow-Marge', v(m.fcfm, ' %'))}${row('Cashflow-Rendite', v(m.fcfy, ' %'), 'freier Cashflow ÷ Börsenwert')}
+      <small class="mut" style="display:block;margin-top:10px">Bewertung</small>${row('Kurs-Buchwert (KBV)', v(m.pb, '', 2))}${row('Kurs-Cashflow (KCV)', v(m.pcf, '', 1))}${row('PEG', v(m.peg, '', 2), 'KGV ÷ Gewinnwachstum, unter 1,5 = fair')}
+      <small class="mut" style="display:block;margin-top:10px">Für Aktionäre</small>${row('Dividendenrendite', v(m.dy, ' %', 2))}${row('Ausschüttungsquote', v(m.po, ' %', 0))}${row('Aktienzahl zum Vorjahr', m.bb == null ? '<span class="mut">–</span>' : `<span class="${m.bb < 0 ? 'up' : m.bb > 2 ? 'dn' : ''}">${pc1(m.bb)}</span>`, 'minus = Rückkäufe')}
+      <p class="note">Quelle wie oben, letzte 12 Monate. Ein Strich heißt: die kostenlose Quelle liefert die Zahl nicht. Bei Firmen außerhalb der USA fehlt öfter etwas.</p></div>`; }
 async function openVal(id){ const r = D.rows.find(x => x.id === id); if (!r) return; const ov = $('ov'); ov.classList.add('open'); document.body.style.overflow = 'hidden'; ov.dataset.k = 'v:' + id;
   if (!VAL || VAL.id !== id) { ov.innerHTML = `<div class="otop"><button class="ibtn" data-close="1">‹</button><div class="t"><b>${esc(r.n)}</b><small>lädt …</small></div></div>`; const d = await (await fetch('data/' + id + '.json?v=' + encodeURIComponent(D.updated))).json(); await bmLoad(); VAL = Object.assign({id}, d); }
   clearCharts(); const t = VAL.t, c = VAL.c, n = t.length, days = VPER.find(x => x[0] === vper)[2], i0 = Math.max(0, t.findIndex(x => x >= t[n - 1] - days)), ch = (c[n - 1] / c[i0] - 1) * 100;
@@ -2498,6 +2593,9 @@ function sugDialog(r, ev){ const k = ev[1] === 'b' ? 'buy' : 'sell', box = docum
     else { (TX[r.id] = TX[r.id] || []).push([d, -n, p, 'm']); let need = n * spF(r, d); const L = (POSA[r.id] || []).sort((a, b) => (a.d || '').localeCompare(b.d || ''));
       for (const t of L) { if (need <= 1e-9) break; const f = spF(r, t.d), q = Math.min(t.n * f, need); t.n = +(t.n - q / f).toFixed(8); need -= q; } POSA[r.id] = L.filter(t => t.n > 1e-9); if (!POSA[r.id].length) delete POSA[r.id]; txSave(); }
     posSave(); box.remove(); alertBox(k === 'buy' ? 'Kauf gespeichert' : 'Verkauf gespeichert'); reopen(); }; }
+function homeDepLine(){ const ids = Object.keys(POSA).filter(k => POSA[k] && POSA[k].length && D.rows.find(r => r.id === k)); if (!ids.length) return `<h2>Mein Depot</h2><div class="card note">Noch keine Positionen – unter „Depot“ oder bei einem Wert eintragen.</div>`;
+  let C = 0, V = 0; ids.forEach(id => { const r = D.rows.find(x => x.id === id), {S} = posCalc(r); C += S.c; V += S.v; });
+  return `<h2>Mein Depot</h2><div class="card" data-tab="dep" style="cursor:pointer"><div class="ctl" style="align-items:baseline"><span class="big" style="font-size:26px">${eurP(V)}</span><b class="${cls(V - C)}">${eurP(V - C)} · ${pc1(C ? (V / C - 1) * 100 : null)}</b></div><small class="mut">${ids.length} Positionen · Details unter „Depot“ ›</small></div>`; }
 function homePos(){ const ids = Object.keys(POSA).filter(k => POSA[k] && POSA[k].length && D.rows.find(r => r.id === k)); if (!ids.length) return '';
   let C = 0, V = 0; const rows = ids.map(id => { const r = D.rows.find(x => x.id === id), {S} = posCalc(r); C += S.c; V += S.v; const g = S.v - S.c;
     return `<div class="row" data-id="${id}" style="grid-template-columns:auto 1fr auto"><span>${sigPill(r.sig && r.sig.a).replace('font-size:13px;padding:4px 12px', 'font-size:10.5px;padding:2px 7px')}</span><div class="nm"><b>${esc(r.n)}</b><small>${S.n.toLocaleString('de-DE')} Stück · Ø ${eurP(S.c / S.n)}</small></div><div class="rt"><b>${eurP(S.v)}</b><small class="${cls(g)}">${eurP(g)} ${pc1(S.c ? g / S.c * 100 : null)}</small></div></div>`; }).join('');
