@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 20 – 07.12.2026 15:41
-APP_VERSION = "20 (07.12.2026 15:41)"
+# Aktien-Dashboard – Version 21 – 07.12.2026 18:40
+APP_VERSION = "21 (07.12.2026 18:40)"
 import os, sys, json, time, math, re, datetime as dt
 import numpy as np
 import pandas as pd
@@ -1241,13 +1241,34 @@ def val_series(f, t, raw_unsplit, raw_split):
             if len(h) >= 60:                        # so früh wie möglich (anfangs wenige Vergleichswerte)
                 h = np.clip(h, 0, 200); cur_lo, cur_hi = np.percentile(h, 20), np.percentile(h, 80)
         lo[j], hi[j] = cur_lo, cur_hi
+    # v21: Kurs-Umsatz-Verhältnis (KUV) für Firmen ohne Gewinn – Aktienzahl aus Gewinn ÷ Gewinn je Aktie
+    with np.errstate(divide="ignore", invalid="ignore"):
+        sh = np.where((np.abs(eps) > 1e-9) & ~np.isnan(ni) & (ni * eps > 0), ni / eps, np.nan)
+        rps = np.where((rev > 0) & (sh > 0), rev / sh, np.nan)
+        ps = np.where(rps > 0, px / rps, np.nan)
+    last_sh = np.nan
+    for j in range(n):                                   # Aktienzahl weitertragen, falls einmal kein Wert vorliegt
+        if sh[j] == sh[j] and sh[j] > 0: last_sh = sh[j]
+        elif last_sh == last_sh and rev[j] > 0: rps[j] = rev[j] / last_sh; ps[j] = px[j] / rps[j]
+    pslo = np.full(n, np.nan); pshi = np.full(n, np.nan); a_lo = a_hi = np.nan
+    for j in range(n):
+        if newm[j]:
+            h = ps[max(0, j - 2520):j + 1]; h = h[~np.isnan(h)]
+            if len(h) >= 60:
+                h = np.clip(h, 0, 200); a_lo, a_hi = np.percentile(h, 20), np.percentile(h, 80)
+        pslo[j], pshi[j] = a_lo, a_hi
+    okp = ~np.isnan(ps)
+    ps_pct = None
+    if okp.sum() > 250:
+        w = ps[-2520:]; w = np.clip(w[~np.isnan(w)], 0, 200); ps_pct = float((w < ps[okp][-1]).mean() * 100) if len(w) else None
     ok = ~np.isnan(pe)
     if ok.sum() > 250:
         w = pe[-2520:]; w = w[~np.isnan(w)]; h = np.clip(w, 0, 200)
         last = pe[ok][-1]; pct_now = float((h < last).mean() * 100) if len(h) else None
     else:
         pct_now = None
-    return {"pe": pe, "eps": eps, "lo": lo, "hi": hi, "q": q, "ni": ni, "rev": rev, "rev_old": rev_old, "li": li, "assets": asst, "pct": pct_now, "px": px}
+    return {"pe": pe, "eps": eps, "lo": lo, "hi": hi, "q": q, "ni": ni, "rev": rev, "rev_old": rev_old, "li": li, "assets": asst, "pct": pct_now, "px": px,
+            "ps": ps, "rps": rps, "pslo": pslo, "pshi": pshi, "ps_pct": ps_pct}
 
 
 # ------------------------------------------------------------------ Langzeit-Check (Version 4): Kenneth French (ab 1926) und Robert Shiller (ab 1871)
@@ -1759,6 +1780,9 @@ def main():
         fs = None
         if sym in VS:
             v = VS[sym]; zl = v["eps"] * v["lo"] * v["conv"]; zh = v["eps"] * v["hi"] * v["conv"]; z = []
+            kuv = not (v["pe"][-1] > 0) and v.get("ps") is not None and v["ps"][-1] > 0 and v["pslo"][-1] > 0     # kein Gewinn → Zonen nach Umsatz (KUV)
+            if kuv:
+                zl = np.where(v["eps"] > 0, zl, v["rps"] * v["pslo"] * v["conv"]); zh = np.where(v["eps"] > 0, zh, v["rps"] * v["pshi"] * v["conv"])
             mon = (t // 30.44).astype(int)
             for j in range(len(t)):
                 if (j == len(t) - 1 or mon[j] != mon[j - 1] or j % 10 == 0) and zl[j] > 0 and zh[j] > 0:
@@ -1774,6 +1798,9 @@ def main():
                   "rg": round(rg, 1) if rg is not None and rg == rg else None, "de": round(float(v["li"][-1] / v["assets"][-1]) * 100) if v["assets"][-1] > 0 and v["li"][-1] == v["li"][-1] else None,
                   "eps": sig(float(v["eps"][-1])) if v["eps"][-1] == v["eps"][-1] else None, "cur": (F[sym].get("pcur") if v.get("note") else F[sym].get("cur")), "note": v.get("note"),
                   "since": int(t[np.flatnonzero(v["pe"] > 0)[0]]) if (v["pe"] > 0).any() else None}
+            if kuv:
+                fs.update({"kuv": 1, "ps": round(float(v["ps"][-1]), 2), "pslo": round(float(v["pslo"][-1]), 2), "pshi": round(float(v["pshi"][-1]), 2) if v["pshi"][-1] > 0 else None,
+                           "pct": round(v["ps_pct"]) if v["ps_pct"] is not None else None})
         # Eintritte in Kauf- und Verkaufszone mit Ergebnis nach 1 und 3 Jahren
         if sym in VS:
             ev = []; st = {}
@@ -1931,13 +1958,18 @@ if len(sys.argv) > 1 and sys.argv[1] == "--telegram":
     sys.exit(0)
 
 HTML = r'''<!DOCTYPE html>
-<html lang="de" data-theme="dark" data-app="ak"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<html lang="de" data-theme="dark" data-app="ak"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <title>Aktien</title><script>(function(){try{var LS=localStorage,SS=sessionStorage,P=Storage.prototype,g=P.getItem,s=P.setItem,r=P.removeItem,V=['pos','ksig','kimp','hub_acc','hub_set','hub_hist','sync_cfg','sync_base','bg_cfg','bg_st'];
 var isV=function(k){k=String(k);return V.indexOf(k)>=0||k.indexOf('ak_')===0};window.__LSraw={g:function(k){return g.call(LS,k)},s:function(k,v){return s.call(LS,k,v)},r:function(k){return r.call(LS,k)},isV:isV};
 var lk=g.call(LS,'lock_cfg'),unl=g.call(SS,'unl')==='1',on=!!(lk&&g.call(LS,'vault'));window.__VON=on;if(lk&&!unl)document.documentElement.classList.add('locked');if(!on)return;
 P.getItem=function(k){if(this===LS&&isV(k))return unl?g.call(SS,'d:'+k):null;return g.call(this,k)};
 P.setItem=function(k,v){if(this===LS&&isV(k)){if(!unl)return;s.call(SS,'d:'+k,String(v));s.call(SS,'vdirty','1');if(window.__vseal)window.__vseal();return}return s.call(this,k,v)};
-P.removeItem=function(k){if(this===LS&&isV(k)){if(!unl)return;r.call(SS,'d:'+k);s.call(SS,'vdirty','1');if(window.__vseal)window.__vseal();return}return r.call(this,k)};}catch(e){}})();</script><style>html.locked body>*:not(#lockov){visibility:hidden!important}</style><meta name="theme-color" content="#0b0c0f">
+P.removeItem=function(k){if(this===LS&&isV(k)){if(!unl)return;r.call(SS,'d:'+k);s.call(SS,'vdirty','1');if(window.__vseal)window.__vseal();return}return r.call(this,k)};}catch(e){}})();</script><style>html.locked body>*:not(#lockov){visibility:hidden!important}
+.dctl{margin:12px 0 0;gap:10px;flex-wrap:wrap}.dfl{display:inline-flex;align-items:center;gap:8px;font-size:13px;font-weight:700;color:var(--mut)}.dfl input{background:var(--card);color:var(--txt);border:1px solid var(--line2);border-radius:10px;padding:7px 10px;font:inherit;font-weight:600;color-scheme:dark}
+.ybars{display:flex;align-items:flex-end;gap:3px;height:66px;margin-top:12px;overflow-x:auto}.yb{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;min-width:18px;flex:1}.yb span{width:70%;border-radius:3px 3px 0 0}.yb span.p{background:var(--up)}.yb span.n{background:var(--dn);opacity:.85}.yb small{font-size:9px;color:var(--mut);margin-top:2px}
+.dfields{margin-top:10px}.dfields .kv.wide{grid-column:1/-1}.dfields .kv small.mut{display:block;font-size:11px;margin-top:2px}
+.meas .mko{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;font-weight:600}.meas .mko i{width:8px;height:8px;border-radius:50%;display:inline-block}
+</style><meta name="theme-color" content="#0b0c0f">
 <link rel="manifest" href="/manifest.webmanifest"><link rel="icon" type="image/png" sizes="192x192" href="icon-192.png"><link rel="apple-touch-icon" href="icon-192.png">
 <style>
 :root,html[data-theme=light]{--bg:#f6f7f9;--card:#fff;--card2:#f0f2f5;--line:rgba(16,24,40,.07);--line2:rgba(16,24,40,.13);--txt:#0d1117;--mut:#6b7280;--up:#0e9f6e;--dn:#e5484d;--acc:#0f9d8a;--acc2:#e6f6f3;--shadow:0 1px 2px rgba(16,24,40,.04),0 6px 20px rgba(16,24,40,.05);--chart:#fff}
@@ -1982,7 +2014,7 @@ h2{font-size:18px;font-weight:800;margin:24px 2px 10px;letter-spacing:-.015em}
 .back{border:0;background:none;color:var(--acc);font-weight:700;font-size:15px;padding:8px 0;cursor:pointer}
 .ov{position:fixed;inset:0;z-index:20;background:var(--bg);overflow-y:auto;display:none}.ov.open{display:block}
 .otop{position:sticky;top:0;z-index:6;background:color-mix(in srgb,var(--bg) 92%,transparent);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);padding:10px 16px;display:flex;gap:10px;align-items:center}
-.otop{padding-right:186px!important}.otop .t{flex:1;min-width:0}.otop .t b{display:block;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.otop .t small{color:var(--mut);font-size:12px}
+.otop{padding-right:40px!important}.otop .t{flex:1;min-width:0}.otop .t b{display:block;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.otop .t small{color:var(--mut);font-size:12px}
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.kv{background:var(--card2);border-radius:14px;padding:10px 12px}.kv small{display:block;color:var(--mut);font-size:12px}.kv b{font-size:17px;font-variant-numeric:tabular-nums}
 table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:8px 6px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}th{color:var(--mut);font-weight:600;font-size:12px}.v{text-align:right;font-variant-numeric:tabular-nums}.tw{overflow-x:auto}
 .note{font-size:12.5px;color:var(--mut);line-height:1.5}
@@ -2076,30 +2108,58 @@ const pp = v => v == null || !isFinite(v) ? '–' : (v >= 0 ? '+' : '−') + Mat
 const ppk = v => v == null || !isFinite(v) ? '–' : (v >= 0 ? '+' : '−') + Math.abs(v).toLocaleString('de-DE', {maximumFractionDigits: Math.abs(v) >= 100 ? 0 : 1}) + ' %-Pkt.';
 function stRow(r, i, col){ const r5 = r.ro5;
   return `<div class="sr" data-st="${r.k}"><span class="pos" style="color:${col}">${i + 1}</span><span class="nm"><b>${esc(PS[r.k])}</b><small>All-World ${pp(r.bret)} · <span class="${cls(r.diff)}">Vorsprung ${ppk(r.diff)}</span>${r5[1] ? ` · 5-J.-Abschnitte vorn ${Math.round(r5[0] / r5[1] * 100)} %` : ''}</small></span><span class="rt"><b class="${cls(r.ret)}">${pp(r.ret)}</b><small class="mut">Note ${Math.round(r.sc * 100)}</small></span></div>`; }
-function homeHtml(){ const R = scoreRows(per), B = sumOf('allw', per); if (!R.length || !B) return '<div class="card">Noch keine Daten.</div>';
-  const top = R.slice(0, 5), rest = R.slice(5), best = R[0];
-  return `<div class="card"><div class="ctl"><small class="mut">Langfristig beste Strategie · nach Steuern</small>${realSeg()}</div>
-      <div style="margin-top:8px"><b style="font-size:17px">${esc(PS[best.k])}</b></div>
-      <div class="ctl" style="align-items:baseline;margin-top:4px"><span class="big ${cls(best.ret)}">${pp(best.ret)}</span><span class="mut" style="font-size:13px">${esc(PER.find(x => x[0] === per)[1])} · seit ${dstr(best.s)}</span></div>
-      <div class="sub">All-World ${pp(best.bret)} · <b class="${cls(best.diff)}">Vorsprung ${ppk(best.diff)}</b></div>
-      <div class="chart" id="hc" style="height:240px"></div><div class="tstrip" id="hcs">${HINT()}</div>
-      <div class="legend lg">${top.map((r, i) => `<button data-hid="${r.k}" class="${hidden.has(r.k) ? 'off' : ''}"><i style="background:${SCOL[i]}"></i>${esc(PS[r.k])}</button>`).join('')}${moreOpen ? rest.map((r, i) => `<button data-hid="${r.k}" class="${hidden.has(r.k) ? 'off' : ''}"><i style="background:${SCOL[(i + 5) % SCOL.length]}"></i>${esc(PS[r.k])}</button>`).join('') : ''}<button data-hid="allw" class="${hidden.has('allw') ? 'off' : ''}"><i style="background:${GREY}"></i>All-World</button><button data-hid="infl" class="${hidden.has('infl') ? 'off' : ''}"><i style="background:var(--dn);opacity:.7"></i>Bargeld ohne Zins (Kaufkraft)</button></div>
-      ${perChips()}</div>
-    <h2>Top 5 auf lange Sicht</h2><div class="card" style="padding:6px 14px">${top.map((r, i) => stRow(r, i, SCOL[i])).join('')}
-      ${rest.length ? `<button class="more" data-more="1">${moreOpen ? '▴ weniger' : `▾ weitere Strategien (${rest.length})`}</button>${moreOpen ? rest.map((r, i) => stRow(r, i + 5, SCOL[(i + 5) % SCOL.length])).join('') : ''}` : ''}
-      <p class="note">Reihenfolge fest nach Langfrist-Wertung: wie oft die Strategie in jedem 5-Jahres-Abschnitt seit ${new Date(((sumOf('allw', 'max') || {}).s || 0) * 864e5).getFullYear()} vor dem All-World-ETF lag, Vorsprung pro Jahr, Ergebnis über 10 Jahre und größter Rückgang. Der Zeitraum oben ändert nur die Zahlen. Alles nach Steuern.</p></div>
-    `; }
-async function homeChart(){ await strLoad(); const R = scoreRows(per); if (!R.length) return; const sh = R.slice(0, moreOpen ? R.length : 5).map((r, i) => [r.k, SCOL[i % SCOL.length]]).filter(([k]) => !hidden.has(k));
-  const ser = sh.map(([k, col], i) => ({col, d: curveOf(k, per), w: i === 0 ? 2.2 : 1.8, area: i === 0}));
-  if (!hidden.has('allw')) ser.push({col: GREY, d: curveOf('allw', per), w: 1.5});
-  const A = curveOf('allw', per); if (!hidden.has('infl') && A.length) { const d0 = (STR.allw[per] || {}).s || A[0][0]; ser.push({col: getComputedStyle(document.documentElement).getPropertyValue('--dn').trim(), d: A.map(([d]) => [d, 10000 * cpiAt(d0) / cpiAt(d)]), w: 1.3, dash: 1}); }
+// v21: Zeitraum der Strategien frei per Datum – gerechnet aus der Gesamtkurve, ab dem Datum neu auf 10.000 € gesetzt
+const AST = () => store('astart') || isoD(Math.floor(Date.now() / 864e5) - 1826);
+const aDay = () => { const d = Math.floor(Date.parse(AST() + 'T12:00:00Z') / 864e5); return isFinite(d) ? d : Math.floor(Date.now() / 864e5) - 1826; };
+function curveA(k){ const o = STR && STR[k] && STR[k].max; if (!o || !o.c || !o.c.length) return []; const d0 = aDay(); let L = o.c.filter(([d, v]) => d >= d0 && v > 0); if (L.length < 2) L = o.c.filter(([, v]) => v > 0).slice(-2); if (!L.length) return []; const b = L[0][1], s0 = L[0][0];
+  return L.map(([d, v]) => [d, 10000 * v / b * realF(s0, d)]); }
+const mddOf = c => { let pk = -Infinity, m = 0; c.forEach(([, v]) => { pk = Math.max(pk, v); m = Math.min(m, (v / pk - 1) * 100); }); return m; };
+function rowsA(withArch){ const B = curveA('allw'); if (!B.length) return []; const ARCH = new Set(D.arch || []), ORD = (D.ltrank || PORDER).filter(k => withArch ? ARCH.has(k) : !ARCH.has(k)), bret = (B[B.length - 1][1] / 10000 - 1) * 100;
+  return ORD.map(k => { const c = curveA(k); if (c.length < 2) return null; const m = sumOf(k, 'max') || {}, r5 = m.roll5 || [0, 0, null, null], ret = (c[c.length - 1][1] / 10000 - 1) * 100;
+    return {k, ret, bret, diff: ret - bret, mdd: mddOf(c), ro5: r5, s: c[0][0], sc: ((D.ltscore || {})[k] ?? 50) / 100}; }).filter(Boolean); }
+const yrsTxt = () => { const y = (Date.now() / 864e5 - aDay()) / 365.25; return y >= 1.95 ? `${Math.round(y)} Jahre bis heute` : y >= 0.95 ? '1 Jahr bis heute' : `${Math.max(1, Math.round(y * 12))} Monate bis heute`; };
+function dateCtl(){ const m = STR && STR.allw && STR.allw.max, first = m && m.c && m.c.length ? isoD(m.c[0][0]) : '2000-01-01';
+  return `<div class="ctl dctl"><label class="dfl">Zeitraum ab <input type="date" id="astart" value="${AST()}" min="${first}" max="${isoD(Math.floor(Date.now() / 864e5) - 30)}"></label><small class="mut">${yrsTxt()}</small></div>`; }
+document.addEventListener('change', e => { if (e.target && e.target.id === 'astart' && e.target.value) { store('astart', e.target.value); if ($('ov').classList.contains('open')) reopen(); else render(); } });
+// Bilanz: in wie vielen Monaten, Jahren und 5-Jahres-Abschnitten die Strategie den All-World geschlagen hat
+function balOf(k){ const a = STR && STR[k] && STR[k].max, b = STR && STR.allw && STR.allw.max; if (!a || !b) return null; const d0 = aDay(), bm = new Map(b.c.map(x => [x[0], x[1]]));
+  const M = new Map(); let lb = null; a.c.forEach(([d, v]) => { if (bm.has(d)) lb = bm.get(d); if (d < d0 || lb == null) return; const dt = new Date(d * 864e5), key = dt.getUTCFullYear() * 12 + dt.getUTCMonth(); M.set(key, [v, lb, dt.getUTCFullYear()]); });
+  const mo = [...M.entries()].sort((x, y) => x[0] - y[0]).map(x => x[1]); if (mo.length < 3) return null;
+  const cmp = step => { let w = 0, n = 0, sum = 0; for (let i = step; i < mo.length; i += (step === 1 ? 1 : step === 12 ? 12 : 1)) { const rs = mo[i][0] / mo[i - step][0] - 1, rb = mo[i][1] / mo[i - step][1] - 1; n++; if (rs > rb) w++; sum += (rs - rb) * 100; } return {w, n, avg: n ? sum / n : null}; };
+  const Y = []; const byY = new Map(); mo.forEach(x => byY.set(x[2], x)); const ys = [...byY.keys()].sort(); for (let i = 1; i < ys.length; i++) { const p = byY.get(ys[i - 1]), q = byY.get(ys[i]); Y.push([ys[i], ((q[0] / p[0]) - (q[1] / p[1])) * 100]); }
+  return {m: cmp(1), y: (() => { let w = 0, sum = 0; Y.forEach(([, d]) => { if (d > 0) w++; sum += d; }); return {w, n: Y.length, avg: Y.length ? sum / Y.length : null}; })(), f: cmp(60), Y}; }
+function balHtml(k){ if (k === 'allw') return ''; const B = balOf(k); if (!B) return '';
+  const row = (l, x, u) => x.n ? `<tr><td>${l}</td><td class="v">${x.w} von ${x.n} <small class="mut">(${Math.round(x.w / x.n * 100)} %)</small></td><td class="v ${cls(x.avg)}">${x.avg == null ? '–' : (x.avg >= 0 ? '+' : '−') + Math.abs(x.avg).toLocaleString('de-DE', {maximumFractionDigits: 1}) + ' %-Pkt.'}</td></tr>` : '';
+  const mx = Math.max(1, ...B.Y.map(y => Math.abs(y[1])));
+  return `<h2>Bilanz gegen All-World</h2><div class="card"><div class="tw"><table><tr><th>Abschnitt</th><th class="v">besser als All-World</th><th class="v">Ø Vorsprung</th></tr>${row('Monate', B.m)}${row('Kalenderjahre', B.y)}${row('5-Jahres-Abschnitte', B.f)}</table></div>
+    ${B.Y.length ? `<div class="ybars">${B.Y.map(([y, d]) => `<div class="yb" title="${y}: ${d >= 0 ? '+' : '−'}${Math.abs(d).toFixed(1).replace('.', ',')} %-Pkt."><span class="${d >= 0 ? 'p' : 'n'}" style="height:${Math.max(2, Math.abs(d) / mx * 46)}px"></span><small>${String(y).slice(2)}</small></div>`).join('')}</div><p class="note">Balken je Kalenderjahr: grün = besser als All-World, rot = schlechter. Ab ${dstr(aDay())}, nach Steuern.</p>` : ''}</div>`; }
+function homeHtml(){ const zoneN = D.rows.filter(r => r.art === 'A' && inZone(r)).length;
+  return `${homePos() || `<h2>Mein Depot</h2><div class="card note">Noch keine Positionen – unter „Depot“ oder bei einem Wert eintragen.</div>`}
+    ${favHtml()}
+    <h2>Marktlage</h2>${mktList()}
+    <p class="note">${zoneN ? `${zoneN} Aktien sind gerade in ihrer Kaufzone. ` : ''}Die Strategien und ihr Vergleich stehen unter „Strategien“.</p>`; }
+async function homeChart(){ await strLoad(); const R = rowsA(); if (!R.length) return; const sh = R.slice(0, moreOpen ? R.length : 5).map((r, i) => [r.k, SCOL[i % SCOL.length], PS[r.k]]).filter(([k]) => !hidden.has(k));
+  const ser = sh.map(([k, col, nm], i) => ({col, nm, d: curveA(k), w: i === 0 ? 2.2 : 1.8, area: i === 0}));
+  if (!hidden.has('allw')) ser.push({col: GREY, nm: 'All-World', d: curveA('allw'), w: 1.5});
+  const A = curveA('allw'); if (!hidden.has('infl') && A.length) { const d0 = A[0][0]; ser.push({col: getComputedStyle(document.documentElement).getPropertyValue('--dn').trim(), nm: 'Inflation', d: A.map(([d]) => [d, 10000 * cpiAt(d0) / cpiAt(d)]), w: 1.3, dash: 1}); }
   if (ser.length) lineChart($('hc'), ser, {strip: $('hcs')}); }
-function stratListHtml(){ const R = scoreRows(per), A = scoreRows(per, true), B = sumOf('allw', per), bret = B ? (B.net / 10000 - 1) * 100 : null;
+function stratListHtml(){ if (!STR) { strLoad().then(() => { if (tab === 'strat') render(); }); return '<div class="card note">lädt …</div>'; }
+  const R = rowsA(), A = rowsA(true), B = curveA('allw'), bret = B.length ? (B[B.length - 1][1] / 10000 - 1) * 100 : null; if (!R.length) return '<div class="card">Noch keine Daten.</div>';
+  const top = R.slice(0, 5), rest = R.slice(5), best = R[0];
   const card = (r, i, tag) => `<div class="card" data-st="${r.k}" style="cursor:pointer"><div class="ctl"><b>${i != null ? `<span class="mut">${i + 1}.</span> ` : ''}${esc(PS[r.k])}</b>${tag || ''}</div>
       <div class="ctl" style="margin-top:8px;align-items:baseline"><span class="big ${cls(r.ret)}" style="font-size:26px">${pp(r.ret)}</span><span style="text-align:right;font-size:13px">All-World ${pp(r.bret)}<br><b class="${cls(r.diff)}">Vorsprung ${ppk(r.diff)}</b></span></div><p class="note" style="margin:6px 0 0">${esc(D.prules[r.k][0])}</p></div>`;
-  return `<div class="ctl" style="margin-top:12px">${perChips()}${realSeg()}</div>
-    ${B ? `<div class="card"><div class="ctl"><b>All-World halten <span class="tag l">Messlatte</span></b><span class="big" style="font-size:22px">${pp(bret)}</span></div></div>` : ''}
-    ${R.map((r, i) => card(r, i, i === 0 ? '<span class="tag">Langfristig vorn</span>' : '')).join('')}
+  return `${dateCtl()}
+    <div class="card"><div class="ctl"><small class="mut">Beste Strategie · nach Steuern</small>${realSeg()}</div>
+      <div style="margin-top:8px"><b style="font-size:17px">Beste Strategie: ${esc(PS[best.k])}</b></div>
+      <div class="ctl" style="align-items:baseline;margin-top:4px"><span class="big ${cls(best.ret)}">${pp(best.ret)}</span><span class="mut" style="font-size:13px">seit ${dstr(best.s)}</span></div>
+      <div class="sub">${pp(best.ret)} seit ${dstr(best.s)}, All-World im selben Zeitraum ${pp(best.bret)} · <b class="${cls(best.diff)}">Vorsprung ${ppk(best.diff)}</b></div>
+      <div class="chart" id="hc" style="height:240px"></div><div class="tstrip" id="hcs">${HINT()}</div>
+      <div class="legend lg">${top.map((r, i) => `<button data-hid="${r.k}" class="${hidden.has(r.k) ? 'off' : ''}"><i style="background:${SCOL[i]}"></i>${esc(PS[r.k])}</button>`).join('')}${moreOpen ? rest.map((r, i) => `<button data-hid="${r.k}" class="${hidden.has(r.k) ? 'off' : ''}"><i style="background:${SCOL[(i + 5) % SCOL.length]}"></i>${esc(PS[r.k])}</button>`).join('') : ''}<button data-hid="allw" class="${hidden.has('allw') ? 'off' : ''}"><i style="background:${GREY}"></i>All-World</button><button data-hid="infl" class="${hidden.has('infl') ? 'off' : ''}"><i style="background:var(--dn)"></i>Inflation</button></div></div>
+    <h2>Top 5 auf lange Sicht</h2><div class="card" style="padding:6px 14px">${top.map((r, i) => stRow(r, i, SCOL[i])).join('')}
+      ${rest.length ? `<button class="more" data-more="1">${moreOpen ? '▴ weniger' : `▾ weitere Strategien (${rest.length})`}</button>${moreOpen ? rest.map((r, i) => stRow(r, i + 5, SCOL[(i + 5) % SCOL.length])).join('') : ''}` : ''}
+      <p class="note">Reihenfolge fest nach Langfrist-Wertung: wie oft die Strategie in jedem 5-Jahres-Abschnitt vor dem All-World-ETF lag, Vorsprung pro Jahr, Ergebnis über 10 Jahre und größter Rückgang. Das Datum oben ändert nur die Zahlen. Alles nach Steuern. Antippen = Regeln, Trades und Bilanz.</p></div>
+    ${bret != null ? `<div class="card"><div class="ctl"><b>All-World halten <span class="tag l">Messlatte</span></b><span class="big" style="font-size:22px">${pp(bret)}</span></div></div>` : ''}
+    <details class="card"><summary>Rangliste: alle Strategien im Detail (${R.length})</summary>${R.map((r, i) => card(r, i, i === 0 ? '<span class="tag">Langfristig vorn</span>' : '')).join('')}</details>
     ${A.length ? `<details class="card"><summary>Archiv: Einzelaktien-Strategien (geschönt, ${A.length})</summary><p class="note">Diese Strategien wählen aus den heute größten Firmen. Firmen, die früher groß waren und abgestürzt sind, fehlen – dadurch sehen sie besser aus, als sie damals gewesen wären. Ein ehrlicher Test mit den damaligen Index-Mitgliedern folgt.</p>${A.map(r => card(r, null, '<span class="tag l">geschönt</span>')).join('')}</details>` : ''}` + ltHtml(); }
 // ---------- Charts
 const HINT = () => DESK ? '◂ Leiste ziehen = verschieben · Mausrad = zoomen · im Chart klicken und ziehen = messen ▸' : '◂ ziehen = verschieben · zwei Finger = zoomen ▸';
@@ -2113,9 +2173,9 @@ function lineChart(el, series, opts){ const L = window.LightweightCharts; if (!L
   if (opts && opts.pre) opts.pre(ch);
   series.forEach((s, i) => { const o = {lineWidth: s.w || 2, priceLineVisible: false, lastValueVisible: i === 0, crosshairMarkerVisible: i === 0};
     const x = i === 0 && s.area !== false ? ch.addAreaSeries(Object.assign(o, {lineColor: s.col, topColor: s.col + '33', bottomColor: s.col + '00'})) : ch.addLineSeries(Object.assign(o, {color: s.col, lineStyle: s.dash ? 2 : 0}));
-    x.setData(s.d.map(([d, v]) => ({time: d * 86400, value: v}))); if (i === 0) ch._main = x; });
+    x.setData(s.d.map(([d, v]) => ({time: d * 86400, value: v}))); s._s = x; if (i === 0) ch._main = x; });
   if (opts && opts.fmt) ch.applyOptions({localization: {locale: 'de-DE', priceFormatter: opts.fmt}}); if (opts && opts.hideAx) ch.applyOptions({rightPriceScale: {visible: false}});
-  ch.timeScale().fitContent(); charts.push(ch); if (series[0] && !opts?.noMeasure) attachMeasure(el, ch, series[0].d, ch._main, opts && opts.unit, opts && opts.priv); attachStrip(opts && opts.strip, ch); return ch; }
+  ch.timeScale().fitContent(); charts.push(ch); if (series[0] && !opts?.noMeasure) attachMeasure(el, ch, series[0].d, ch._main, opts && opts.unit, opts && opts.priv, series); attachStrip(opts && opts.strip, ch); return ch; }
 // Zeitleiste unter dem Chart: ein Finger = verschieben, zwei Finger = zoomen
 function attachStrip(st, ch){ if (!st || !ch) return; let g = null; const ts = ch.timeScale();
   const W = () => st.getBoundingClientRect().width || 300;
@@ -2130,19 +2190,25 @@ function attachStrip(st, ch){ if (!st || !ch) return; let g = null; const ts = c
   window.addEventListener('mouseup', () => { md = null; });
   st.addEventListener('wheel', e => { e.preventDefault(); const r = ts.getVisibleLogicalRange(); if (!r) return; const span = r.to - r.from, ns = Math.max(10, span * (e.deltaY > 0 ? 1.15 : 0.87)), mid = (r.from + r.to) / 2; ts.setVisibleLogicalRange({from: mid - ns / 2, to: mid + ns / 2}); }, {passive: false}); }
 // ---------- Messen: ein Finger = Blase mit Kurs und Datum (läuft mit), zwei Finger = Veränderung mit Linien zur Preisskala
-function attachMeasure(el, ch, data, main, UNIT, PRIV){ if (!data || data.length < 2) return; const T = data.map(x => x[0]); const fmtU = v => v.toLocaleString('de-DE', {maximumFractionDigits: 1}) + ' %';
-  const box = document.createElement('div'); box.className = 'meas'; const band = document.createElement('div'); band.className = 'mband'; const inf = document.createElement('div'); inf.className = 'chi'; const vl = document.createElement('div'); vl.className = 'vln'; el.append(box, band, inf, vl);
+function attachMeasure(el, ch, data, main, UNIT, PRIV, ALL){ if (!data || data.length < 2) return; const mk = document.createElement('div'); mk.className = 'mk'; const MC = (ALL && ALL[0] && ALL[0].col) || ACC();
+  const vAt = (d, q) => { let lo = 0, hi = d.length - 1; if (hi < 0) return null; while (lo < hi) { const m = (lo + hi) >> 1; if (d[m][0] < q) lo = m + 1; else hi = m; } return d[lo] ? d[lo][1] : null; };
+  const drawMk = qs => { const ts = ch.timeScale(), W = el.clientWidth - ((ch.priceScale('right').width && ch.priceScale('right').width()) || 0), H = el.clientHeight - ((ts.height && ts.height()) || 26);
+    mk.innerHTML = qs.map(q => { const x = ts.timeToCoordinate(q[0] * 86400), y = main ? main.priceToCoordinate(q[1]) : null; if (x == null || y == null) return '';
+      return `<i class="mkv" style="left:${x}px;height:${H}px"></i><i class="mkh" style="left:${x}px;top:${y}px;width:${Math.max(0, W - x)}px;border-color:${MC}"></i><i class="mkd" style="left:${x}px;top:${y}px;background:${MC}"></i>`; }).join(''); };
+  const others = (a, b) => (ALL || []).slice(1).filter(x => x.nm && x.d && x.d.length).map(x => { const va = vAt(x.d, a[0]), vb = b ? vAt(x.d, b[0]) : null; if (va == null) return '';
+    return `<br><span class="mko"><i style="background:${x.col}"></i>${esc(x.nm)} ${b ? (vb == null ? '–' : UNIT === '%' ? (vb - va >= 0 ? '+' : '−') + Math.abs(vb - va).toLocaleString('de-DE', {maximumFractionDigits: 1}) + ' %-Pkt.' : pc1((vb / va - 1) * 100)) : (UNIT === '%' ? fmtU(va) : PRIV ? '' : fmt(va) + ' €')}</span>`; }).join(''); const T = data.map(x => x[0]); const fmtU = v => v.toLocaleString('de-DE', {maximumFractionDigits: 1}) + ' %';
+  const box = document.createElement('div'); box.className = 'meas'; const band = document.createElement('div'); band.className = 'mband'; const inf = document.createElement('div'); inf.className = 'chi'; const vl = document.createElement('div'); vl.className = 'vln'; el.append(box, band, inf, vl, mk);
   const at = x => { const tm = ch.timeScale().coordinateToTime(x); if (tm == null) return null; const d = Math.round(tm / 86400); let lo = 0, hi = T.length - 1; while (lo < hi) { const m = (lo + hi) >> 1; if (T[m] < d) lo = m + 1; else hi = m; } return data[lo]; };
   const fmt = v => v.toLocaleString('de-DE', {maximumFractionDigits: v >= 1000 ? 0 : 2});
   let PL = [], tmr = null; const clrPL = () => { if (main) PL.forEach(p => { try { main.removePriceLine(p); } catch (e) {} }); PL = []; };
   const one = cx => { const r = el.getBoundingClientRect(), a = at(cx - r.left); if (!a) return; clearTimeout(tmr); const x = ch.timeScale().timeToCoordinate(a[0] * 86400);
-    vl.style.left = (x == null ? cx - r.left : x) + 'px'; vl.style.display = 'block'; box.innerHTML = `${UNIT === '%' ? fmtU(a[1]) : PRIV ? '' : fmt(a[1]) + ' €'}<br><small class="mut" style="font-weight:600">${dstr(a[0])}</small>`; box.style.display = 'block'; band.style.display = 'none'; inf.style.display = 'none'; clrPL(); };
+    vl.style.display = 'none'; drawMk([a]); box.innerHTML = `${UNIT === '%' ? fmtU(a[1]) : PRIV ? '' : fmt(a[1]) + ' €'}<br><small class="mut" style="font-weight:600">${dstr(a[0])}</small>${others(a)}`; box.style.display = 'block'; band.style.display = 'none'; inf.style.display = 'none'; clrPL(); };
   const two = (x1, x2) => { const r = el.getBoundingClientRect(); let a = at(x1 - r.left), b = at(x2 - r.left); if (!a || !b) return; if (a[0] > b[0]) [a, b] = [b, a]; clearTimeout(tmr);
     const p = (b[1] / a[1] - 1) * 100, days = Math.round(b[0] - a[0]), up = p >= 0, c = up ? 'var(--up)' : 'var(--dn)', cc = getComputedStyle(document.documentElement).getPropertyValue(up ? '--up' : '--dn').trim();
-    box.innerHTML = `${UNIT === '%' ? `${fmtU(a[1])} → ${fmtU(b[1])} · <span style="color:${c}">${(b[1] - a[1] >= 0 ? '+' : '−') + fmt(Math.abs(b[1] - a[1]))} %-Pkt.</span>` : `${PRIV ? '' : `${fmt(a[1])} € → ${fmt(b[1])} € · <span style="color:${c}">${(b[1] - a[1] >= 0 ? '+' : '−') + fmt(Math.abs(b[1] - a[1]))} €</span> · `}<span style="color:${c}">${pc1(p)}</span>`} · ${days} Tage<br><small class="mut" style="font-weight:600">${dstr(a[0])} → ${dstr(b[0])}</small>`; box.style.display = 'block'; vl.style.display = 'none';
+    box.innerHTML = `${UNIT === '%' ? `${fmtU(a[1])} → ${fmtU(b[1])} · <span style="color:${c}">${(b[1] - a[1] >= 0 ? '+' : '−') + fmt(Math.abs(b[1] - a[1]))} %-Pkt.</span>` : `${PRIV ? '' : `${fmt(a[1])} € → ${fmt(b[1])} € · <span style="color:${c}">${(b[1] - a[1] >= 0 ? '+' : '−') + fmt(Math.abs(b[1] - a[1]))} €</span> · `}<span style="color:${c}">${pc1(p)}</span>`} · ${days} Tage<br><small class="mut" style="font-weight:600">${dstr(a[0])} → ${dstr(b[0])}</small>${others(a, b)}`; box.style.display = 'block'; vl.style.display = 'none'; drawMk([a, b]);
     const l = Math.min(x1, x2) - r.left, w = Math.abs(x2 - x1); band.style.left = l + 'px'; band.style.width = w + 'px'; band.style.display = 'block'; band.style.background = `color-mix(in srgb,${c} 12%,transparent)`; inf.style.display = 'none';
-    if (main) { clrPL(); PL = [a, b].map(q => main.createPriceLine({price: q[1], color: cc, lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: ''})); } };
-  const hide = () => { clearTimeout(tmr); tmr = setTimeout(() => { box.style.display = 'none'; band.style.display = 'none'; vl.style.display = 'none'; inf.style.display = ''; clrPL(); }, 1800); };
+    if (main) { clrPL(); PL = [a, b].map(q => main.createPriceLine({price: q[1], color: cc, lineWidth: 1, lineStyle: 2, lineVisible: false, axisLabelVisible: true, title: ''})); } };
+  const hide = () => { clearTimeout(tmr); tmr = setTimeout(() => { box.style.display = 'none'; band.style.display = 'none'; vl.style.display = 'none'; inf.style.display = ''; mk.innerHTML = ''; clrPL(); }, 1800); };
   el.addEventListener('touchstart', e => { e.preventDefault(); if (e.touches.length >= 2) two(e.touches[0].clientX, e.touches[1].clientX); else one(e.touches[0].clientX); }, {passive: false});
   el.addEventListener('touchmove', e => { e.preventDefault(); if (e.touches.length >= 2) two(e.touches[0].clientX, e.touches[1].clientX); else one(e.touches[0].clientX); }, {passive: false});
   el.addEventListener('touchend', e => { if (!e.touches.length) hide(); });
@@ -2158,7 +2224,7 @@ const curveOf = (k, p) => { const o = STR && STR[k] && STR[k][p]; if (!o) return
 function render(){ clearCharts(); document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab || (tab === 'fav' && b.dataset.tab === 'mkt'))); store('tab', tab);
   const M = $('main'); if (tab === 'home') M.innerHTML = homeHtml(); else if (tab === 'mkt') M.innerHTML = mktHtml(); else if (tab === 'strat') M.innerHTML = stratListHtml(); else if (tab === 'fav') M.innerHTML = favPage(); else if (tab === 'dep') M.innerHTML = depotHtml(); else if (tab === 'paper') M.innerHTML = paperHtml(); else M.innerHTML = moreHtml();
   if (!$('ov').classList.contains('open')) document.body.style.overflow = ''; if (window.deskGroup) deskGroup(M);
-  if (tab === 'home') homeChart(); if (tab === 'dep') depotChart(); if (tab === 'strat') renderLT(); if (tab === 'mkt') { const q = $('q'); if (q) { q.value = query; q.oninput = e => { query = e.target.value.trim(); $('mlist').innerHTML = mktList(); }; } } }
+  if (tab === 'dep') depotChart(); if (tab === 'strat' && STR) { homeChart(); renderLT(); } if (tab === 'mkt') { const q = $('q'); if (q) { q.value = query; q.oninput = e => { query = e.target.value.trim(); $('mlist').innerHTML = mktList(); }; } } }
 function favPage(){ const L = D.rows.filter(r => favs.has(r.id)); const bk = '<button class="back" data-tab="mkt">‹ Märkte</button>';
   return `${bk}<h2 style="margin-top:4px">Favoriten</h2>${L.length ? `<div class="card" style="padding:4px 12px">${L.map(r => rowHtml(r).replace('<div class="rt">', `<div class="rt">${r.sig ? '<span class="sgs ' + (r.sig.a === 'kaufen' ? 'up' : r.sig.a === 'verkaufen' ? 'dn' : '') + '">' + ({kaufen: 'Kaufen', halten: 'Halten', verkaufen: 'Verkaufen'}[r.sig.a] || '') + '</span>' : ''}`)).join('')}</div>` : '<div class="card note">Noch keine Favoriten. Tippe bei einem Wert auf den Stern ★ – dann erscheint er hier.</div>'}`; }
 function favHtml(){ const L = D.rows.filter(r => favs.has(r.id)); return L.length ? `<h2>Favoriten</h2><div class="card" style="padding:4px 12px">${L.map(rowHtml).join('')}</div>` : ''; }
@@ -2243,20 +2309,21 @@ function moreHtml(){ const edit = D.repo ? `https://github.com/${D.repo}/edit/ma
     ${fails.length ? `<details class="card"><summary>Datenprobleme im letzten Lauf (${fails.length})</summary><p class="note">${fails.map(esc).join('<br>')}</p></details>` : ''}
     <footer>Aktien · Version __VER__</footer>`; }
 // ---------- Detail: Strategie
-async function openStrat(k){ await strLoad(); const ov = $('ov'), s = STR[k] && STR[k][per], m = STR[k] && STR[k].max, B = sumOf('allw', per); if (!s) return; clearCharts(); ov.classList.add('open'); document.body.style.overflow = 'hidden'; ov.dataset.k = 'st:' + k;
-  const endF = real ? cpiAt(s.s) / cpiAt(Math.floor(Date.now() / 864e5)) : 1, vs = B ? (s.net / B.net - 1) * 100 : null, ro = (m && m.roll) || [0, 0];
+async function openStrat(k){ await strLoad(); const ov = $('ov'), m = STR[k] && STR[k].max, cA = curveA(k), bA = curveA('allw'); if (!m || cA.length < 2) return; const s = {net: cA[cA.length - 1][1], s: cA[0][0], mdd: mddOf(cA), trades: m.trades || 0, y: m.y || 1}, B = bA.length ? {net: bA[bA.length - 1][1], mdd: mddOf(bA)} : null; clearCharts(); ov.classList.add('open'); document.body.style.overflow = 'hidden'; ov.dataset.k = 'st:' + k;
+  const endF = 1, vs = B ? (s.net / B.net - 1) * 100 : null, ro = (m && m.roll) || [0, 0];
   const nm = x => (D.names && D.names[x]) || x;
   ov.innerHTML = `<div class="otop"><button class="ibtn" data-close="1">‹</button><div class="t"><b>${esc(PS[k])}</b><small>Depot-Strategie · Start 10.000 €</small></div></div><div class="wrap">
     <div class="card"><div class="big">${eur(s.net * endF)}</div><div class="sub">${k !== 'allw' ? `<b class="${cls(vs)}">${pc1(vs)}</b> <span class="mut">gegen All-World</span> · ` : ''}<span class="mut">seit ${dstr(s.s)}${real ? ' · nach Inflation' : ''}</span></div>
       <div class="chart" id="sc"></div><div class="tstrip" id="scs">${HINT()}</div><div class="legend"><span><i style="background:var(--acc)"></i>${esc(PS[k])}</span>${k !== 'allw' ? `<span><i style="background:${GREY}"></i>All-World</span>` : ''}<span><i style="background:${GREY};opacity:.5"></i>Tagesgeld</span></div>
-      <div class="ctl">${perChips()}${realSeg()}</div></div>
-    <div class="grid"><div class="kv"><small>größter Rückgang</small><b>${pc(s.mdd)}</b></div><div class="kv"><small>All-World: größter Rückgang</small><b>${pc((sumOf('allw', per) || {}).mdd)}</b></div>
+      ${dateCtl()}<div class="ctl">${realSeg()}</div></div>
+    <div class="grid"><div class="kv"><small>größter Rückgang</small><b>${pc(s.mdd)}</b></div><div class="kv"><small>All-World: größter Rückgang</small><b>${pc(B ? B.mdd : null)}</b></div>
       <div class="kv"><small>Trades pro Jahr</small><b>${(s.trades / Math.max(0.5, s.y)).toLocaleString('de-DE', {maximumFractionDigits: 1})}</b></div><div class="kv"><small>Jahresfenster vorn (seit ${m ? new Date(m.s * 864e5).getFullYear() : ''})</small><b>${ro[1] ? Math.round(ro[0] / ro[1] * 100) + ' %' : '–'}</b></div></div>
+    ${balHtml(k)}
     <h2>So funktioniert sie</h2><div class="card note" style="font-size:14px;color:var(--txt)">${D.prules[k].map(esc).join('<br>')}</div>
     ${m && m.hold && Object.keys(m.hold).length ? `<h2>Aktuell im Depot</h2><div class="card">${Object.entries(m.hold).sort((a, b) => b[1] - a[1]).map(([x, w]) => `<div class="hold"><span>${esc(nm(x))}</span><b class="v">${Math.round(w * 100)} %</b><span class="bar"><em style="width:${Math.round(w * 100)}%"></em></span></div>`).join('')}<p class="note">Stand heute, aus dem Lauf über den ganzen Zeitraum.</p></div>` : ''}
     ${m && m.tl && m.tl.length ? `<h2>Letzte Trades</h2><div class="card tw"><table><tr><th>Datum</th><th>Wert</th><th></th><th class="v">Betrag</th><th class="v">Ergebnis</th></tr>${m.tl.slice().reverse().slice(0, 40).map(([d, x, b, a, px, r]) => `<tr><td>${dstr(d)}</td><td>${esc(nm(x))}</td><td class="${b ? 'up' : 'dn'}">${b ? 'Kauf' : 'Verkauf'}</td><td class="v">${eur(a)}</td><td class="v ${cls(r)}">${r == null ? '–' : pc(r)}</td></tr>`).join('')}</table></div>` : ''}
     <p class="note">Nach Steuern und Gebühren, Bargeld mit EZB-Zins. Keine Anlageberatung.</p></div>`;
-  lineChart($('sc'), [{col: ACC(), d: curveOf(k, per)}].concat(k !== 'allw' ? [{col: GREY, d: curveOf('allw', per), w: 1.5}] : []).concat([{col: GREY, d: curveOf('cash', per), w: 1, dash: 1}]), {strip: $('scs')}); }
+  lineChart($('sc'), [{col: ACC(), nm: PS[k], d: cA}].concat(k !== 'allw' ? [{col: GREY, nm: 'All-World', d: bA, w: 1.5}] : []).concat([{col: GREY, nm: 'Tagesgeld', d: curveA('cash'), w: 1, dash: 1}]), {strip: $('scs')}); }
 // ---------- Detail: einzelner Wert
 const VPER = [['m1', '1M', 30], ['m6', '6M', 182], ['1', '1J', 365], ['3', '3J', 1095], ['5', '5J', 1826], ['max', 'Max', 99999]];
 let vper = store('vper') || '1', vmode = store('vmode') || 'line', VAL = null;
@@ -2264,10 +2331,12 @@ function fundHtml(r){ const f = r.f; if (!f) return `<div class="card note">Für
   const pos = f.pct == null ? null : Math.max(0, Math.min(100, f.pct)), zone = f.lo && r.p <= f.lo, dear = f.hi && r.p >= f.hi, dist = f.lo ? (f.lo / r.p - 1) * 100 : null, cur = f.cur || '';
   const ok = v => v == null ? '<span class="mut">unbekannt</span>' : v ? '<b class="up">✓</b>' : '<b class="dn">✗</b>', big = v => v == null ? '–' : Math.abs(v) >= 1e9 ? (v / 1e9).toLocaleString('de-DE', {maximumFractionDigits: 1}) + ' Mrd.' : Math.abs(v) >= 1e6 ? (v / 1e6).toLocaleString('de-DE', {maximumFractionDigits: 0}) + ' Mio.' : v.toLocaleString('de-DE');
   return `<h2>Bewertung</h2><div class="card"><div class="ctl"><b>${zone ? '<span class="pill z" style="font-size:13px">In der Kaufzone</span>' : dear ? '<span class="pill r" style="font-size:13px">Teuer</span>' : '<span class="pill" style="font-size:13px">Normal bewertet</span>'}</b><small class="mut">Quelle: ${esc(f.src)}${f.note ? ' · ' + esc(f.note) : ''}</small></div>
-    <div class="grid" style="margin-top:12px"><div class="kv"><small>KGV heute</small><b>${f.pe == null ? '–' : f.pe.toLocaleString('de-DE')}</b></div><div class="kv"><small>Kaufzone bis</small><b class="up">${f.lo ? eur(f.lo) : '–'}</b></div>
+    ${f.kuv ? '<p class="note" style="margin:10px 0 0"><span class="warn" style="color:#fbbf24;font-weight:700">⚠ Achtung, kein Gewinn:</span> Die Firma macht Verlust, ein KGV gibt es nicht. Bewertet wird deshalb nach dem Kurs-Umsatz-Verhältnis (KUV) – ungenauer, weil Umsatz noch kein Gewinn ist.</p>' : ''}
+    <div class="grid" style="margin-top:12px"><div class="kv"><small>${f.kuv ? 'KUV heute' : 'KGV heute'}</small><b>${f.kuv ? (f.ps == null ? '–' : f.ps.toLocaleString('de-DE')) : f.pe == null ? (f.ni != null && f.ni <= 0 ? '<span class="mut" style="font-size:13px">Verlust – kein KGV</span>' : '–') : f.pe.toLocaleString('de-DE')}</b></div><div class="kv"><small>Kaufzone bis</small><b class="up">${f.lo ? eur(f.lo) : '–'}</b></div>
       <div class="kv"><small>Abstand zur Kaufzone</small><b class="${zone ? 'up' : ''}">${zone ? 'erreicht' : dist == null ? '–' : pc1(dist)}</b></div><div class="kv"><small>Teuer ab</small><b class="dn">${f.hi ? eur(f.hi) : '–'}</b></div></div>
-    ${pos != null ? `<div class="zbar"><i style="left:${pos}%"></i></div><div class="ctl note"><span>günstig</span><span>KGV billiger als in ${100 - pos} % der letzten 10 Jahre</span><span>teuer</span></div>` : ''}
-    <p class="note">Kaufzone = Kurs, bei dem das KGV (Kurs ÷ Gewinn der letzten 12 Monate) so niedrig ist wie in den günstigsten 20 % der letzten 10 Jahre${f.pelo ? ' (KGV ' + f.pelo.toLocaleString('de-DE') + ')' : ''}; teuer = teuerste 20 %${f.pehi ? ' (KGV ' + f.pehi.toLocaleString('de-DE') + ')' : ''}. Die Zone wandert mit dem Gewinn: Sinkt der Gewinn, rutscht sie nach unten.</p>
+    ${pos != null ? `<div class="zbar"><i style="left:${pos}%"></i></div><div class="ctl note"><span>günstig</span><span>${f.kuv ? 'KUV' : 'KGV'} billiger als in ${100 - pos} % der letzten 10 Jahre</span><span>teuer</span></div>` : ''}
+    ${f.kuv ? `<p class="note">Kaufzone = Kurs, bei dem das KUV (Kurs ÷ Umsatz je Aktie) so niedrig ist wie in den günstigsten 20 % der letzten 10 Jahre${f.pslo ? ' (KUV ' + f.pslo.toLocaleString('de-DE') + ')' : ''}; teuer = teuerste 20 %${f.pshi ? ' (KUV ' + f.pshi.toLocaleString('de-DE') + ')' : ''}. Ein bereinigter Gewinn steht in den kostenlosen Quellen nicht zur Verfügung.</p>` : ''}
+    <p class="note"${f.kuv ? ' style="display:none"' : ''}>Kaufzone = Kurs, bei dem das KGV (Kurs ÷ Gewinn der letzten 12 Monate) so niedrig ist wie in den günstigsten 20 % der letzten 10 Jahre${f.pelo ? ' (KGV ' + f.pelo.toLocaleString('de-DE') + ')' : ''}; teuer = teuerste 20 %${f.pehi ? ' (KGV ' + f.pehi.toLocaleString('de-DE') + ')' : ''}. Die Zone wandert mit dem Gewinn: Sinkt der Gewinn, rutscht sie nach unten.</p>
     ${f.ev ? `<div class="tw"><table><tr><th>Eintritt in …</th><th class="v">Anzahl</th><th class="v">Ø nach 1 J.</th><th class="v">davon im Plus</th><th class="v">Ø nach 3 J.</th></tr>${[['b', 'Kaufzone'], ['s', 'Verkaufszone']].map(([k, l]) => { const x = f.ev[k] || {}; return `<tr><td>${l}</td><td class="v">${x.n ?? 0}</td><td class="v ${cls(x.r1)}">${x.r1 == null ? '–' : pc1(x.r1)}</td><td class="v">${x.h1 == null ? '–' : x.h1 + ' %'}</td><td class="v ${cls(x.r3)}">${x.r3 == null ? '–' : pc1(x.r3)}</td></tr>`; }).join('')}</table></div><p class="note">Im Chart markiert (▲ Kaufzone, ▼ Verkaufszone) mit dem Kursergebnis ein Jahr später. Die ersten Monate einer Zone beruhen auf wenigen Vergleichswerten.</p>` : ''}</div>
     <h2>Qualitäts-Check</h2><div class="card"><div class="ql"><span>Gewinn der letzten 12 Monate positiv</span>${ok(f.ni == null ? null : f.ni > 0)}</div>
       <div class="ql"><span>Umsatz nicht geschrumpft${f.rg != null ? ` <small class="mut">(${pc1(f.rg)} zum Vorjahr)</small>` : ''}</span>${ok(f.rg == null ? null : f.rg >= -3)}</div>
@@ -2286,7 +2355,6 @@ async function openVal(id){ const r = D.rows.find(x => x.id === id); if (!r) ret
       <p class="note" style="margin:6px 0 0"><span style="color:#15803d">▲ Kauf</span> / <span style="color:#b91c1c">▼ Verkauf</span> = was du gemacht hast · <span style="color:#86efac">▲ Kaufen?</span> / <span style="color:#fca5a5">▼ Verkaufen?</span> = Vorschlag der Einschätzung – antippen zum Bestätigen.</p>
       ${(VAL.ev || []).length ? `<div class="chips" style="margin-top:6px">${(VAL.ev || []).slice(-4).reverse().map((e, k) => `<button class="chip" data-sug="${(VAL.ev || []).length - 1 - k}" style="font-size:12px;padding:5px 10px;color:${e[1] === 'b' ? '#86efac' : '#fca5a5'}">${e[1] === 'b' ? 'Kaufen?' : 'Verkaufen?'} ${dstr(e[0])}</button>`).join('')}</div>` : ''}
       ${hasC ? `<div class="ctl" style="margin-top:6px"><span class="seg"><button data-vmode="line" class="${cand ? '' : 'on'}">Linie</button><button data-vmode="candle" class="${cand ? 'on' : ''}">Kerzen</button></span><small class="mut">${DESK ? 'Klicken und ziehen: messen' : 'Zwei Finger: messen'}</small></div>` : ''}</div>
-    <div class="grid">${[['1 Jahr', '1j'], ['3 Jahre', '3j'], ['5 Jahre', '5j'], ['1 Monat', '1m']].map(([l, k]) => `<div class="kv"><small>${l}</small><b class="${cls(r.chg[k])}">${pc1(r.chg[k])}</b></div>`).join('')}</div>
     ${sigHtml(r)}${posHtml(r)}
     ${r.art === 'A' ? fundHtml(r) : ''}
     <div class="card note">${r.art === 'E' ? 'ETF – bei Scalable Capital und Trade Republic in der Regel auch als Sparplan. ' : r.art === 'G' ? 'ETC (Rohstoff) – läuft über Terminkontrakte bzw. hinterlegtes Metall; kann vom reinen Rohstoffpreis abweichen. ' : ''}Kurse in Euro, dividendenbereinigt. Ob der Wert bei deinem Broker handelbar ist, bitte dort prüfen.</div>
@@ -2385,14 +2453,20 @@ async function depotChart(){ const el = $('dc'); if (!el) return; const {ev} = d
       if (amt < 0) cashD += -amt; else { const fc = Math.min(cashD, amt), nm = amt - fc; cashD -= fc; newIn += nm; if (b > 0) etfSh += nm / b; } f++; }
     val[d] = hold[d] + cashD; inv[d] = newIn; etf[d] = bp[d] > 0 ? etfSh * bp[d] : (d ? etf[d - 1] : 0); }
   const toS = a => Array.from(a, (v, d) => [start + d, Math.round(v * 100) / 100]);
-  const cs = getComputedStyle(document.documentElement), A = cs.getPropertyValue('--acc').trim(), G = '#9aa3af', Y = '#f59e0b';
-  if (DM() === 'pct') { const pS = a => { const o = []; for (let d = 0; d < N; d++) if (inv[d] > 0) o.push([start + d, Math.round((a[d] / inv[d] - 1) * 1000) / 10]); return o; };
-    lineChart(el, [{col: A, d: pS(val), w: 2.2}, {col: G, d: pS(etf), w: 1.6}], {strip: $('dcs'), fmt: v => v.toLocaleString('de-DE', {maximumFractionDigits: 1}) + ' %', unit: '%'}); }
-  else lineChart(el, [{col: A, d: toS(val), w: 2.2}, {col: G, d: toS(etf), w: 1.6}, {col: Y, d: toS(inv), w: 1.3, dash: 1}], {strip: $('dcs'), hideAx: INC, priv: INC});
+  const cs = getComputedStyle(document.documentElement), A = cs.getPropertyValue('--acc').trim(), G = '#9aa3af', Y = '#f59e0b', VS = dvis();
   const nm = (D.rows.find(r => r.id === bid) || {}).n || 'All-World', v1 = val[N - 1], e1 = etf[N - 1], i1 = inv[N - 1], c1 = cashD;
-  $('dleg').innerHTML = `<span><i style="background:${A}"></i>Dein Depot${c1 > 1 ? ' + Verkaufserlöse' : ''}</span><span><i style="background:${G}"></i>Gleiches Geld in ${esc(nm)}</span>${DM() === 'pct' ? '' : `<span><i style="background:${Y}"></i>Eingesetzt (neues Geld)</span>`}`;
-  $('dsum').innerHTML = `<div class="grid" style="margin-top:10px"><div class="kv"><small>Dein Depot${c1 > 1 ? ' inkl. Erlöse' : ''}</small><b>${eurP(v1)}</b></div><div class="kv"><small>Stattdessen All-World</small><b>${eurP(e1)}</b></div><div class="kv"><small>Unterschied</small><b class="${cls(v1 - e1)}">${eurP(v1 - e1)}</b></div><div class="kv"><small>Neues Geld eingesetzt</small><b>${eurP(i1)}</b></div></div>${c1 > 1 ? `<p class="note">Davon ${eurP(c1)} aus Verkäufen, die noch nicht wieder angelegt sind – sie zählen hier als Guthaben im Depot weiter, damit die Kurve bei einem Verkauf nicht einbricht.</p>` : ''}
-    <p class="note">Neues Geld fließt am selben Tag mit demselben Betrag auch in den ETF. Verkaufserlöse bleiben als Guthaben im Depot; kaufst du damit wieder, ist das kein neues Geld. So siehst du, ob deine Auswahl besser war als einfach All-World. Aktiensplits sind eingerechnet.</p>`; }
+  if (DM() === 'pct') { const pS = a => { const o = []; for (let d = 0; d < N; d++) if (inv[d] > 0) o.push([start + d, Math.round((a[d] / inv[d] - 1) * 1000) / 10]); return o; };
+    const L = [VS.d && {col: A, nm: 'Dein Depot', d: pS(val), w: 2.2}, VS.e && {col: G, nm: 'All-World', d: pS(etf), w: 1.6}].filter(Boolean); if (L.length) lineChart(el, L, {strip: $('dcs'), fmt: v => v.toLocaleString('de-DE', {maximumFractionDigits: 1}) + ' %', unit: '%'}); }
+  else { const L = [VS.d && {col: A, nm: 'Dein Depot', d: toS(val), w: 2.2}, VS.e && {col: G, nm: 'All-World', d: toS(etf), w: 1.6}, VS.i && {col: Y, nm: 'Eingesetzt', d: toS(inv), w: 1.3, dash: 1}].filter(Boolean); if (L.length) lineChart(el, L, {strip: $('dcs'), hideAx: INC, priv: INC}); }
+  const it = (k, c, t) => `<span><button class="vdot${VS[k] ? ' on' : ''}" data-dvis="${k}" style="--c:${c}" aria-label="Linie ein/aus"></button>${t}</span>`;
+  $('dleg').innerHTML = it('d', A, 'Dein Depot') + it('e', G, 'Gleiches Geld in ' + esc(nm)) + (DM() === 'pct' ? '' : it('i', Y, 'Eingesetzt (neues Geld)'));
+  const vor = v1 - e1 >= 0;
+  $('dsum').innerHTML = `<div class="grid dfields"><div class="kv"><small>Depotwert</small><b>${eurP(v1)}</b>${c1 > 1 ? `<small class="mut">davon Guthaben aus Verkäufen ${eurP(c1)}</small>` : ''}</div><div class="kv"><small>Geld eingesetzt</small><b>${eurP(i1)}</b></div>
+    <div class="kv wide"><small>Rendite</small><b class="${cls(v1 - i1)}">${eurP(v1 - i1)} · ${pc1(i1 ? (v1 / i1 - 1) * 100 : null)}</b></div>
+    <div class="kv"><small>Stattdessen All-World</small><b>${eurP(e1)}</b></div><div class="kv"><small>${vor ? 'Vorsprung' : 'Rückstand'} zu All-World</small><b class="${vor ? 'up' : 'dn'}">${eurP(Math.abs(v1 - e1))} · ${pc1(e1 ? (v1 / e1 - 1) * 100 : null)}</b></div></div>
+    <p class="note">Jeder Kauf mit neuem Geld fließt am selben Tag auch in den ETF. Aktiensplits sind eingerechnet, ohne Dividenden.</p>`; }
+const dvis = () => Object.assign({d: 1, e: 1, i: 1}, (() => { try { return JSON.parse(store('dvis') || '{}'); } catch (e) { return {}; } })());
+document.addEventListener('click', e => { const b = e.target.closest('[data-dvis]'); if (!b) return; const v = dvis(); v[b.dataset.dvis] = v[b.dataset.dvis] ? 0 : 1; store('dvis', JSON.stringify(v)); render(); });
 const isoD = d => new Date(d * 864e5).toISOString().slice(0, 10);
 // ---------- Meine Transaktionen (auch verkaufte Werte), Gewinn je Verkauf nach „zuerst gekauft, zuerst verkauft“
 function txList(r){ const id = r.id, E = [];
@@ -2517,7 +2591,7 @@ document.addEventListener('click', e => { const g = s => e.target.closest(s);
   if ((b = g('[data-vmode]'))) { vmode = b.dataset.vmode; store('vmode', vmode); reopen(); return; }
   if ((b = g('[data-lt]'))) { ltSel = b.dataset.lt; store('lt', ltSel); renderLT(); return; }
   if ((b = g('[data-pk]'))) { report(+b.dataset.pk); return; }
-  if ((b = g('[data-tile]'))) { tileSel = b.dataset.tile || null; render(); window.scrollTo(0, 0); return; }
+  if ((b = g('[data-tile]'))) { tileSel = b.dataset.tile || null; if (tileSel) tab = 'mkt'; render(); window.scrollTo(0, 0); return; }
   if ((b = g('[data-st]'))) { location.hash = 'st:' + b.dataset.st; return; }
   if ((b = g('.row[data-id], tr[data-id]'))) { location.hash = 'v:' + b.dataset.id; return; } });
 window.addEventListener('hashchange', () => { const h = decodeURIComponent(location.hash.slice(1)); if (h.startsWith('st:')) openStrat(h.slice(3)); else if (h.startsWith('v:')) openVal(h.slice(2)); else if ($('ov').classList.contains('open')) closeOv(); });
@@ -2535,6 +2609,17 @@ render(); strLoad().then(() => { if (tab === 'home') render(); }); if (location.
 #lockov .lkb{display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center}#lockov .lki{width:64px;height:64px;border-radius:20px;background:rgba(52,211,153,.14);color:#34d399;display:grid;place-items:center}#lockov .lki svg{width:30px;height:30px}
 #lockov b{font-size:20px}#lockov p{margin:0;color:#8b919c;font-size:14px}#lockov button{margin-top:10px;border:0;border-radius:14px;background:#34d399;color:#05130c;font-weight:750;font-size:15px;padding:12px 26px;cursor:pointer}#lockov small{color:#fbbf24;min-height:16px}
 .navswipe{transition:transform .15s ease,opacity .15s ease}
+/* Messen überall gleich: senkrecht durchgehend, waagerecht nur bis zur Preisskala, Punkt auf der ersten sichtbaren Linie */
+.mk{position:absolute;inset:0;pointer-events:none;z-index:3}.mk i{position:absolute;display:block}.mkv{top:0;width:0;border-left:1px dashed #8b919c;opacity:.8}.mkh{height:0;border-top:1px dashed;opacity:.9}.mkd{width:7px;height:7px;border-radius:50%;margin:-3.5px 0 0 -3.5px;box-shadow:0 0 0 2px #0b0c0f}
+.vdot{width:14px;height:14px;border-radius:50%;border:2px solid var(--c);background:transparent;padding:0;margin-right:6px;vertical-align:-2px;cursor:pointer;flex:none}.vdot.on{background:var(--c)}
+/* v12: Am Handy nur noch das Auge ganz oben rechts – gewechselt wird per Wischen über die Menüleiste */
+html,body{overflow-x:hidden;max-width:100%}html{touch-action:pan-x pan-y;-webkit-text-size-adjust:100%}
+@media (max-width:999px){
+  .appsw{top:calc(4px + env(safe-area-inset-top));right:4px;padding:0;gap:0;background:none!important;border:0!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;box-shadow:none!important}
+  .appsw a{display:none!important}
+  .appsw .incg{width:32px;height:32px;margin:0;border-right:0!important;border-radius:50%!important;background:rgba(18,20,26,.72);opacity:.85}
+  .appsw .incg svg{width:17px;height:17px}
+}
 /* Banking-Ansicht am PC (Finanzen und Aktien): Menü links, Inhalt breit in Spalten */
 @media (min-width:1000px){
   html[data-app=ak] nav#nav{top:0!important;bottom:0!important;right:auto!important;width:232px;flex-direction:column;justify-content:flex-start;align-items:stretch;gap:4px;padding:88px 14px 20px!important;border-top:0!important;border-right:1px solid var(--line);background:var(--card)!important}
