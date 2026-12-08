@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 22 – 07.12.2026 19:47
-APP_VERSION = "22 (07.12.2026 19:47)"
+# Aktien-Dashboard – Version 23 – 08.12.2026 01:37
+APP_VERSION = "23 (08.12.2026 01:37)"
 import os, sys, json, time, math, re, datetime as dt
 import numpy as np
 import pandas as pd
@@ -1287,15 +1287,15 @@ def val_series(f, t, raw_unsplit, raw_split):
     good &= np.where(np.isnan(rev) | np.isnan(rev_old), True, rev >= 0.97 * rev_old)
     good &= np.where(np.isnan(li) | np.isnan(asst) | (asst <= 0), True, li / np.where(asst > 0, asst, 1) <= 0.9)
     q[known] = good[known].astype(float)
-    lo = np.full(n, np.nan); hi = np.full(n, np.nan); pct = np.full(n, np.nan)
+    lo = np.full(n, np.nan); hi = np.full(n, np.nan); md = np.full(n, np.nan); pct = np.full(n, np.nan)
     mon = (t // 30.44).astype(int); newm = np.r_[True, mon[1:] != mon[:-1]]
-    cur_lo = cur_hi = np.nan; start = None
+    cur_lo = cur_hi = cur_md = np.nan; start = None
     for j in range(n):
         if newm[j]:
             h = pe[max(0, j - 2520):j + 1]; h = h[~np.isnan(h)]          # Maßstab: die letzten 10 Jahre
             if len(h) >= 60:                        # so früh wie möglich (anfangs wenige Vergleichswerte)
-                h = np.clip(h, 0, 200); cur_lo, cur_hi = np.percentile(h, 20), np.percentile(h, 80)
-        lo[j], hi[j] = cur_lo, cur_hi
+                h = np.clip(h, 0, 200); cur_lo, cur_hi, cur_md = np.percentile(h, 20), np.percentile(h, 80), np.percentile(h, 50)
+        lo[j], hi[j], md[j] = cur_lo, cur_hi, cur_md
     # v21: Kurs-Umsatz-Verhältnis (KUV) für Firmen ohne Gewinn – Aktienzahl aus Gewinn ÷ Gewinn je Aktie
     with np.errstate(divide="ignore", invalid="ignore"):
         sh = np.where((np.abs(eps) > 1e-9) & ~np.isnan(ni) & (ni * eps > 0), ni / eps, np.nan)
@@ -1322,7 +1322,7 @@ def val_series(f, t, raw_unsplit, raw_split):
         last = pe[ok][-1]; pct_now = float((h < last).mean() * 100) if len(h) else None
     else:
         pct_now = None
-    return {"pe": pe, "eps": eps, "lo": lo, "hi": hi, "q": q, "ni": ni, "rev": rev, "rev_old": rev_old, "li": li, "assets": asst, "pct": pct_now, "px": px,
+    return {"pe": pe, "eps": eps, "lo": lo, "hi": hi, "md": md, "q": q, "ni": ni, "rev": rev, "rev_old": rev_old, "li": li, "assets": asst, "pct": pct_now, "px": px,
             "ps": ps, "rps": rps, "pslo": pslo, "pshi": pshi, "ps_pct": ps_pct}
 
 
@@ -1611,6 +1611,7 @@ class TG:
 
 
 ZNEW = []
+ZBT = {}   # v23: Rückblick alte gegen neue Kauf-Regel über alle Aktien
 
 
 ASAMPLES = ("🟢 Apple (AAPL) ist in die Kaufzone gelaufen: 150,00 € (KGV 22,5) · Qualität ok",
@@ -1628,6 +1629,8 @@ def tg_aktien(rows, strat_out):
         if kind == "b":
             tg.once(f"zb-{sym}-{today}", f"🟢 {nm} ({sym}) ist in die Kaufzone gelaufen: {px:,.2f} €".replace(",", "X").replace(".", ",").replace("X", ".")
                     + (f" (KGV {str(fs['pe']).replace('.', ',')})" if fs.get("pe") else "") + (" · Qualität ok" if fs.get("q") == 1 else " · Qualität nicht bestanden" if fs.get("q") == 0 else ""))
+        elif kind == "n":
+            tg.once(f"zn-{sym}-{today}", f"✅ {nm} ({sym}): alle 3 Kauf-Hürden erfüllt (Qualität, günstig, stabilisiert) bei {px:,.2f} €".replace(",", "X").replace(".", ",").replace("X", "."))
         else:
             tg.once(f"zs-{sym}-{today}", f"🔴 {nm} ({sym}) ist in die Verkaufszone gelaufen (teuer bewertet)" + (f", KGV {str(fs['pe']).replace('.', ',')}" if fs.get("pe") else "") + ".")
     w = next((r for r in rows if r["sym"] == "VWCE.DE"), None)
@@ -1845,6 +1848,12 @@ def main():
             if z and z[-1][0] == int(t[-1]):
                 z.append([int(t[-1]) + 182, z[-1][1], z[-1][2]])          # Zone in die Zukunft verlängert (bei gleichem Gewinn)
             dj["z"] = z
+            # v23: neue Kauf-Regel – drei Hürden, alle müssen erfüllt sein
+            eps_a = v["eps"]; fair = eps_a * v["md"] * v["conv"]
+            bz = np.where((fair > 0) & (zl > 0), np.minimum(zl, 0.7 * fair), np.nan)                     # günstig: Kaufzone UND mind. 30 % unter fairem Wert (Median-KGV der letzten 10 Jahre)
+            eps_up = np.array([bool(eps_a[j] > 0 and j >= 252 and eps_a[j - 252] == eps_a[j - 252] and eps_a[j] >= eps_a[j - 252] * 0.97) for j in range(len(c))])   # Gewinn je Aktie nicht gefallen
+            sma50 = pd.Series(c).rolling(50).mean().values
+            new_in = lambda j: bool(bz[j] > 0 and c[j] <= bz[j] and eps_up[j] and sma50[j] == sma50[j] and c[j] > sma50[j])
             pe = v["pe"][-1]; ql = v["q"][-1]
             rg = (v["rev"][-1] / v["rev_old"][-1] - 1) * 100 if v["rev_old"][-1] > 0 else None
             fs = {"pe": round(float(pe), 1) if pe > 0 else None, "pct": round(v["pct"]) if v["pct"] is not None and v["pct"] == v["pct"] else None, "src": F[sym].get("src"),
@@ -1864,7 +1873,7 @@ def main():
         # Eintritte in Kauf- und Verkaufszone mit Ergebnis nach 1 und 3 Jahren
         if sym in VS:
             ev = []; st = {}
-            for kind, zz, inside in (("b", zl, lambda j: c[j] <= zl[j]), ("s", zh, lambda j: c[j] >= zh[j])):
+            for kind, zz, inside in (("b", zl, lambda j: c[j] <= zl[j]), ("s", zh, lambda j: c[j] >= zh[j]), ("n", np.where(bz > 0, bz, 0), new_in)):
                 last_in = -999; was = False; R1 = []; R3 = []
                 for j in range(1, len(c)):
                     if not (zz[j] > 0): was = False; continue
@@ -1876,9 +1885,14 @@ def main():
                         if r3 is not None: R3.append(r3)
                     if now_in: last_in = j
                     was = now_in
+                ZBT.setdefault(kind, {"r1": [], "r3": []}); ZBT[kind]["r1"] += R1; ZBT[kind]["r3"] += R3
                 st[kind] = {"n": sum(1 for e in ev if e[1] == kind), "r1": round(float(np.mean(R1)), 1) if R1 else None, "r3": round(float(np.mean(R3)), 1) if R3 else None,
                             "h1": round(sum(1 for x in R1 if x > 0) / len(R1) * 100) if R1 else None, "n1": len(R1)}
-            dj["ev"] = sorted(ev); fs["ev"] = st
+            dj["ev"] = sorted(e for e in ev if e[1] != "n"); fs["ev"] = st
+            fs["evn"] = sorted([e for e in ev if e[1] == "n"])[-4:]; fs["evb"] = sorted([e for e in ev if e[1] == "b"])[-4:]
+            qs0 = fs.get("qs"); h_q = bool(eps_up[-1] and (qs0 is None or qs0 >= 70)) if (fs.get("qs") is not None or eps_up[-1]) else False
+            fs["hd"] = {"q": h_q, "qs": qs0, "eu": bool(eps_up[-1]), "g": bool(bz[-1] > 0 and c[-1] <= bz[-1]), "s": bool(sma50[-1] == sma50[-1] and c[-1] > sma50[-1]),
+                        "bz": sig(bz[-1]) if bz[-1] > 0 else None, "fair": sig(fair[-1]) if fair[-1] > 0 else None, "m50": sig(sma50[-1]) if sma50[-1] == sma50[-1] else None}
             for e in ev:
                 if e[0] == int(t[-1]):
                     ZNEW.append((m["n"], sym, e[1], c[-1], fs))
@@ -1900,8 +1914,13 @@ def main():
             elif fs["q"] == 0: sc -= 1; why.append("Qualitäts-Check nicht bestanden")
             elif fs["q"] == 1: why.append("Qualitäts-Check bestanden")
             sg = "kaufen" if sc >= 2 else "verkaufen" if sc <= -2 else "halten"
-            if sg == "kaufen" and qs is not None and qs < 50:
-                sg = "halten"; why.append("Kauf erst ab Qualitäts-Note 50 – billig kann auch heißen, dass die Firma Probleme hat")
+            hd = fs.get("hd")
+            if hd:                                                   # v23: Kaufen nur, wenn alle drei Hürden erfüllt sind
+                n3 = int(hd["q"]) + int(hd["g"]) + int(hd["s"])
+                if n3 == 3: sg = "kaufen"; why.insert(0, "alle 3 Kauf-Hürden erfüllt: Qualität, günstig, stabilisiert")
+                else:
+                    if sg == "kaufen": sg = "halten"
+                    why.append(f"Kauf-Hürden {n3} von 3 – noch nicht kaufen")
             mm = fs.get("m") or {}
             if qs is not None and qs >= 75 and mm.get("peg") and mm["peg"] <= 1.5 and not (fs["hi"] and c[-1] >= fs["hi"]):
                 why.append(f"Variante „fair bewertet + Top-Qualität“: PEG {str(mm['peg']).replace('.', ',')} – wird noch ehrlich getestet")
@@ -1957,6 +1976,8 @@ def main():
     names = {k: meta[k]["n"] for k in meta}
     payload = {"v": APP_VERSION, "updated": now.isoformat(timespec="seconds"), "rows": rows, "strats": STRATS, "pstrats": PSTRATS, "prules": PRULES, "names": names,
                "rf": rf, "rfsrc": rf_src, "infl": infl, "inflsrc": infl_src, "bmsrc": " → ".join(src), "repo": os.environ.get("GITHUB_REPOSITORY", ""),
+               "zbt": {k: {"n": len(v["r1"]), "r1": round(float(np.mean(v["r1"])), 1) if v["r1"] else None, "h1": round(sum(1 for x in v["r1"] if x > 0) / len(v["r1"]) * 100) if v["r1"] else None,
+                           "r3": round(float(np.mean(v["r3"])), 1) if v["r3"] else None, "n3": len(v["r3"])} for k, v in ZBT.items()},
                "ltrank": [k for k in LTR if k not in ARCH] + [k for k in LTR if k in ARCH], "ltscore": LTS, "arch": sorted(ARCH), "wish": winfo, "log": [x for x in LOG if ": ok (" not in x and "fertig" not in x][:500], "lt": ltsum, "sectn": SECT_N, "nval": len(VS), "secs": round(time.time() - t0), "tax": {"rate": RATE, "free": FREE, "fee": FEE},
                "sum": {k: {pk: {kk: vv for kk, vv in o.items() if kk not in ("c", "tl")} for pk, o in r.items()} for k, r in strat_out.items()}}
     html = HTML.replace("__DATA__", json.dumps(payload, separators=(",", ":"), ensure_ascii=False, default=jdef)).replace("__VER__", APP_VERSION)
@@ -2417,11 +2438,26 @@ function fundHtml(r){ const f = r.f; if (!f) return `<div class="card note">Für
     ${f.kuv ? `<p class="note">Kaufzone = Kurs, bei dem das KUV (Kurs ÷ Umsatz je Aktie) so niedrig ist wie in den günstigsten 20 % der letzten 10 Jahre${f.pslo ? ' (KUV ' + f.pslo.toLocaleString('de-DE') + ')' : ''}; teuer = teuerste 20 %${f.pshi ? ' (KUV ' + f.pshi.toLocaleString('de-DE') + ')' : ''}. Ein bereinigter Gewinn steht in den kostenlosen Quellen nicht zur Verfügung.</p>` : ''}
     <p class="note"${f.kuv ? ' style="display:none"' : ''}>Kaufzone = Kurs, bei dem das KGV (Kurs ÷ Gewinn der letzten 12 Monate) so niedrig ist wie in den günstigsten 20 % der letzten 10 Jahre${f.pelo ? ' (KGV ' + f.pelo.toLocaleString('de-DE') + ')' : ''}; teuer = teuerste 20 %${f.pehi ? ' (KGV ' + f.pehi.toLocaleString('de-DE') + ')' : ''}. Die Zone wandert mit dem Gewinn: Sinkt der Gewinn, rutscht sie nach unten.</p>
     ${f.ev ? `<div class="tw"><table><tr><th>Eintritt in …</th><th class="v">Anzahl</th><th class="v">Ø nach 1 J.</th><th class="v">davon im Plus</th><th class="v">Ø nach 3 J.</th></tr>${[['b', 'Kaufzone'], ['s', 'Verkaufszone']].map(([k, l]) => { const x = f.ev[k] || {}; return `<tr><td>${l}</td><td class="v">${x.n ?? 0}</td><td class="v ${cls(x.r1)}">${x.r1 == null ? '–' : pc1(x.r1)}</td><td class="v">${x.h1 == null ? '–' : x.h1 + ' %'}</td><td class="v ${cls(x.r3)}">${x.r3 == null ? '–' : pc1(x.r3)}</td></tr>`; }).join('')}</table></div><p class="note">Im Chart markiert (▲ Kaufzone, ▼ Verkaufszone) mit dem Kursergebnis ein Jahr später. Die ersten Monate einer Zone beruhen auf wenigen Vergleichswerten.</p>` : ''}</div>
+    ${hurdHtml(f, r)}
     <h2>Qualitäts-Check</h2><div class="card"><div class="ql"><span>Gewinn der letzten 12 Monate positiv</span>${ok(f.ni == null ? null : f.ni > 0)}</div>
       <div class="ql"><span>Umsatz nicht geschrumpft${f.rg != null ? ` <small class="mut">(${pc1(f.rg)} zum Vorjahr)</small>` : ''}</span>${ok(f.rg == null ? null : f.rg >= -3)}</div>
       <div class="ql"><span>Schulden höchstens 90 % der Bilanz${f.de != null ? ` <small class="mut">(${f.de} %)</small>` : ''}</span>${ok(f.de == null ? null : f.de <= 90)}</div>
       <div class="ql"><span>Gewinn je Aktie (12 Monate)</span><b>${f.eps == null ? '–' : f.eps.toLocaleString('de-DE', {maximumFractionDigits: 2}) + ' ' + esc(cur)}</b></div><div class="ql"><span>Gewinn (12 Monate)</span><b>${big(f.ni)} ${esc(cur)}</b></div>
       <p class="note">Gesamt: ${f.q == null ? 'unbekannt' : f.q ? '<b class="up">bestanden</b>' : '<b class="dn">nicht bestanden</b>'}. Banken und Versicherungen haben naturgemäß hohe Verbindlichkeiten.</p></div>` + kennHtml(f, cur, big); }
+// v23: Kauf-Hürden – alle drei müssen erfüllt sein, sonst kein „Kaufen“; dazu der Rückblick alte gegen neue Regel
+function hurdHtml(f, r){ const h = f.hd; if (!h) return ''; const ok2 = b => b ? '<b class="up">✓</b>' : '<b class="dn">✗</b>', n3 = +h.q + +h.g + +h.s;
+  const evl = (L, lab) => L && L.length ? L.map(e => `<div class="ql"><span>${lab} ${dstr(e[0])} <small class="mut">bei ${eur(e[2])}</small></span><b class="${cls(e[3])}">${e[3] == null ? '<span class="mut">noch offen</span>' : pc1(e[3]) + ' <small class="mut">nach 1 J.</small>'}</b></div>`).join('') : `<p class="note" style="margin:4px 0">${lab}: in der Datenhistorie kein Signal.</p>`;
+  const A = f.ev && f.ev.b, N = f.ev && f.ev.n;
+  return `<h2>Kauf-Hürden</h2><div class="card"><div class="ctl"><b class="${n3 === 3 ? 'up' : ''}" style="font-size:18px">${n3 === 3 ? 'bestanden – 3 von 3' : n3 + ' von 3 – noch nicht kaufen'}</b></div>
+    <div class="ql"><span>1. Qualität: Note mindestens 70 und Gewinn je Aktie nicht gefallen <small class="mut">(Note ${h.qs ?? '–'}, Gewinn ${h.eu ? 'stabil/steigend' : 'gefallen oder Verlust'})</small></span>${ok2(h.q)}</div>
+    <div class="ql"><span>2. Günstig: in der Kaufzone und mind. 30 % unter dem fairen Wert <small class="mut">(fair ${h.fair ? eur(h.fair) : '–'}, kaufen unter ${h.bz ? eur(h.bz) : '–'})</small></span>${ok2(h.g)}</div>
+    <div class="ql"><span>3. Stabilisiert: Kurs wieder über der 50-Tage-Linie <small class="mut">(${h.m50 ? eur(h.m50) : '–'})</small></span>${ok2(h.s)}</div>
+    <p class="note">Fairer Wert = Gewinn je Aktie × das mittlere KGV der letzten 10 Jahre. Die Hürden sollen verhindern, zu früh in ein fallendes Messer zu greifen – den Tiefpunkt trifft keine Regel.</p>
+    <h3 style="font-size:14px;margin:14px 0 4px">Rückblick dieser Aktie</h3>
+    ${A || N ? `<div class="tw"><table><tr><th>Regel</th><th class="v">Signale</th><th class="v">Ø nach 1 J.</th><th class="v">davon im Plus</th><th class="v">Ø nach 3 J.</th></tr>${[[A, 'alt: Kaufzone'], [N, 'neu: 3 Hürden']].map(([x, l]) => { x = x || {}; return `<tr><td>${l}</td><td class="v">${x.n ?? 0}</td><td class="v ${cls(x.r1)}">${x.r1 == null ? '–' : pc1(x.r1)}</td><td class="v">${x.h1 == null ? '–' : x.h1 + ' %'}</td><td class="v ${cls(x.r3)}">${x.r3 == null ? '–' : pc1(x.r3)}</td></tr>`; }).join('')}</table></div>` : ''}
+    ${evl(f.evb, 'alt:')}${evl(f.evn, 'neu:')}
+    ${D.zbt && D.zbt.b && D.zbt.n ? `<p class="note"><b>Über alle Aktien:</b> alte Regel ${D.zbt.b.n} Signale, Ø ${pc1(D.zbt.b.r1)} nach 1 Jahr (${D.zbt.b.h1 ?? '–'} % im Plus) · neue Regel ${D.zbt.n.n} Signale, Ø ${pc1(D.zbt.n.r1)} (${D.zbt.n.h1 ?? '–'} % im Plus). Die Liste enthält vor allem heute große Firmen – das schönt beide Regeln etwas.</p>` : ''}
+    <p class="note">Ehrlich: Das ist nur diese eine Aktie und beruht auf Gewinnen, wie sie heute in den Daten stehen. Qualitäts-Note gibt es nur für heute – im Rückblick prüft Hürde 1 nur, ob der Gewinn je Aktie nicht gefallen ist.</p></div>`; }
 // v22: Fundamental-Kennzahlen und Qualitäts-Note
 function kennHtml(f, cur, big){ const m = f.m; if (!m) return ''; const P = f.qp || {}, q = f.qs;
   const v = (x, u, d) => x == null ? '<span class="mut">–</span>' : x.toLocaleString('de-DE', {maximumFractionDigits: d ?? 1}) + (u || ''), cl = (x, good, bad) => x == null ? '' : x >= good ? 'up' : x <= bad ? 'dn' : '';
@@ -2707,6 +2743,15 @@ render(); strLoad().then(() => { if (tab === 'home') render(); }); if (location.
 #lockov .lkb{display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center}#lockov .lki{width:64px;height:64px;border-radius:20px;background:rgba(52,211,153,.14);color:#34d399;display:grid;place-items:center}#lockov .lki svg{width:30px;height:30px}
 #lockov b{font-size:20px}#lockov p{margin:0;color:#8b919c;font-size:14px}#lockov button{margin-top:10px;border:0;border-radius:14px;background:#34d399;color:#05130c;font-weight:750;font-size:15px;padding:12px 26px;cursor:pointer}#lockov small{color:#fbbf24;min-height:16px}
 .navswipe{transition:transform .15s ease,opacity .15s ease}
+/* v15/v23/v95: Am PC sitzt der Bereichs-Wechsler oben in der linken Menüspalte, das Auge unten – nichts liegt mehr über dem Inhalt */
+@media (min-width:1000px){
+  .appsw{position:fixed!important;top:66px!important;left:14px!important;right:auto!important;width:204px;justify-content:space-between;padding:4px!important;background:var(--card2,#1c1f26)!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;box-shadow:none!important;z-index:40!important}
+  .appsw a{flex:1}
+  header .brand small,header .brand .ver,.navbrand .hver{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:150px}
+  .appsw .incg{position:fixed!important;left:14px;bottom:16px;width:auto!important;height:38px;padding:0 14px!important;border-radius:12px!important;border:1px solid var(--line)!important;background:var(--card2,#1c1f26)!important;gap:8px;display:flex;align-items:center}
+  .appsw .incg::after{content:'Beträge ausblenden';font-size:13px;font-weight:600;color:var(--mut,#8b919c)}
+  html.incog .appsw .incg::after{content:'Beträge einblenden'}
+}
 /* Messen überall gleich: senkrecht durchgehend, waagerecht nur bis zur Preisskala, Punkt auf der ersten sichtbaren Linie */
 .mk{position:absolute;inset:0;pointer-events:none;z-index:3}.mk i{position:absolute;display:block}.mkv{top:0;width:0;border-left:1px dashed #8b919c;opacity:.8}.mkh{height:0;border-top:1px dashed;opacity:.9}.mkd{width:7px;height:7px;border-radius:50%;margin:-3.5px 0 0 -3.5px;box-shadow:0 0 0 2px #0b0c0f}
 .vdot{width:14px;height:14px;border-radius:50%;border:2px solid var(--c);background:transparent;padding:0;margin-right:6px;vertical-align:-2px;cursor:pointer;flex:none}.vdot.on{background:var(--c)}
@@ -2720,17 +2765,17 @@ html,body{overflow-x:hidden;max-width:100%}html{touch-action:pan-x pan-y;-webkit
 }
 /* Banking-Ansicht am PC (Finanzen und Aktien): Menü links, Inhalt breit in Spalten */
 @media (min-width:1000px){
-  html[data-app=ak] nav#nav{top:0!important;bottom:0!important;right:auto!important;width:232px;flex-direction:column;justify-content:flex-start;align-items:stretch;gap:4px;padding:88px 14px 20px!important;border-top:0!important;border-right:1px solid var(--line);background:var(--card)!important}
-  html[data-app=ak] nav#nav button{flex:none!important;flex-direction:row;justify-content:flex-start;gap:12px;font-size:14px!important;padding:11px 14px!important;border-radius:12px;width:100%}
-  html[data-app=ak] nav#nav button svg{width:20px;height:20px}
-  html[data-app=ak] nav#nav button.on{background:var(--acc2);color:var(--acc)}
-  html[data-app=ak] header{position:fixed!important;top:0;left:0;width:232px;z-index:12;background:transparent!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
-  html[data-app=ak] header .hrow{max-width:none!important;margin:0!important;padding:20px 18px!important}
-  html[data-app=ak] body>.wrap{max-width:1320px!important;margin:0 0 0 232px!important;padding:56px 40px 60px!important}
+  html:is([data-app=ak],[data-app=hub]) nav#nav{top:0!important;bottom:0!important;right:auto!important;width:232px;flex-direction:column;justify-content:flex-start;align-items:stretch;gap:4px;padding:128px 14px 70px!important;border-top:0!important;border-right:1px solid var(--line);background:var(--card)!important}
+  html:is([data-app=ak],[data-app=hub]) nav#nav button{flex:none!important;flex-direction:row;justify-content:flex-start;gap:12px;font-size:14px!important;padding:11px 14px!important;border-radius:12px;width:100%}
+  html:is([data-app=ak],[data-app=hub]) nav#nav button svg{width:20px;height:20px}
+  html:is([data-app=ak],[data-app=hub]) nav#nav button.on{background:var(--acc2);color:var(--acc)}
+  html:is([data-app=ak],[data-app=hub]) header{position:fixed!important;top:0;left:0;width:232px;z-index:12;background:transparent!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
+  html:is([data-app=ak],[data-app=hub]) header .hrow{max-width:none!important;margin:0!important;padding:20px 18px!important}
+  html:is([data-app=ak],[data-app=hub]) body>.wrap{max-width:1320px!important;margin:0 0 0 232px!important;padding:56px 40px 60px!important}
   .dgrid{display:grid;grid-template-columns:1fr 1fr;gap:0 26px;align-items:start}
   .dblk{min-width:0}.dblk.wide{grid-column:1/-1}.dblk>h2:first-child{margin-top:20px}
-  html[data-app=ak] .ov{left:232px!important}
-  html[data-app=hub] .chart,html[data-app=ak] .chart{min-height:300px}
+  html:is([data-app=ak],[data-app=hub]) .ov{left:232px!important}
+  html[data-app=hub] .chart,html:is([data-app=ak],[data-app=hub]) .chart{min-height:300px}
 }
 </style>
 <div class="appsw" id="appsw" role="navigation" aria-label="Bereich wechseln">
