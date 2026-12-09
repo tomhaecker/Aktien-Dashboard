@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 23 – 08.12.2026 01:37
-APP_VERSION = "23 (08.12.2026 01:37)"
+# Aktien-Dashboard – Version 24 – 09.12.2026 14:15
+APP_VERSION = "24 (09.12.2026 14:15)"
 import os, sys, json, time, math, re, datetime as dt
 import numpy as np
 import pandas as pd
@@ -2061,7 +2061,7 @@ P.removeItem=function(k){if(this===LS&&isV(k)){if(!unl)return;r.call(SS,'d:'+k);
 .meas .mko{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;font-weight:600}.meas .mko i{width:8px;height:8px;border-radius:50%;display:inline-block}
 .qpb{display:grid;grid-template-columns:1fr 90px 46px;align-items:center;gap:10px;margin-top:8px;font-size:13px}.qpb i{height:7px;border-radius:4px;background:var(--line);overflow:hidden}.qpb i em{display:block;height:100%;background:var(--acc)}.qpb b{text-align:right}
 .mcards{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}.mcard{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:11px 12px;display:flex;flex-direction:column;gap:2px;cursor:pointer;min-width:0}
-.mcard b{font-size:17px}.mcard span{font-size:12.5px;font-weight:700}.mcard .mtag{align-self:flex-start;margin-top:5px;font-size:10.5px;font-weight:800;padding:2px 8px;border-radius:999px;background:var(--line)}.mcard .mtag.up{background:color-mix(in srgb,var(--up) 18%,transparent);color:var(--up)}.mcard .mtag.dn{background:color-mix(in srgb,var(--dn) 18%,transparent);color:var(--dn)}
+.mct{display:flex;justify-content:space-between;gap:8px;align-items:stretch}.mct>div{display:flex;flex-direction:column;gap:2px;min-width:0}.msp{width:46%;max-width:180px;height:56px;flex:none;align-self:center}.mcard b{font-size:17px}.mcard span{font-size:12.5px;font-weight:700}.mcard .mtag{align-self:flex-start;margin-top:5px;font-size:10.5px;font-weight:800;padding:2px 8px;border-radius:999px;background:var(--line)}.mcard .mtag.up{background:color-mix(in srgb,var(--up) 18%,transparent);color:var(--up)}.mcard .mtag.dn{background:color-mix(in srgb,var(--dn) 18%,transparent);color:var(--dn)}
 @media (min-width:1000px){.mcards{grid-template-columns:repeat(3,1fr)}}
 </style><meta name="theme-color" content="#0b0c0f">
 <link rel="manifest" href="/manifest.webmanifest"><link rel="icon" type="image/png" sizes="192x192" href="icon-192.png"><link rel="apple-touch-icon" href="icon-192.png">
@@ -2147,6 +2147,14 @@ nav#nav button{font-size:10.5px;padding:3px 4px;flex:1;min-width:0}nav#nav butto
 .atab td{padding:9px 6px;border-bottom:1px solid var(--line);text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.atab td.c-n{text-align:left;white-space:normal}.atab tr[data-id]{cursor:pointer}.atab tr[data-id]:hover td{background:color-mix(in srgb,var(--card2) 60%,transparent)}
 .acn{display:flex;align-items:center;gap:10px}.acn b{display:block;font-size:14px}.acn small{color:var(--mut);font-size:11.5px}.alg{flex:none;width:32px;height:32px;border-radius:10px;display:grid;place-items:center;font-size:12px;font-weight:800}
 @media (max-width:699px){.atab .c-q,.atab .c-a{display:none}.atab td,.atab th{padding:8px 4px}}
+.pstrip{position:absolute;top:0;right:0;width:58px;bottom:26px;z-index:5;cursor:ns-resize;border-left:1px dashed transparent;touch-action:none}.pstrip:hover{background:color-mix(in srgb,var(--card2) 50%,transparent);border-left-color:var(--line)}.pstrip.on{border-left-color:var(--acc)}
+/* v24: Depot wie bei Krypto – Beschriftungen, Block je Anbieter, gleiche Spaltenbreiten, „Verkauft“ einklappbar */
+.dvl{display:flex;gap:28px;flex-wrap:wrap;align-items:flex-end}.dvl .big{font-size:30px;font-weight:800}.dvl small.mut{font-size:11.5px}
+.aph{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:6px}.aph>b{display:flex;align-items:center;gap:8px;font-size:15px}.apl{width:26px;height:26px;border-radius:8px;display:grid;place-items:center;color:#0b0c0f;font-weight:800;font-size:13px}
+.aph .dhv{display:flex;gap:18px;text-align:right}.aph .dhv>span{display:flex;flex-direction:column;align-items:flex-end}.aph .dhv small{font-size:11px}
+.atab{table-layout:fixed}.atab th.c-n{width:30%}.atab th.c-q{width:9%}.atab th.c-a{width:12%}.atab th.c-v{width:15%}.atab th.c-g{width:13%}.atab th.c-gp{width:11%}.atab th.c-k{width:10%}.atab th{white-space:normal;line-height:1.2}.atab td.c-n{overflow:hidden}
+@media (max-width:699px){.atab th.c-n{width:34%}.atab th.c-v{width:22%}.atab th.c-g{width:18%}.atab th.c-gp{width:14%}.atab th.c-k{width:12%}.dvl .big{font-size:24px}}
+details.sold>summary{cursor:pointer;list-style:none;display:flex;justify-content:space-between;align-items:center}details.sold>summary::-webkit-details-marker{display:none}details.sold>summary b:first-child::before{content:'▸ ';color:var(--mut)}details.sold[open]>summary b:first-child::before{content:'▾ '}details.sold[open]>summary{margin-bottom:8px}
 .sugd{position:fixed;inset:0;z-index:95;background:rgba(0,0,0,.55);display:grid;place-items:center;padding:16px}.sugc{max-width:420px;width:100%}.sugc .pform{display:grid;grid-template-columns:1fr 1fr;gap:8px}.sugc label{display:flex;flex-direction:column;font-size:12px;color:var(--mut);gap:4px}.sugc input{width:100%;padding:9px;border-radius:10px;border:1px solid var(--line2);background:var(--card2);color:var(--txt)}.toast{bottom:100px}
 .brand .bi{width:36px;height:36px;border-radius:11px;background:var(--acc2);color:var(--acc);display:grid;place-items:center}.brand .bi svg{width:21px;height:21px}
 .dleg{display:flex;flex-wrap:wrap;gap:12px;font-size:12.5px;margin-top:8px}.dleg i{display:inline-block;width:10px;height:3px;border-radius:3px;margin-right:5px;vertical-align:middle}
@@ -2229,12 +2237,24 @@ function balHtml(k){ if (k === 'allw') return ''; const B = balOf(k); if (!B) re
     ${B.Y.length ? `<div class="ybars">${B.Y.map(([y, d]) => `<div class="yb" title="${y}: ${d >= 0 ? '+' : '−'}${Math.abs(d).toFixed(1).replace('.', ',')} %-Pkt."><span class="${d >= 0 ? 'p' : 'n'}" style="height:${Math.max(2, Math.abs(d) / mx * 46)}px"></span><small>${String(y).slice(2)}</small></div>`).join('')}</div><p class="note">Balken je Kalenderjahr: grün = besser als All-World, rot = schlechter. Ab ${dstr(aDay())}, nach Steuern.</p>` : ''}</div>`; }
 // v22: Übersicht oben – die wichtigsten Märkte mit Kurs, Tagesveränderung und Einschätzung
 const HCARDS = [['VWCE_DE', 'All-World'], ['SXR8_DE', 'S&P 500'], ['SXRV_DE', 'Nasdaq 100'], ['EXS1_DE', 'DAX'], ['2800_HK', 'Hang Seng'], ['XCS6_DE', 'MSCI China']];
+// v24: kleine Charts in den Index-Kacheln, Zeitraum oben umschaltbar
+const MPERS = [['1T', '1T'], ['1W', '1W'], ['1M', '1M'], ['1J', '1J'], ['5J', '5J']], MPER = () => store('mper') || '1J', MPD = {'1T': 5, '1W': 7, '1M': 30, '1J': 365, '5J': 1826};
+async function mcFill(){ const P = MPER(), days = MPD[P] || 365; for (const el of document.querySelectorAll('[data-msp]')) { const id = el.dataset.msp, j = await pxOf(id); if (!j || !j.t || !j.t.length) continue;
+    const end = j.t[j.t.length - 1], from = end - days; let i0 = j.t.findIndex(x => x >= from); if (i0 < 0) i0 = 0; const c = j.c.slice(Math.max(0, i0 - (P === '1T' ? 0 : 1))).filter(v => v > 0); if (c.length < 2) continue;
+    const r = D.rows.find(x => x.id === id), lo = Math.min(...c), hi = Math.max(...c), chg = P === '1T' && r ? r.ch : (c[c.length - 1] / c[0] - 1) * 100, col = getComputedStyle(document.documentElement).getPropertyValue(chg >= 0 ? '--up' : '--dn').trim();
+    const pts = c.map((v, k) => `${(k / (c.length - 1) * 100).toFixed(2)},${(38 - (hi > lo ? (v - lo) / (hi - lo) : 0.5) * 36).toFixed(2)}`).join(' ');
+    el.innerHTML = `<polyline points="${pts}" fill="none" stroke="${col}" stroke-width="1.6" vector-effect="non-scaling-stroke" stroke-linejoin="round"/>`;
+    const pe = document.querySelector(`[data-mpc="${id}"]`); if (pe) { pe.textContent = pc1(chg) + (P === '1T' ? ' heute' : ' · ' + P); pe.className = cls(chg); } } }
+document.addEventListener('click', e => { const b = e.target.closest('[data-mper]'); if (!b) return; store('mper', b.dataset.mper); document.querySelectorAll('#mperseg button').forEach(x => x.classList.toggle('on', x === b)); mcFill(); });
 function mcardsHtml(){ const L = HCARDS.map(([id, nm]) => [D.rows.find(r => r.id === id) || (id === 'VWCE_DE' ? D.rows.find(r => r.id === 'IUSQ_DE') : null), nm]).filter(x => x[0]); if (!L.length) return '';
   const SN = {kaufen: ['Kaufen', 'up'], halten: ['Halten', ''], verkaufen: ['Verkaufen', 'dn']};
-  return `<div class="mcards">${L.map(([r, nm]) => { const sg = r.sig && SN[r.sig.a]; return `<div class="mcard" data-id="${r.id}"><small class="mut">${esc(nm)}</small><b>${eur(r.p)}</b><span class="${cls(r.ch)}">${pc1(r.ch)}</span>${sg ? `<span class="mtag ${sg[1]}">${sg[0]}</span>` : ''}</div>`; }).join('')}</div>
-    <p class="note" style="margin-top:6px">Einschätzung je Index nach der Crash-Schutz-Regel (10-Monats-Linie). Kurse der ETFs in Euro.</p>`; }
+  setTimeout(mcFill, 0); const P = MPER();
+  return `<div class="ctl" style="margin-top:14px"><span class="seg" id="mperseg">${MPERS.map(([k, l]) => `<button data-mper="${k}" class="${P === k ? 'on' : ''}">${l}</button>`).join('')}</span></div>
+    <div class="mcards">${L.map(([r, nm]) => { const sg = r.sig && SN[r.sig.a]; return `<div class="mcard" data-id="${r.id}"><div class="mct"><div><small class="mut">${esc(nm)}</small><b>${eur(r.p)}</b><span class="${cls(r.ch)}" data-mpc="${r.id}">${P === '1T' ? pc1(r.ch) : '…'}</span>${sg ? `<span class="mtag ${sg[1]}">${sg[0]}</span>` : ''}</div><svg class="msp" data-msp="${r.id}" viewBox="0 0 100 40" preserveAspectRatio="none"></svg></div></div>`; }).join('')}</div>
+    <p class="note" style="margin-top:6px">Einschätzung je Index nach der Crash-Schutz-Regel (10-Monats-Linie). Kurse der ETFs in Euro. Antippen öffnet den ETF.</p>`; }
 function homeHtml(){ const zoneN = D.rows.filter(r => r.art === 'A' && inZone(r)).length;
-  return `${mcardsHtml()}${homeDepLine()}
+  setTimeout(() => { const q = $('hq'); if (q) q.oninput = e => { const v = e.target.value.trim().toLowerCase(), L = v ? D.rows.filter(r => [r.n, r.isin, r.wkn, r.sym].some(x => String(x || '').toLowerCase().includes(v))).slice(0, 10) : []; $('hqr').innerHTML = v ? (L.length ? `<div class="card" style="padding:4px 12px">${L.map(rowHtml).join('')}</div>` : '<p class="note">Nichts gefunden.</p>') : ''; }; }, 0);
+  return `<input class="search" id="hq" type="search" placeholder="Aktie oder ETF suchen: Name, ISIN, WKN oder Kürzel" autocomplete="off" style="margin-top:12px"><div id="hqr"></div>${mcardsHtml()}${homeDepLine()}
     ${favHtml()}
     <h2>Marktlage</h2>${mktList()}
     <p class="note">${zoneN ? `${zoneN} Aktien sind gerade in ihrer Kaufzone. ` : ''}Die Strategien und ihr Vergleich stehen unter „Strategien“.</p>`; }
@@ -2262,7 +2282,7 @@ function stratListHtml(){ if (!STR) { strLoad().then(() => { if (tab === 'strat'
     <details class="card"><summary>Rangliste: alle Strategien im Detail (${R.length})</summary>${R.map((r, i) => card(r, i, i === 0 ? '<span class="tag">Langfristig vorn</span>' : '')).join('')}</details>
     ${A.length ? `<details class="card"><summary>Archiv: Einzelaktien-Strategien (geschönt, ${A.length})</summary><p class="note">Diese Strategien wählen aus den heute größten Firmen. Firmen, die früher groß waren und abgestürzt sind, fehlen – dadurch sehen sie besser aus, als sie damals gewesen wären. Ein ehrlicher Test mit den damaligen Index-Mitgliedern folgt.</p>${A.map(r => card(r, null, '<span class="tag l">geschönt</span>')).join('')}</details>` : ''}` + ltHtml(); }
 // ---------- Charts
-const HINT = () => DESK ? '◂ Leiste ziehen = verschieben · Mausrad = zoomen · im Chart klicken und ziehen = messen ▸' : '◂ ziehen = verschieben · zwei Finger = zoomen ▸';
+const HINT = () => DESK ? '◂ Leisten unten und rechts: ziehen = verschieben · Mausrad = zoomen · im Chart klicken = Wert, ziehen = messen ▸' : '◂ ziehen = verschieben · zwei Finger = zoomen · im Chart: ein Finger = Wert, zwei = messen ▸';
 function clearCharts(){ charts.forEach(c => { try { c.remove(); } catch (e) {} }); charts = []; }
 const eurAx = v => (Math.abs(v) >= 1000 ? Math.round(v).toLocaleString('de-DE') : v.toLocaleString('de-DE', {maximumFractionDigits: 2})) + ' €';
 function chartOpts(){ const cs = getComputedStyle(document.documentElement); return {autoSize: true, layout: {background: {type: 'solid', color: 'transparent'}, textColor: cs.getPropertyValue('--mut').trim(), fontFamily: 'Inter, sans-serif', fontSize: 11},
@@ -2275,7 +2295,22 @@ function lineChart(el, series, opts){ const L = window.LightweightCharts; if (!L
     const x = i === 0 && s.area !== false ? ch.addAreaSeries(Object.assign(o, {lineColor: s.col, topColor: s.col + '33', bottomColor: s.col + '00'})) : ch.addLineSeries(Object.assign(o, {color: s.col, lineStyle: s.dash ? 2 : 0}));
     x.setData(s.d.map(([d, v]) => ({time: d * 86400, value: v}))); s._s = x; if (i === 0) ch._main = x; });
   if (opts && opts.fmt) ch.applyOptions({localization: {locale: 'de-DE', priceFormatter: opts.fmt}}); if (opts && opts.hideAx) ch.applyOptions({rightPriceScale: {visible: false}});
-  ch.timeScale().fitContent(); charts.push(ch); if (series[0] && !opts?.noMeasure) attachMeasure(el, ch, series[0].d, ch._main, opts && opts.unit, opts && opts.priv, series); attachStrip(opts && opts.strip, ch); return ch; }
+  ch.timeScale().fitContent(); charts.push(ch); attachPStrip(el, ch, series); if (series[0] && !opts?.noMeasure) attachMeasure(el, ch, series[0].d, ch._main, opts && opts.unit, opts && opts.priv, series); attachStrip(opts && opts.strip, ch); return ch; }
+// v24: Preisleiste rechts (über der Preisskala): ziehen = hoch/runter verschieben, Mausrad oder zwei Finger = Preise zoomen, Doppelklick/-tipp = wieder automatisch
+function attachPStrip(el, ch, series){ if (!el || !ch) return; const st = document.createElement('div'); st.className = 'pstrip'; st.title = 'Preisachse: ziehen = verschieben · Mausrad = zoomen · Doppelklick = automatisch'; el.appendChild(st);
+  const S = () => (series || []).map(x => x._s).filter(Boolean), main = ch._main; let R = null;
+  const cur = () => { if (R) return R; const H = el.clientHeight - 26; const a = main.coordinateToPrice(4), b = main.coordinateToPrice(H - 4); return a != null && b != null ? {lo: Math.min(a, b), hi: Math.max(a, b)} : null; };
+  const set = r => { R = r; S().forEach(x => x.applyOptions({autoscaleInfoProvider: () => ({priceRange: {minValue: R.lo, maxValue: R.hi}})})); st.classList.add('on'); };
+  const reset = () => { R = null; S().forEach(x => x.applyOptions({autoscaleInfoProvider: o => o()})); st.classList.remove('on'); };
+  const H = () => Math.max(50, el.clientHeight - 26), pan = (r, dy) => { const sh = dy / H() * (r.hi - r.lo); set({lo: r.lo + sh, hi: r.hi + sh}); }, zoom = (r, f) => { const m = (r.lo + r.hi) / 2, h = (r.hi - r.lo) / 2 * f; set({lo: m - h, hi: m + h}); };
+  let g = null; st.addEventListener('mousedown', e => { e.preventDefault(); e.stopPropagation(); const r = cur(); if (r) g = {y: e.clientY, r}; });
+  window.addEventListener('mousemove', e => { if (g) pan(g.r, e.clientY - g.y); }); window.addEventListener('mouseup', () => { g = null; });
+  st.addEventListener('wheel', e => { e.preventDefault(); e.stopPropagation(); const r = cur(); if (r) zoom(r, e.deltaY > 0 ? 1.12 : 0.89); }, {passive: false});
+  st.addEventListener('dblclick', e => { e.stopPropagation(); reset(); });
+  let tg = null, lastTap = 0; st.addEventListener('touchstart', e => { e.preventDefault(); e.stopPropagation(); const r = cur(); if (!r) return; const now = Date.now(); if (e.touches.length === 1 && now - lastTap < 300) { reset(); tg = null; return; } lastTap = now;
+    tg = {r, y: e.touches[0].clientY, d: e.touches.length > 1 ? Math.abs(e.touches[0].clientY - e.touches[1].clientY) : null}; }, {passive: false});
+  st.addEventListener('touchmove', e => { if (!tg) return; e.preventDefault(); e.stopPropagation(); if (e.touches.length > 1 && tg.d) zoom(tg.r, tg.d / (Math.abs(e.touches[0].clientY - e.touches[1].clientY) || 1)); else pan(tg.r, e.touches[0].clientY - tg.y); }, {passive: false});
+  st.addEventListener('touchend', e => { e.stopPropagation(); if (!e.touches.length) tg = null; }); }
 // Zeitleiste unter dem Chart: ein Finger = verschieben, zwei Finger = zoomen
 function attachStrip(st, ch){ if (!st || !ch) return; let g = null; const ts = ch.timeScale();
   const W = () => st.getBoundingClientRect().width || 300;
@@ -2312,9 +2347,9 @@ function attachMeasure(el, ch, data, main, UNIT, PRIV, ALL){ if (!data || data.l
   el.addEventListener('touchstart', e => { e.preventDefault(); if (e.touches.length >= 2) two(e.touches[0].clientX, e.touches[1].clientX); else one(e.touches[0].clientX); }, {passive: false});
   el.addEventListener('touchmove', e => { e.preventDefault(); if (e.touches.length >= 2) two(e.touches[0].clientX, e.touches[1].clientX); else one(e.touches[0].clientX); }, {passive: false});
   el.addEventListener('touchend', e => { if (!e.touches.length) hide(); });
-  let md = null, moved = false, anc = null; el.addEventListener('mousedown', e => { md = e.clientX; moved = false; }); el.addEventListener('mousemove', e => { if (md != null && Math.abs(e.clientX - md) > 6) { moved = true; anc = null; two(md, e.clientX); } else if (anc != null) two(anc, e.clientX); });
-  window.addEventListener('mouseup', e => { if (md == null) return; const x = md; md = null; if (moved) { hide(); return; } if (anc == null) { anc = x; one(x); } else { two(anc, e.clientX); anc = null; hide(); } });
-  el.addEventListener('wheel', e => { if (!DESK) return; e.preventDefault(); const ts = ch.timeScale(), r = ts.getVisibleLogicalRange(); if (!r) return; const span = r.to - r.from, ns = Math.max(10, span * (e.deltaY > 0 ? 1.15 : 0.87)), mid = (r.from + r.to) / 2; ts.setVisibleLogicalRange({from: mid - ns / 2, to: mid + ns / 2}); }, {passive: false});
+  // v24: PC – Klick = Wert anzeigen, mit gedrückter Maus ziehen = messen; Mausrad im Chart scrollt die Seite (gezoomt wird nur auf den Leisten)
+  let md = null, moved = false; el.addEventListener('mousedown', e => { if (e.target.closest('.pstrip')) return; md = e.clientX; moved = false; e.preventDefault(); }); el.addEventListener('mousemove', e => { if (md != null && Math.abs(e.clientX - md) > 6) { moved = true; two(md, e.clientX); } });
+  window.addEventListener('mouseup', e => { if (md == null) return; const x = md; md = null; if (!moved) one(x); hide(); });
   ch.subscribeCrosshairMove(p => { if (!p || p.time == null || box.style.display === 'block') { inf.textContent = ''; return; } const d = Math.round(p.time / 86400), v = at(ch.timeScale().timeToCoordinate(p.time)); if (v) inf.textContent = dstr(d) + (UNIT === '%' ? ' · ' + fmtU(v[1]) : PRIV ? '' : ' · ' + fmt(v[1]) + ' €'); }); }
 const ACC = () => getComputedStyle(document.documentElement).getPropertyValue('--acc').trim(), GREY = '#9aa1ad';
 async function strLoad(){ if (STR) return STR; try { STR = await (await fetch('data/strat.json?v=' + encodeURIComponent(D.updated))).json(); } catch (e) { STR = {}; } return STR; }
@@ -2499,7 +2534,7 @@ async function openVal(id){ const r = D.rows.find(x => x.id === id); if (!r) ret
     const cs2 = chh.addCandlestickSeries({upColor: up, downColor: dn, borderUpColor: up, borderDownColor: dn, wickUpColor: up, wickDownColor: dn, priceLineVisible: false});
     let rows = []; for (let j = i0; j < n; j++) { const f = F(j); rows.push({time: t[j] * 86400, open: VAL.o[j] * f, high: VAL.h[j] * f, low: VAL.l[j] * f, close: c[j] * f}); }
     if (rows.length > 700) { const wk = []; let cur = null; for (const x of rows) { const w = Math.floor((x.time / 86400 + 3) / 7); if (!cur || cur.w !== w) { if (cur) wk.push(cur.k); cur = {w, k: Object.assign({}, x)}; } else { cur.k.high = Math.max(cur.k.high, x.high); cur.k.low = Math.min(cur.k.low, x.low); cur.k.close = x.close; } } if (cur) wk.push(cur.k); rows = wk; }
-    cs2.setData(rows); cs2.setMarkers(evMarks().map(m => { let tt = rows[0].time; for (const x of rows) { if (x.time <= m.time) tt = x.time; else break; } return Object.assign(m, {time: tt}); })); chh.timeScale().fitContent(); charts.push(chh); attachMeasure(el, chh, main, cs2); attachStrip($('vcs'), chh); sugClick(chh); }
+    cs2.setData(rows); cs2.setMarkers(evMarks().map(m => { let tt = rows[0].time; for (const x of rows) { if (x.time <= m.time) tt = x.time; else break; } return Object.assign(m, {time: tt}); })); chh.timeScale().fitContent(); charts.push(chh); chh._main = cs2; attachPStrip(el, chh, [{_s: cs2}]); attachMeasure(el, chh, main, cs2); attachStrip($('vcs'), chh); sugClick(chh); }
   function evMarks(){ const cs = getComputedStyle(document.documentElement), up = cs.getPropertyValue('--up').trim(), dn = cs.getPropertyValue('--dn').trim();
     const snap = d => { let lo = i0, hi = n - 1; if (d <= t[i0]) return t[i0]; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (t[m] <= d) lo = m; else hi = m - 1; } return t[lo]; };
     const M = (VAL.ev || []).filter(e => e[0] >= t[i0]).map(([d, k, p, r1]) => ({time: snap(d) * 86400, position: k === 'b' ? 'belowBar' : 'aboveBar', shape: k === 'b' ? 'arrowUp' : 'arrowDown', color: k === 'b' ? '#86efac' : '#fca5a5', text: (k === 'b' ? 'Kaufen?' : 'Verkaufen?') + (r1 == null ? '' : ' ' + pc1(r1))}));
@@ -2509,9 +2544,9 @@ async function openVal(id){ const r = D.rows.find(x => x.id === id); if (!r) ret
   function sugClick(chh){ if (!chh) return; chh.subscribeClick(p => { if (!p || p.time == null) return; const d = Math.round(p.time / 86400), wk = cand && (n - i0) > 700 ? 8 : 4;
       const ev = (VAL.ev || []).filter(e => Math.abs(e[0] - d) <= wk).sort((a, b) => Math.abs(a[0] - d) - Math.abs(b[0] - d))[0]; if (ev) sugDialog(r, ev); }); }
   function zoneSeries(chh){ if (!Z.length) return; const cs = getComputedStyle(document.documentElement), up = cs.getPropertyValue('--up').trim(), dn = cs.getPropertyValue('--dn').trim(), fz = d => real ? cpiAt(t[i0]) / cpiAt(Math.min(d, t[n - 1])) : 1;
-    const a = chh.addAreaSeries({lineColor: up + '99', topColor: up + '40', bottomColor: up + '08', lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false});
+    const a = chh.addAreaSeries({lineColor: up + '99', topColor: up + '40', bottomColor: up + '08', lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false, autoscaleInfoProvider: () => null});
     a.setData(Z.map(z => ({time: z[0] * 86400, value: z[1] * fz(z[0])})));
-    const h = chh.addAreaSeries({lineColor: dn + '99', topColor: dn + '08', bottomColor: dn + '38', invertFilledArea: true, lineWidth: 1, lineStyle: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false});
+    const h = chh.addAreaSeries({autoscaleInfoProvider: () => null, lineColor: dn + '99', topColor: dn + '08', bottomColor: dn + '38', invertFilledArea: true, lineWidth: 1, lineStyle: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false});
     h.setData(Z.map(z => ({time: z[0] * 86400, value: z[2] * fz(z[0])}))); }
 }
 // ---------- Ampel und eigene Tranchen
@@ -2530,7 +2565,7 @@ function posCalc(r){ const L = (POSA[r.id] || []).map((e, i) => [e, i]).sort((a,
     return {e, i, k, cost, val, g, tax, tip}; });
   const S = T.reduce((a, x) => ({n: a.n + x.e.n, c: a.c + x.cost, v: a.v + x.val, t: a.t + x.tax}), {n: 0, c: 0, v: 0, t: 0}); return {T, S}; }
 function posHtml(r){ const {T, S} = posCalc(r), g = S.v - S.c;
-  return `<h2>Meine Position</h2><div class="card">${T.length ? `<div class="grid"><div class="kv"><small>Wert</small><b>${eurP(S.v)}</b></div><div class="kv"><small>Gewinn</small><b class="${cls(g)}">${eurP(g)} <small>${pc1(S.c ? g / S.c * 100 : null)}</small></b></div>
+  return `<h2>Meine Position</h2><div class="card">${T.length ? `<div class="grid"><div class="kv"><small>Positionswert</small><b>${eurP(S.v)}</b></div><div class="kv"><small>Gewinn</small><b class="${cls(g)}">${eurP(g)} <small>${pc1(S.c ? g / S.c * 100 : null)}</small></b></div>
       <div class="kv"><small>Ø Kaufkurs · Stück</small><b>${eurP(S.c / S.n)} · ${S.n.toLocaleString('de-DE')}</b></div><div class="kv"><small>Steuer bei Verkauf ca.</small><b>${eurP(S.t)}</b></div></div>
     <div class="tw" style="margin-top:10px"><table><tr><th>#</th><th>Kauf</th><th class="v">Stück</th><th class="v">Gewinn</th><th class="v">Steuer</th><th>Einschätzung</th><th></th></tr>${T.map(x => `<tr><td>${x.k + 1}</td><td>${eurP(x.e.p)}<br><small class="mut">${x.e.d ? dde(x.e.d) : 'ohne Datum'}</small></td><td class="v">${x.e.n.toLocaleString('de-DE')}</td><td class="v ${cls(x.g)}">${eurP(x.g)}<br><small>${pc1(x.g / x.cost * 100)}</small></td><td class="v">${eurP(x.tax)}</td><td style="white-space:normal;min-width:120px" class="${/verkaufen/.test(x.tip) ? 'dn' : ''}">${esc(x.tip)}</td><td style="white-space:nowrap"><button class="chip" data-pedit="${x.i}" style="padding:4px 8px" aria-label="bearbeiten">✎</button><button class="chip" data-pdel="${x.i}" style="padding:4px 9px">×</button></td></tr>`).join('')}</table></div>
     <p class="note">Reihenfolge nach Kaufdatum: zuerst gekauft = zuerst verkauft (so rechnet auch das Finanzamt). Steuer grob mit 26,375 %${r.art === 'E' ? ' auf 70 % des Gewinns (Teilfreistellung)' : ''}, ohne Pauschbetrag und Verlusttöpfe.</p>` : '<p class="note" style="margin-top:0">Trag deine Käufe ein – Ausführungspreis und Stückzahl, das Datum ist freiwillig. Gespeichert wird nur auf diesem Gerät.</p>'}
@@ -2548,25 +2583,36 @@ function depotEvents(){ const ev = {}; let undated = 0, oldImp = false;
 
 // Depot als Tabelle: Name, Stück, Ø Kaufkurs, Wert, Gewinn, %, Einschätzung – Spaltenkopf antippen = sortieren
 let ASORT = (() => { try { return JSON.parse(store('dsort') || 'null') || {k: 'v', d: -1}; } catch (e) { return {k: 'v', d: -1}; } })();
-const ACOLS = [['n', 'Aktie / ETF'], ['q', 'Stück'], ['a', 'Ø Kauf'], ['v', 'Wert heute'], ['g', 'Gewinn'], ['gp', '%']];
+const ACOLS = [['n', 'Aktie / ETF'], ['q', 'Stück'], ['a', 'Ø Kauf'], ['v', 'Positionswert'], ['g', 'Gewinn'], ['gp', 'Gewinn %'], ['k', 'Anzahl Käufe']];
 const ini = s => { const w = String(s || '?').replace(/[^A-Za-zÄÖÜäöü0-9 ]/g, '').split(' ').filter(Boolean); return ((w[0] || '?')[0] + (w[1] ? w[1][0] : (w[0] || '')[1] || '')).toUpperCase(); };
 const hueOf = s => { let h = 0; for (const ch of String(s)) h = (h * 31 + ch.charCodeAt(0)) % 360; return h; };
-function depTab(L){ const val = (x, k) => k === 'n' ? x.r.n : k === 'q' ? x.n : k === 'a' ? (x.n ? x.c / x.n : 0) : k === 'v' ? x.v : k === 'g' ? x.g : (x.c ? x.g / x.c : 0);
+function depTab(L){ const val = (x, k) => k === 'n' ? x.r.n : k === 'k' ? x.k || 0 : k === 'q' ? x.n : k === 'a' ? (x.n ? x.c / x.n : 0) : k === 'v' ? x.v : k === 'g' ? x.g : (x.c ? x.g / x.c : 0);
   const R = L.slice().sort((a, b) => { const A = val(a, ASORT.k), B = val(b, ASORT.k); return (typeof A === 'string' ? A.localeCompare(B) : A - B) * ASORT.d; });
   return `<div class="tw"><table class="atab"><thead><tr>${ACOLS.map(([k, l]) => `<th data-as="${k}" class="c-${k}${ASORT.k === k ? ' on' : ''}">${l}${ASORT.k === k ? (ASORT.d > 0 ? ' ▲' : ' ▼') : ''}</th>`).join('')}</tr></thead><tbody>
     ${R.map(x => { const gp = x.c ? x.g / x.c * 100 : null; return `<tr data-id="${x.r.id}"><td class="c-n"><span class="acn"><span class="alg" style="background:hsl(${hueOf(x.r.n)} 45% 22%);color:hsl(${hueOf(x.r.n)} 80% 75%)">${esc(ini(x.r.n))}</span><span><b>${esc(x.r.n)}</b><small>${esc(x.r.sym)}${x.r.sig ? ' · ' + ({kaufen: '<span class="up">Kaufen</span>', halten: 'Halten', verkaufen: '<span class="dn">Verkaufen</span>'}[x.r.sig.a] || '') : ''}</small></span></span></td>
-      <td class="c-q">${INC ? '••' : x.n.toLocaleString('de-DE', {maximumFractionDigits: 4})}</td><td class="c-a">${eurP(x.n ? x.c / x.n : null)}</td><td class="c-v"><b>${eurP(x.v)}</b></td><td class="c-g ${cls(x.g)}">${eurP(x.g)}</td><td class="c-gp ${cls(x.g)}">${pc1(gp)}</td></tr>`; }).join('')}</tbody></table></div>`; }
+      <td class="c-q">${INC ? '••' : x.n.toLocaleString('de-DE', {maximumFractionDigits: 4})}</td><td class="c-a">${eurP(x.n ? x.c / x.n : null)}</td><td class="c-v"><b>${eurP(x.v)}</b></td><td class="c-g ${cls(x.g)}">${eurP(x.g)}</td><td class="c-gp ${cls(x.g)}">${pc1(gp)}</td><td class="c-k">${x.k || 0}</td></tr>`; }).join('')}</tbody></table></div>`; }
 document.addEventListener('click', e => { const h = e.target.closest('[data-as]'); if (!h) return; e.stopPropagation(); const k = h.dataset.as; ASORT = ASORT.k === k ? {k, d: -ASORT.d} : {k, d: k === 'n' ? 1 : -1}; store('dsort', JSON.stringify(ASORT)); render(); }, true);
+const APV = t => t.pv || 'Scalable', APVC = {Scalable: '#22d3ee', 'Trade Republic': '#f472b6', Andere: '#a78bfa'}, apvCol = p => APVC[p] || '#a78bfa';
+function realAll(){ const R = {}; for (const id of Object.keys(TX)) { const r = D.rows.find(x => x.id === id); if (!r) continue; const pv = 'Scalable'; R[pv] = (R[pv] || 0) + txList(r).real; } return R; }
 function depotHtml(){ const ids = Object.keys(POSA).filter(k => POSA[k] && POSA[k].length && D.rows.find(r => r.id === k)), {undated, oldImp} = depotEvents();
   if (!ids.length) return soldHtml() + `<h2>Depot</h2><div class="card"><p class="note" style="margin-top:0">Noch keine Positionen. Trag Käufe bei einem Wert unter „Meine Position“ ein oder lies unter „Mehr → Meine Daten“ deine Scalable-Datei ein.</p></div>`;
-  let C = 0, V = 0; const L = ids.map(id => { const r = D.rows.find(x => x.id === id), {S} = posCalc(r); C += S.c; V += S.v; return {r, S, v: S.v, c: S.c, g: S.v - S.c, n: S.n}; });
-  const rows = depTab(L);
-  return `<h2>Depot</h2><div class="card"><small class="mut">Wert heute</small><div class="ctl" style="align-items:baseline"><span class="big">${eurP(V)}</span><b class="${cls(V - C)}">${eurP(V - C)} · ${pc1(C ? (V / C - 1) * 100 : null)}</b></div>
+  let C = 0, V = 0; const P = {}, RA = realAll();
+  ids.forEach(id => { const r = D.rows.find(x => x.id === id), {S, T} = posCalc(r), pv = APV((POSA[id] || [])[0] || {}); C += S.c; V += S.v; const g = P[pv] = P[pv] || {L: [], c: 0, v: 0}; g.c += S.c; g.v += S.v; g.L.push({r, S, v: S.v, c: S.c, g: S.v - S.c, n: S.n, k: T.length}); });
+  const RT = Object.values(RA).reduce((a, x) => a + x, 0), GT = V - C + RT, order = ['Scalable', 'Trade Republic'].filter(p => P[p]).concat(Object.keys(P).filter(p => !['Scalable', 'Trade Republic'].includes(p)));
+  const multi = order.length > 1, VIS = advis();
+  const head = (lbl, v, g, base, sz) => `<div class="dvl"><div><small class="mut">${lbl}</small><div class="${sz}">${eurP(v)}</div></div><div><small class="mut">Gewinn</small><div class="${sz} ${cls(g)}">${eurP(g)} · ${pc1(base ? g / base * 100 : null)}</div></div></div>`;
+  return `<h2>Depot</h2><div class="card">${head('Gesamtdepotwert', V, GT, C, 'big')}
+      ${RT ? `<p class="note" style="margin:4px 0 0">Gewinn inkl. ${eurP(RT)} realisiert aus Verkäufen.</p>` : ''}
+      ${multi ? `<div class="dleg" style="margin-top:8px">${order.map(p => `<span><button class="vdot${VIS['p:' + p] !== 0 ? ' on' : ''}" data-advis="p:${esc(p)}" style="--c:${apvCol(p)}"></button>${esc(p)}</span>`).join('')}</div>` : ''}
       <div class="ctl" style="margin-top:10px"><span class="seg" id="dmseg"><button data-dm="eur" class="${DM() === 'eur' ? 'on' : ''}">€</button><button data-dm="pct" class="${DM() === 'pct' ? 'on' : ''}">%</button></span><small class="mut">${DM() === 'pct' ? 'Gewinn in % des eingesetzten Geldes' : 'Wert in Euro'}</small></div>
       <div class="chart" id="dc" style="height:240px;margin-top:6px"></div><div id="dcs"></div><div class="dleg" id="dleg"><span class="mut">Verlauf wird berechnet …</span></div><div id="dsum"></div>
       ${undated ? `<p class="note">${undated} Kauf/Käufe ohne Datum fehlen im Verlauf – Datum beim Wert nachtragen.</p>` : ''}
       ${oldImp ? `<p class="note">Deine Scalable-Käufe sind noch ohne Verkäufe gespeichert. Für einen genauen Verlauf: unter „Mehr → Meine Daten“ auf „Einlesen zurücksetzen“ tippen und die Datei noch einmal einlesen.</p>` : ''}</div>
-    <h2>Positionen</h2><div class="card" style="padding:8px 12px">${rows}</div>${soldHtml()}<p class="note">Ohne Dividenden. Kurse in Euro, Stand ${new Date(D.updated).toLocaleString('de-DE', {dateStyle: 'short', timeStyle: 'short'})}.</p>`; }
+    ${order.map(p => { const g = P[p], rl = RA[p] || 0; return `<div class="card apv" style="padding:12px"><div class="aph"><b><span class="apl" style="background:${apvCol(p)}">${esc(p[0])}</span>${esc(p)}</b><span class="dhv"><span><small class="mut">Depotwert</small><b>${eurP(g.v)}</b></span><span><small class="mut">Gewinn</small><b class="${cls(g.v - g.c + rl)}">${eurP(g.v - g.c + rl)} · ${pc1(g.c ? (g.v - g.c + rl) / g.c * 100 : null)}</b></span></span></div>
+      ${depTab(g.L)}</div>`; }).join('')}
+    ${soldHtml()}<p class="note">Ein Tipp auf eine Zeile öffnet den Wert mit „Meine Transaktionen“. Gewinn oben inkl. Verkäufe; in der Tabelle der Gewinn der noch gehaltenen Stücke. Ohne Dividenden. Kurse in Euro, Stand ${new Date(D.updated).toLocaleString('de-DE', {dateStyle: 'short', timeStyle: 'short'})}.</p>`; }
+function advis(){ try { return JSON.parse(store('advis') || '{}') || {}; } catch (e) { return {}; } }
+document.addEventListener('click', e => { const b = e.target.closest('[data-advis]'); if (!b) return; const v = advis(), k = b.dataset.advis; v[k] = v[k] === 0 ? 1 : 0; store('advis', JSON.stringify(v)); b.classList.toggle('on', v[k] !== 0); try { depotChart(); } catch (x) {} });
 const DM = () => INC ? 'pct' : (store('dm') || 'eur');
 document.addEventListener('click', e => { const b = e.target.closest('[data-dm]'); if (!b) return; if (INC && b.dataset.dm === 'eur') { alertBox('Im Inkognito-Modus nur Prozent'); return; } store('dm', b.dataset.dm); render(); });
 const BMID = () => ['IUSQ_DE', 'VWCE_DE', 'EUNL_DE'].find(id => D.rows.some(r => r.id === id));
@@ -2577,8 +2623,9 @@ async function depotChart(){ const el = $('dc'); if (!el) return; const {ev} = d
   const end = Math.floor(Date.now() / 864e5), start = Math.min(...ids.map(id => ev[id][0][0])), N = end - start + 1; if (N < 2) return;
   const bid = BMID(), [bj, ...J] = await Promise.all([pxOf(bid), ...ids.map(pxOf)]); if (tab !== 'dep' || !$('dc')) return;
   const val = new Float64Array(N), inv = new Float64Array(N), etf = new Float64Array(N), hold = new Float64Array(N), bp = ffill(bj, start, N); let etfSh = 0, cashD = 0, newIn = 0;
-  const flows = []; ids.forEach((id, i) => { const px = ffill(J[i], start, N); let q = 0, k = 0; const L = ev[id];
-    for (let d = 0; d < N; d++) { while (k < L.length && L[k][0] <= start + d) { const [, n, p] = L[k]; const n2 = n < 0 ? -Math.min(q, -n) : n; q = Math.max(0, q + n2); flows.push([d, n2 * p]); k++; } const pr = isNaN(px[d]) ? (L[0] ? L[0][2] : 0) : px[d]; hold[d] += q * pr; } });
+  const flows = [], PH = {}, pvId = id => APV((POSA[id] || [])[0] || {}); ids.forEach((id, i) => { const px = ffill(J[i], start, N); let q = 0, k = 0; const L = ev[id], pv = pvId(id), ph = PH[pv] = PH[pv] || {h: new Float64Array(N), f: []};
+    for (let d = 0; d < N; d++) { while (k < L.length && L[k][0] <= start + d) { const [, n, p] = L[k]; const n2 = n < 0 ? -Math.min(q, -n) : n; q = Math.max(0, q + n2); flows.push([d, n2 * p]); ph.f.push([d, n2 * p]); k++; } const pr = isNaN(px[d]) ? (L[0] ? L[0][2] : 0) : px[d]; hold[d] += q * pr; ph.h[d] += q * pr; } });
+  const PVL = Object.keys(PH); PVL.forEach(pv => { const o = PH[pv]; o.f.sort((a, b) => a[0] - b[0] || a[1] - b[1]); let c = 0, j = 0; o.v = new Float64Array(N); for (let d = 0; d < N; d++) { while (j < o.f.length && o.f[j][0] === d) { const a = o.f[j][1]; if (a < 0) c += -a; else c -= Math.min(c, a); j++; } o.v[d] = o.h[d] + c; } });   // v24: Linie je Anbieter inkl. Realisiertem
   flows.sort((a, b) => a[0] - b[0] || a[1] - b[1]); let f = 0;
   for (let d = 0; d < N; d++) { while (f < flows.length && flows[f][0] === d) { const amt = flows[f][1], b = bp[d] > 0 ? bp[d] : NaN;
       if (amt < 0) cashD += -amt; else { const fc = Math.min(cashD, amt), nm = amt - fc; cashD -= fc; newIn += nm; if (b > 0) etfSh += nm / b; } f++; }
@@ -2587,10 +2634,10 @@ async function depotChart(){ const el = $('dc'); if (!el) return; const {ev} = d
   const cs = getComputedStyle(document.documentElement), A = cs.getPropertyValue('--acc').trim(), G = '#9aa3af', Y = '#f59e0b', VS = dvis();
   const nm = (D.rows.find(r => r.id === bid) || {}).n || 'All-World', v1 = val[N - 1], e1 = etf[N - 1], i1 = inv[N - 1], c1 = cashD;
   if (DM() === 'pct') { const pS = a => { const o = []; for (let d = 0; d < N; d++) if (inv[d] > 0) o.push([start + d, Math.round((a[d] / inv[d] - 1) * 1000) / 10]); return o; };
-    const L = [VS.d && {col: A, nm: 'Dein Depot', d: pS(val), w: 2.2}, VS.e && {col: G, nm: 'All-World', d: pS(etf), w: 1.6}].filter(Boolean); if (L.length) lineChart(el, L, {strip: $('dcs'), fmt: v => v.toLocaleString('de-DE', {maximumFractionDigits: 1}) + ' %', unit: '%'}); }
-  else { const L = [VS.d && {col: A, nm: 'Dein Depot', d: toS(val), w: 2.2}, VS.e && {col: G, nm: 'All-World', d: toS(etf), w: 1.6}, VS.i && {col: Y, nm: 'Eingesetzt', d: toS(inv), w: 1.3, dash: 1}].filter(Boolean); if (L.length) lineChart(el, L, {strip: $('dcs'), hideAx: INC, priv: INC}); }
+    const AV = advis(), L = [VS.d && {col: A, nm: 'Gesamtdepotwert', d: pS(val), w: 2.2}, VS.e && {col: G, nm: 'All-World', d: pS(etf), w: 1.6}].concat(PVL.length > 1 ? PVL.filter(p => AV['p:' + p] !== 0).map(p => ({col: apvCol(p), nm: p, d: pS(PH[p].v), w: 1.5})) : []).filter(Boolean); if (L.length) lineChart(el, L, {strip: $('dcs'), fmt: v => v.toLocaleString('de-DE', {maximumFractionDigits: 1}) + ' %', unit: '%'}); }
+  else { const AV = advis(), L = [VS.d && {col: A, nm: 'Gesamtdepotwert', d: toS(val), w: 2.2}, VS.e && {col: G, nm: 'All-World', d: toS(etf), w: 1.6}, VS.i && {col: Y, nm: 'Eingesetzt', d: toS(inv), w: 1.3, dash: 1}].concat(PVL.length > 1 ? PVL.filter(p => AV['p:' + p] !== 0).map(p => ({col: apvCol(p), nm: p, d: toS(PH[p].v), w: 1.5})) : []).filter(Boolean); if (L.length) lineChart(el, L, {strip: $('dcs'), hideAx: INC, priv: INC}); }
   const it = (k, c, t) => `<span><button class="vdot${VS[k] ? ' on' : ''}" data-dvis="${k}" style="--c:${c}" aria-label="Linie ein/aus"></button>${t}</span>`;
-  $('dleg').innerHTML = it('d', A, 'Dein Depot') + it('e', G, 'Gleiches Geld in ' + esc(nm)) + (DM() === 'pct' ? '' : it('i', Y, 'Eingesetzt (neues Geld)'));
+  $('dleg').innerHTML = it('d', A, 'Gesamtdepotwert') + it('e', G, 'Gleiches Geld in ' + esc(nm)) + (DM() === 'pct' ? '' : it('i', Y, 'Eingesetzt (neues Geld)'));
   const vor = v1 - e1 >= 0;
   $('dsum').innerHTML = `<div class="grid dfields"><div class="kv"><small>Depotwert</small><b>${eurP(v1)}</b>${c1 > 1 ? `<small class="mut">davon Guthaben aus Verkäufen ${eurP(c1)}</small>` : ''}</div><div class="kv"><small>Geld eingesetzt</small><b>${eurP(i1)}</b></div>
     <div class="kv wide"><small>Rendite</small><b class="${cls(v1 - i1)}">${eurP(v1 - i1)} · ${pc1(i1 ? (v1 / i1 - 1) * 100 : null)}</b></div>
@@ -2604,19 +2651,20 @@ function txList(r){ const id = r.id, E = [];
   (TX[id] || []).forEach(x => E.push({d: x[0], n: x[1], p: x[2], src: x[3] === 'm' ? 'bestätigt' : 'Scalable'}));
   (POSA[id] || []).forEach(t => { if (t.ref && TX[id]) return; E.push({d: t.d || '', n: t.n, p: t.p, src: t.sug ? 'bestätigt' : 'eigene Eingabe', keep: true}); });
   E.sort((a, b) => (a.d || '').localeCompare(b.d || '') || b.n - a.n); const lots = []; let real = 0, cost = 0;
-  E.forEach(e => { const f = spF(r, e.d), u = e.n * f, pu = e.p / f; if (u > 0) { lots.push({u, pu}); cost += u * pu; e.amt = e.n * e.p; }
+  E.forEach(e => { const f = spF(r, e.d), u = e.n * f, pu = e.p / f; if (u > 0) { lots.push({u, pu, e}); cost += u * pu; e.amt = e.n * e.p; }
     else { let need = -u, c = 0; while (need > 1e-9 && lots.length) { const l = lots[0], q = Math.min(l.u, need); c += q * l.pu; l.u -= q; need -= q; if (l.u <= 1e-9) lots.shift(); } e.amt = -e.n * e.p; e.g = e.amt - c; e.gp = c ? e.g / c * 100 : null; real += e.g; } });
+  E.forEach(e => { if (e.n > 0) e.sold = true; }); lots.forEach(l => { if (l.u > 1e-9 && r.p > 0) { l.e.sold = false; l.e.gc = (l.e.gc || 0) + l.u * (r.p - l.pu); l.e.cc = (l.e.cc || 0) + l.u * l.pu; } });
   return {E, real, held: lots.reduce((a, l) => a + l.u, 0), cost}; }
 function txHtml(r){ const {E, real} = txList(r); if (!E.length) return '';
   return `<details class="card"${E.length <= 6 ? ' open' : ''}><summary><b>Meine Transaktionen (${E.length})</b>${E.some(e => e.g != null) ? ` · realisiert <span class="${cls(real)}">${eurP(real)}</span>` : ''}</summary>
     <div class="tw" style="margin-top:8px"><table><tr><th>Datum</th><th>Art</th><th class="v">Stück</th><th class="v">Kurs</th><th class="v">Betrag</th><th class="v">Gewinn</th></tr>
-    ${E.slice().reverse().map(e => `<tr><td>${e.d ? dde(e.d) : '–'}<br><small class="mut">${esc(e.src)}</small></td><td><b class="${e.n > 0 ? 'up' : 'dn'}">${e.n > 0 ? 'Kauf' : 'Verkauf'}</b></td><td class="v">${INC ? '••' : Math.abs(e.n).toLocaleString('de-DE', {maximumFractionDigits: 4})}</td><td class="v">${eur(e.p)}</td><td class="v">${eurP(e.amt)}</td><td class="v">${e.g != null ? `<span class="${cls(e.g)}">${eurP(e.g)}<br><small>${pc1(e.gp)}</small></span>` : ''}</td></tr>`).join('')}</table></div>
-    <p class="note">Gewinn je Verkauf nach „zuerst gekauft, zuerst verkauft“, vor Steuern und ohne Gebühren. Aktiensplits sind eingerechnet.</p></details>`; }
+    ${E.slice().reverse().map(e => `<tr><td>${e.d ? dde(e.d) : '–'}<br><small class="mut">${esc(e.src)}</small></td><td><b class="${e.n > 0 ? 'up' : 'dn'}">${e.n > 0 ? 'Kauf' : 'Verkauf'}</b></td><td class="v">${INC ? '••' : Math.abs(e.n).toLocaleString('de-DE', {maximumFractionDigits: 4})}</td><td class="v">${eur(e.p)}</td><td class="v">${eurP(e.amt)}</td><td class="v">${e.g != null ? `<span class="${cls(e.g)}">${eurP(e.g)}<br><small>${pc1(e.gp)}</small></span>` : e.gc != null ? `<span class="${cls(e.gc)}">${eurP(e.gc)}<br><small>${pc1(e.cc ? e.gc / e.cc * 100 : null)} · offen</small></span>` : e.n > 0 && e.sold ? '<small class="mut">verkauft</small>' : ''}</td></tr>`).join('')}</table></div>
+    <p class="note">Bei Käufen steht der heutige Gewinn des noch gehaltenen Teils („offen“), bei Verkäufen der realisierte Gewinn – nach „zuerst gekauft, zuerst verkauft“, vor Steuern und ohne Gebühren. Aktiensplits sind eingerechnet.</p></details>`; }
 function soldHtml(){ const out = []; for (const id of Object.keys(TX)) { const r = D.rows.find(x => x.id === id); if (!r) continue; const x = txList(r); if (x.held > 1e-6) continue; const sells = x.E.filter(e => e.g != null); if (!sells.length) continue;
     const c = sells.reduce((a, e) => a + (e.amt - e.g), 0); out.push({r, g: x.real, c, d: sells[sells.length - 1].d}); }
   if (!out.length) return ''; out.sort((a, b) => b.d.localeCompare(a.d)); const G = out.reduce((a, x) => a + x.g, 0);
-  return `<h2>Verkauft</h2><div class="card" style="padding:12px"><div class="ctl"><small class="mut">${out.length} Werte komplett verkauft · Ergebnis</small><b class="${cls(G)}">${eurP(G)}</b></div>
-    ${out.map(x => `<div class="row" data-id="${x.r.id}" style="grid-template-columns:1fr auto"><div class="nm"><b>${esc(x.r.n)}</b><small>zuletzt verkauft ${dde(x.d)}</small></div><div class="rt"><b class="${cls(x.g)}">${eurP(x.g)}</b><small class="${cls(x.g)}">${pc1(x.c ? x.g / x.c * 100 : null)}</small></div></div>`).join('')}</div>`; }
+  return `<details class="card sold" style="padding:12px"><summary class="ctl"><b>Verkauft</b><small class="mut">${out.length} Werte komplett verkauft · Ergebnis <b class="${cls(G)}">${eurP(G)}</b></small></summary>
+    ${out.map(x => `<div class="row" data-id="${x.r.id}" style="grid-template-columns:1fr auto"><div class="nm"><b>${esc(x.r.n)}</b><small>zuletzt verkauft ${dde(x.d)}</small></div><div class="rt"><b class="${cls(x.g)}">${eurP(x.g)}</b><small class="${cls(x.g)}">${pc1(x.c ? x.g / x.c * 100 : null)}</small></div></div>`).join('')}</details>`; }
 // Vorschlag (heller Pfeil) bestätigen: echter Ausführungspreis und Stückzahl → dunkler Pfeil + Tranche
 function sugDialog(r, ev){ const k = ev[1] === 'b' ? 'buy' : 'sell', box = document.createElement('div'); box.className = 'sugd';
   box.innerHTML = `<div class="sugc card"><b>${k === 'buy' ? 'Kauf' : 'Verkauf'} bestätigen</b><p class="note" style="margin:4px 0 10px">Vorschlag vom ${dstr(ev[0])} bei etwa ${eur(ev[2])}. Trag ein, was du wirklich ausgeführt hast.</p>
@@ -2727,7 +2775,7 @@ document.addEventListener('click', e => { const g = s => e.target.closest(s);
   if ((b = g('[data-pk]'))) { report(+b.dataset.pk); return; }
   if ((b = g('[data-tile]'))) { tileSel = b.dataset.tile || null; if (tileSel) tab = 'mkt'; render(); window.scrollTo(0, 0); return; }
   if ((b = g('[data-st]'))) { location.hash = 'st:' + b.dataset.st; return; }
-  if ((b = g('.row[data-id], tr[data-id]'))) { location.hash = 'v:' + b.dataset.id; return; } });
+  if ((b = g('.row[data-id], tr[data-id], .mcard[data-id]'))) { location.hash = 'v:' + b.dataset.id; return; } });
 window.addEventListener('hashchange', () => { const h = decodeURIComponent(location.hash.slice(1)); if (h.startsWith('st:')) openStrat(h.slice(3)); else if (h.startsWith('v:')) openVal(h.slice(2)); else if ($('ov').classList.contains('open')) closeOv(); });
 render(); strLoad().then(() => { if (tab === 'home') render(); }); if (location.hash.length > 1) window.dispatchEvent(new HashChangeEvent('hashchange'));
 </script><!--APPBAR-->
