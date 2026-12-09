@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 25 – 09.12.2026 16:15
-APP_VERSION = "25 (09.12.2026 16:15)"
+# Aktien-Dashboard – Version 26 – 09.12.2026 17:11
+APP_VERSION = "26 (09.12.2026 17:11)"
 import os, sys, json, time, math, re, datetime as dt
 import numpy as np
 import pandas as pd
@@ -1238,6 +1238,24 @@ def fmetrics(f, px_now, pe_now, ps_now):
     g = lambda k, b=0: last(k, b)[0]
     rev, ni, eps, gp, op, ocf, capex, intx, div, eq, liab, asst = (g(k) for k in ("rev", "ni", "eps", "gp", "op", "ocf", "capex", "intx", "div", "eq", "liab", "assets"))
     rev3, eps3, rev1, ni1, eps1 = g("rev", 1095), g("eps", 1095), g("rev", 365), g("ni", 365), g("eps", 365)
+    if liab is None and asst and eq is not None:      # v26: manche Firmen (z. B. Nike) melden keine Gesamtschulden – dann Bilanzsumme minus Eigenkapital
+        liab = asst - eq
+    if op is None and gp is not None and rev:         # v26: ohne operativen Gewinn nichts erfinden – bleibt leer
+        pass
+    # v26: Profitabilität rückwirkend – Nettomarge je Geschäftsjahr, so weit die Quelle zurückreicht
+    hist = []
+    NI, RV = sorted(f.get("ni") or [], key=lambda x: x[2]), sorted(f.get("rev") or [], key=lambda x: x[2])
+    if NI:
+        e = NI[-1][2]
+        while True:
+            a = [x for x in NI if abs(x[2] - e) <= 75]
+            if not a: break
+            n_ = float(a[-1][1]); r_ = [x for x in RV if abs(x[2] - e) <= 75]; rv_ = float(r_[-1][1]) if r_ else None
+            yr = (dt.date(1970, 1, 1) + dt.timedelta(days=int(a[-1][2]))).year
+            hist.append([yr, round(n_ / rv_ * 100, 1) if rv_ and rv_ > 0 else None, 1 if n_ > 0 else 0])
+            e = a[-1][2] - 365
+            if len(hist) >= 30: break
+    hist.reverse()
     sh = ni / eps if ni and eps and abs(eps) > 1e-9 and ni * eps > 0 else None
     sh1 = ni1 / eps1 if ni1 and eps1 and abs(eps1) > 1e-9 and ni1 * eps1 > 0 else None
     mcap = sh * px_now if sh and px_now and px_now > 0 else (pe_now * ni if pe_now and ni and ni > 0 else (ps_now * rev if ps_now and rev else None))
@@ -1264,7 +1282,9 @@ def fmetrics(f, px_now, pe_now, ps_now):
     have = [v for v in P.values() if v is not None]
     qs = round(sum(have) / len(have) * 4) if len(have) >= 2 else None
     rnd = lambda v: None if v is None or v != v else (round(v, 1) if abs(v) < 1000 else sig(v))
-    return {k: rnd(v) for k, v in m.items()}, qs, P
+    out = {k: rnd(v) for k, v in m.items()}
+    if hist: out["hist"] = hist
+    return out, qs, P
 
 
 def val_series(f, t, raw_unsplit, raw_split):
@@ -2131,7 +2151,7 @@ a{color:var(--acc)}
 .more{display:block;width:100%;border:0;background:none;color:var(--acc);font-weight:700;padding:12px 0;cursor:pointer;text-align:left}
 .tstrip{margin:2px -6px 6px;height:26px;border-radius:9px;background:var(--card2);color:var(--mut);font-size:11px;display:flex;align-items:center;justify-content:center;touch-action:none;user-select:none;cursor:ew-resize}
 .chart{touch-action:none}.vln{position:absolute;top:0;bottom:24px;width:0;border-left:1px dashed var(--mut);z-index:2;pointer-events:none;display:none}
-.sgs{display:block;font-size:10.5px;font-weight:800;margin-bottom:2px}.sgb{display:inline-block;font-size:10.5px;font-weight:800;line-height:1.2;padding:2px 7px;border-radius:7px;border:1px solid color-mix(in srgb,var(--mut) 55%,transparent);color:var(--txt);background:color-mix(in srgb,var(--mut) 12%,transparent);white-space:nowrap;align-self:flex-start}.sgb.up{color:var(--up);border-color:color-mix(in srgb,var(--up) 60%,transparent);background:color-mix(in srgb,var(--up) 13%,transparent)}.sgb.dn{color:var(--dn);border-color:color-mix(in srgb,var(--dn) 60%,transparent);background:color-mix(in srgb,var(--dn) 12%,transparent)}.sgb.lg{font-size:13px;padding:4px 12px;border-radius:9px}.ftab{table-layout:auto;min-width:760px}.ftab th{cursor:pointer;white-space:nowrap;font-size:11.5px}.ftab th.on{color:var(--acc)}.ftab td{font-size:13px;white-space:nowrap}.ftab td.f-n,.ftab th.f-n{text-align:left;max-width:200px;overflow:hidden;text-overflow:ellipsis}#fbox summary{cursor:pointer}.rt .sgb{display:block;width:max-content;margin:0 0 3px auto}.sgs.up{color:var(--up)}.sgs.dn{color:var(--dn)}
+.sgs{display:block;font-size:10.5px;font-weight:800;margin-bottom:2px}.sgb{display:inline-block;font-size:10.5px;font-weight:800;line-height:1.2;padding:2px 7px;border-radius:7px;border:1px solid color-mix(in srgb,var(--mut) 55%,transparent);color:var(--txt);background:color-mix(in srgb,var(--mut) 12%,transparent);white-space:nowrap;align-self:flex-start}.sgb.up{color:var(--up);border-color:color-mix(in srgb,var(--up) 60%,transparent);background:color-mix(in srgb,var(--up) 13%,transparent)}.sgb.dn{color:var(--dn);border-color:color-mix(in srgb,var(--dn) 60%,transparent);background:color-mix(in srgb,var(--dn) 12%,transparent)}.sgb.lg{font-size:13px;padding:4px 12px;border-radius:9px}.phist{margin:6px 0 8px}.phist summary{cursor:pointer;font-size:13.5px}.phb{display:flex;gap:3px;align-items:stretch;margin-top:8px;overflow-x:auto;padding-bottom:2px}.phc{flex:1 0 22px;display:flex;flex-direction:column;align-items:center;font-size:9.5px}.phw{position:relative;height:70px;width:100%;border-bottom:0}.phw::after{content:'';position:absolute;left:0;right:0;top:50%;border-top:1px solid var(--line)}.phw i{position:absolute;left:18%;right:18%;border-radius:3px;max-height:50%}.phw i.up{background:var(--up)}.phw i.dn{background:var(--dn)}.phc small{font-size:9.5px;line-height:1.3}.ftab{table-layout:auto;min-width:760px}.ftab th{cursor:pointer;white-space:nowrap;font-size:11.5px}.ftab th.on{color:var(--acc)}.ftab td{font-size:13px;white-space:nowrap}.ftab td.f-n,.ftab th.f-n{text-align:left;max-width:200px;overflow:hidden;text-overflow:ellipsis}#fbox summary{cursor:pointer}.rt .sgb{display:block;width:max-content;margin:0 0 3px auto}.sgs.up{color:var(--up)}.sgs.dn{color:var(--dn)}
 .pform label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--mut);font-weight:600}.pform #pBtn{grid-column:1/-1}.suf{position:relative;display:block}.suf input{padding-right:52px!important}.suf em{position:absolute;right:12px;top:50%;transform:translateY(-50%);font-style:normal;color:var(--mut);font-size:13px;pointer-events:none}
 .imp{width:100%;border-collapse:collapse;font-size:13px}.btnrow{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}.btnrow .chip{border:1px solid var(--line2)}
 .why{margin:10px 0 0;padding-left:18px;font-size:14px;line-height:1.6}
@@ -2145,15 +2165,15 @@ nav#nav button{font-size:10.5px;padding:3px 4px;flex:1;min-width:0}nav#nav butto
 .wrap{padding-bottom:120px}
 .atab{width:100%;border-collapse:collapse;font-size:13px}.atab th{font-size:11px;color:var(--mut);font-weight:650;text-align:right;padding:6px;border-bottom:1px solid var(--line);cursor:pointer;user-select:none;white-space:nowrap}.atab th.on{color:var(--acc)}.atab th.c-n{text-align:left}
 .atab td{padding:9px 6px;border-bottom:1px solid var(--line);text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.atab td.c-n{text-align:left;white-space:normal}.atab tr[data-id]{cursor:pointer}.atab tr[data-id]:hover td{background:color-mix(in srgb,var(--card2) 60%,transparent)}
-.acn{display:flex;align-items:center;gap:10px}.acn b{display:block;font-size:14px}.acn small{color:var(--mut);font-size:11.5px}.alg{flex:none;width:32px;height:32px;border-radius:10px;display:grid;place-items:center;font-size:12px;font-weight:800}
+.acn{display:flex;align-items:center;gap:10px}.acn b{display:block;font-size:14px}.acn small{color:var(--mut);font-size:11.5px}.alg{flex:none;width:32px;height:32px;border-radius:10px;display:grid;place-items:center;font-size:12px;font-weight:800;position:relative;overflow:hidden}.alg-i{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#fff;padding:3px;box-sizing:border-box}.lgi{width:18px;height:18px;border-radius:5px;object-fit:contain;background:#fff;padding:1px;vertical-align:-4px;margin-right:7px;box-sizing:border-box}
 @media (max-width:699px){.atab .c-q,.atab .c-a{display:none}.atab td,.atab th{padding:8px 4px}}
 .pstrip{position:absolute;top:0;right:0;width:58px;bottom:26px;z-index:5;cursor:ns-resize;border-left:1px dashed transparent;touch-action:none}.pstrip:hover{background:color-mix(in srgb,var(--card2) 50%,transparent);border-left-color:var(--line)}.pstrip.on{border-left-color:var(--acc)}
 /* v24: Depot wie bei Krypto – Beschriftungen, Block je Anbieter, gleiche Spaltenbreiten, „Verkauft“ einklappbar */
 .dvl{display:flex;gap:28px;flex-wrap:wrap;align-items:flex-end}.dvl .big{font-size:30px;font-weight:800}.dvl small.mut{font-size:11.5px}
 .aph{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:6px}.aph>b{display:flex;align-items:center;gap:8px;font-size:15px}.apl{width:26px;height:26px;border-radius:8px;display:grid;place-items:center;color:#0b0c0f;font-weight:800;font-size:13px}
 .aph .dhv{display:flex;gap:18px;text-align:right}.aph .dhv>span{display:flex;flex-direction:column;align-items:flex-end}.aph .dhv small{font-size:11px}
-.atab{table-layout:fixed}.atab th.c-n{width:26%}.atab th.c-q{width:8%}.atab th.c-a{width:10%}.atab th.c-v{width:13%}.atab th.c-g{width:12%}.atab th.c-gp{width:10%}.atab th.c-t{width:11%}.atab th.c-k{width:10%}.atab th{white-space:normal;line-height:1.2}.atab td.c-n{overflow:hidden}
-@media (max-width:699px){.atab th.c-n{width:27%}.atab th.c-v{width:19%}.atab th.c-g{width:17%}.atab th.c-gp{width:12%}.atab th.c-t{width:14%}.atab th.c-k{width:11%}.atab td,.atab th{font-size:12px}.dvl .big{font-size:24px}}
+.atab{table-layout:fixed}.atab th.c-n{width:22%}.atab th.c-q{width:7%}.atab th.c-a{width:9%}.atab th.c-v{width:12%}.atab th.c-g{width:11%}.atab th.c-gp{width:9%}.atab th.c-t{width:10%}.atab th.c-ga{width:11%}.atab th.c-k{width:9%}.atab th{white-space:normal;line-height:1.2}.atab td.c-n{overflow:hidden}
+@media (max-width:699px){.atab .c-k{display:none}.atab th.c-n{width:25%}.atab th.c-v{width:18%}.atab th.c-g{width:16%}.atab th.c-gp{width:12%}.atab th.c-t{width:14%}.atab th.c-ga{width:15%}.atab td,.atab th{font-size:12px}.dvl .big{font-size:24px}}
 details.sold>summary{cursor:pointer;list-style:none;display:flex;justify-content:space-between;align-items:center}details.sold>summary::-webkit-details-marker{display:none}details.sold>summary b:first-child::before{content:'▸ ';color:var(--mut)}details.sold[open]>summary b:first-child::before{content:'▾ '}details.sold[open]>summary{margin-bottom:8px}
 .sugd{position:fixed;inset:0;z-index:95;background:rgba(0,0,0,.55);display:grid;place-items:center;padding:16px}.sugc{max-width:420px;width:100%}.sugc .pform{display:grid;grid-template-columns:1fr 1fr;gap:8px}.sugc label{display:flex;flex-direction:column;font-size:12px;color:var(--mut);gap:4px}.sugc input{width:100%;padding:9px;border-radius:10px;border:1px solid var(--line2);background:var(--card2);color:var(--txt)}.toast{bottom:100px}
 .brand .bi{width:36px;height:36px;border-radius:11px;background:var(--acc2);color:var(--acc);display:grid;place-items:center}.brand .bi svg{width:21px;height:21px}
@@ -2164,7 +2184,7 @@ details.sold>summary{cursor:pointer;list-style:none;display:flex;justify-content
 <div class="ov" id="ov"></div>
 <nav id="nav">
   <button data-tab="home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>Übersicht</button>
-  <button data-tab="mkt"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></svg>Märkte</button>
+  <button data-tab="mkt" hidden style="display:none"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></svg>Märkte</button>
   <button data-tab="dep"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="13" rx="2.5"/><path d="M8 7V5.5A1.5 1.5 0 0 1 9.5 4h5A1.5 1.5 0 0 1 16 5.5V7"/><path d="M3 12.5h18"/></svg>Depot</button>
   <button data-tab="paper"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3h7l5 5v12a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h4"/></svg>Papier</button>
   <button data-tab="strat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></svg>Strategien</button>
@@ -2188,7 +2208,7 @@ const TILES = [['usa', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColo
 const inZone = r => r.f && r.f.lo && r.p <= r.f.lo;
 const tileRows = k => k === 'zone' ? D.rows.filter(inZone).sort((a, b) => a.p / a.f.lo - b.p / b.f.lo) : D.rows.filter(r => r.tile === k);
 const PS = D.pstrats, PORDER = Object.keys(PS).filter(k => k !== 'allw' && k !== 'cash');
-let tab = store('tab') || 'home', per = store('per2') || '5', real = store('real') === '1', tileSel = null, query = '', favs = new Set(JSON.parse(store('favs') || '[]'));
+let tab = (s => s === 'mkt' || s === 'fav' ? 'home' : s)(store('tab') || 'home'), per = store('per2') || '5', real = store('real') === '1', tileSel = null, query = '', favs = new Set(JSON.parse(store('favs') || '[]'));
 let STR = null, BM = null, charts = [];
 document.documentElement.dataset.theme = 'dark';
 $('upd').textContent = 'Stand ' + new Date(D.updated).toLocaleString('de-DE', {day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'}) + ' Uhr';
@@ -2386,20 +2406,23 @@ async function strLoad(){ if (STR) return STR; try { STR = await (await fetch('d
 async function bmLoad(){ if (BM) return BM; try { BM = await (await fetch('data/bm.json?v=' + encodeURIComponent(D.updated))).json(); } catch (e) { BM = {t: [], c: []}; } return BM; }
 const curveOf = (k, p) => { const o = STR && STR[k] && STR[k][p]; if (!o) return []; const d0 = o.s; return o.c.map(([d, v]) => [d, v * realF(d0, d)]); };
 // ---------- Seiten
-function render(){ clearCharts(); document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab || (tab === 'fav' && b.dataset.tab === 'mkt'))); store('tab', tab);
+function render(){ clearCharts(); document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab || ((tab === 'fav' || tab === 'mkt') && b.dataset.tab === 'home'))); store('tab', tab);
   const M = $('main'); if (tab === 'home') M.innerHTML = homeHtml(); else if (tab === 'mkt') M.innerHTML = mktHtml(); else if (tab === 'strat') M.innerHTML = stratListHtml(); else if (tab === 'fav') M.innerHTML = favPage(); else if (tab === 'dep') M.innerHTML = depotHtml(); else if (tab === 'paper') M.innerHTML = paperHtml(); else M.innerHTML = moreHtml();
   if (!$('ov').classList.contains('open')) document.body.style.overflow = ''; if (window.deskGroup) deskGroup(M);
   if (tab === 'dep') depotChart(); if (tab === 'strat' && STR) { homeChart(); renderLT(); } if (tab === 'mkt') { const q = $('q'); if (q) { q.value = query; q.oninput = e => { query = e.target.value.trim(); $('mlist').innerHTML = mktList(); }; } } }
-function favPage(){ const L = D.rows.filter(r => favs.has(r.id)); const bk = '<button class="back" data-tab="mkt">‹ Märkte</button>';
+function favPage(){ const L = D.rows.filter(r => favs.has(r.id)); const bk = '<button class="back" data-tab="home">‹ Übersicht</button>';
   return `${bk}<h2 style="margin-top:4px">Favoriten</h2>${L.length ? `<div class="card" style="padding:4px 12px">${L.map(r => rowHtml(r).replace('<div class="rt">', `<div class="rt">${r.sig ? sgBadge(r.sig.a) : ''}`)).join('')}</div>` : '<div class="card note">Noch keine Favoriten. Tippe bei einem Wert auf den Stern ★ – dann erscheint er hier.</div>'}`; }
 function favHtml(){ const L = D.rows.filter(r => favs.has(r.id)); return L.length ? `<h2>Favoriten</h2><div class="card" style="padding:4px 12px">${L.map(rowHtml).join('')}</div>` : ''; }
-function rowHtml(r){ return `<div class="row" data-id="${r.id}"><button class="star${favs.has(r.id) ? ' on' : ''}" data-fav="${r.id}" aria-label="Favorit">★</button><div class="nm"><b>${esc(r.n)}</b><small>${esc(r.sym)}${r.art !== 'A' ? ' · <span class="pill">' + (r.art === 'G' ? 'ETC' : 'ETF · Sparplan möglich') + '</span>' : ''}${inZone(r) ? ' · <span class="pill z">Kaufzone</span>' : r.f && r.f.hi && r.p >= r.f.hi ? ' · <span class="pill r">teuer</span>' : ''}</small></div><div class="rt"><b>${eur(r.p)}</b><small class="${cls(r.ch)}">${pc1(r.ch)}</small></div></div>`; }
+// v26: Firmenlogos (freier Logo-Dienst nach Börsenkürzel); ohne Treffer bleiben die farbigen Anfangsbuchstaben
+const logoUrl = r => { const s = String(r.sym || '').toUpperCase(); if (!s || r.art !== 'A') return ''; const b = s.replace(/\.(DE|F|XETRA|L|PA|AS|MI|MC|SW|VI|ST|CO|HE|OL|BR|LS|IR)$/, ''); return `https://financialmodelingprep.com/image-stock/${encodeURIComponent(b)}.png`; };
+const logoImg = (r, cls) => { const u = logoUrl(r); return u ? `<img class="${cls || 'lgi'}" src="${u}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ''; };
+function rowHtml(r){ return `<div class="row" data-id="${r.id}"><button class="star${favs.has(r.id) ? ' on' : ''}" data-fav="${r.id}" aria-label="Favorit">★</button><div class="nm"><b>${logoImg(r)}${esc(r.n)}</b><small>${esc(r.sym)}${r.art !== 'A' ? ' · <span class="pill">' + (r.art === 'G' ? 'ETC' : 'ETF · Sparplan möglich') + '</span>' : ''}${inZone(r) ? ' · <span class="pill z">Kaufzone</span>' : r.f && r.f.hi && r.p >= r.f.hi ? ' · <span class="pill r">teuer</span>' : ''}</small></div><div class="rt"><b>${eur(r.p)}</b><small class="${cls(r.ch)}">${pc1(r.ch)}</small></div></div>`; }
 function mktHtml(){ if (tileSel === 'sector') { const SN = D.sectn || {};
-    return `<button class="back" data-tile="">‹ Märkte</button><h2 style="margin-top:4px">Sektoren</h2>` + Object.keys(SN).map(sc => { const L = D.rows.filter(r => r.sec === sc), E = L.filter(r => r.art !== 'A'), A = L.filter(r => r.art === 'A');
+    return `<button class="back" data-tile="">‹ Übersicht</button><h2 style="margin-top:4px">Sektoren</h2>` + Object.keys(SN).map(sc => { const L = D.rows.filter(r => r.sec === sc), E = L.filter(r => r.art !== 'A'), A = L.filter(r => r.art === 'A');
       return L.length ? `<div class="card" style="padding:4px 12px"><small class="mut" style="display:block;padding-top:10px">${esc(SN[sc])} · ${A.length} Aktien</small>${E.concat(A).map(rowHtml).join('')}</div>` : ''; }).join(''); }
   if (tileSel) { const t = TILES.find(x => x[0] === tileSel), L = tileRows(tileSel), E = L.filter(r => r.art !== 'A'), A = L.filter(r => r.art === 'A');
-    if (tileSel === 'zone' && !L.length) return `<button class="back" data-tile="">‹ Märkte</button><div class="card note">Gerade ist keine Aktie in ihrer Kaufzone.</div>`;
-    return `<button class="back" data-tile="">‹ Märkte</button><h2 style="margin-top:4px">${esc(t[2])}</h2>${tileSel === 'zone' ? '<p class="note">Kurs unter dem Preis, bei dem das KGV so niedrig ist wie in den günstigsten 20 % der eigenen Vergangenheit. Billig kann auch heißen, dass die Firma Probleme hat – darum den Qualitäts-Check auf der Detailseite beachten.</p>' : ''}${E.length ? `<div class="card" style="padding:4px 12px"><small class="mut" style="display:block;padding-top:10px">Indizes & ETFs</small>${E.map(rowHtml).join('')}</div>` : ''}${A.length ? `<div class="card" style="padding:4px 12px"><small class="mut" style="display:block;padding-top:10px">Aktien</small>${A.map(rowHtml).join('')}</div>` : ''}`; }
+    if (tileSel === 'zone' && !L.length) return `<button class="back" data-tile="">‹ Übersicht</button><div class="card note">Gerade ist keine Aktie in ihrer Kaufzone.</div>`;
+    return `<button class="back" data-tile="">‹ Übersicht</button><h2 style="margin-top:4px">${esc(t[2])}</h2>${tileSel === 'zone' ? '<p class="note">Kurs unter dem Preis, bei dem das KGV so niedrig ist wie in den günstigsten 20 % der eigenen Vergangenheit. Billig kann auch heißen, dass die Firma Probleme hat – darum den Qualitäts-Check auf der Detailseite beachten.</p>' : ''}${E.length ? `<div class="card" style="padding:4px 12px"><small class="mut" style="display:block;padding-top:10px">Indizes & ETFs</small>${E.map(rowHtml).join('')}</div>` : ''}${A.length ? `<div class="card" style="padding:4px 12px"><small class="mut" style="display:block;padding-top:10px">Aktien</small>${A.map(rowHtml).join('')}</div>` : ''}`; }
   return `<input class="search" id="q" type="search" placeholder="Suchen: Name, ISIN, WKN oder Kürzel" autocomplete="off"><div class="btnrow" style="margin:10px 0 0"><button class="chip" data-tab="fav">★ Favoriten (${favs.size})</button></div><div id="mlist">${mktList()}</div>`; }
 function paperHtml(){ return `<h2>Papierdepot</h2><div class="card"><p class="note" style="margin-top:0">Hier laufen später die Aktien-Strategien live mit, mit je 10.000 € auf dem Papier, ohne Rückblick, genau wie bei Krypto.</p>
     <p class="note">Das Papierdepot startet, sobald die Strategien eingefroren sind. Vorher wäre der Vergleich nicht ehrlich, weil sich die Regeln noch ändern.</p></div>`; }
@@ -2524,6 +2547,11 @@ function hurdHtml(f, r){ const h = f.hd; if (!h) return ''; const ok2 = b => b ?
     ${D.zbt && D.zbt.b && D.zbt.n ? `<p class="note"><b>Über alle Aktien:</b> alte Regel ${D.zbt.b.n} Signale, Ø ${pc1(D.zbt.b.r1)} nach 1 Jahr (${D.zbt.b.h1 ?? '–'} % im Plus) · neue Regel ${D.zbt.n.n} Signale, Ø ${pc1(D.zbt.n.r1)} (${D.zbt.n.h1 ?? '–'} % im Plus). Die Liste enthält vor allem heute große Firmen – das schönt beide Regeln etwas.</p>` : ''}
     <p class="note">Ehrlich: Das ist nur diese eine Aktie und beruht auf Gewinnen, wie sie heute in den Daten stehen. Qualitäts-Note gibt es nur für heute – im Rückblick prüft Hürde 1 nur, ob der Gewinn je Aktie nicht gefallen ist.</p></div>`; }
 // v22: Fundamental-Kennzahlen und Qualitäts-Note
+// v26: Profitabilität rückwirkend – „x von y Jahren profitabel“, aufklappbar mit Balken der Nettomarge je Geschäftsjahr
+function histHtml(H){ if (!H || !H.length) return ''; const n = H.filter(x => x[2]).length, mx = Math.max(5, ...H.map(x => Math.abs(x[1] || 0)));
+  return `<details class="phist"><summary><b class="${n === H.length ? 'up' : n < H.length / 2 ? 'dn' : ''}">${n} von ${H.length} Jahren profitabel</b> <small class="mut">(${H[0][0]}–${H[H.length - 1][0]}) · antippen für Jahre</small></summary>
+    <div class="phb">${H.map(([y, nm, p]) => `<div class="phc" title="${y}: ${nm == null ? (p ? 'Gewinn' : 'Verlust') : nm.toLocaleString('de-DE') + ' %'}"><div class="phw"><i class="${p ? 'up' : 'dn'}" style="height:${nm == null ? 15 : Math.max(3, Math.min(50, Math.abs(nm) / mx * 50))}%;${p ? 'bottom:50%' : 'top:50%'}"></i></div><small>${nm == null ? (p ? '+' : '–') : Math.round(nm) + '%'}</small><small class="mut">${String(y).slice(2)}</small></div>`).join('')}</div>
+    <p class="note" style="margin:4px 0 0">Balken = Nettomarge des Geschäftsjahres (Gewinn ÷ Umsatz). Grün = Gewinn, rot = Verlust.</p></details>`; }
 function kennHtml(f, cur, big){ const m = f.m; if (!m) return ''; const P = f.qp || {}, q = f.qs;
   // v25: leere Felder mit Grund – damit klar ist, ob eine Zahl fehlt oder es sie bei dieser Firma nicht gibt
   const loss = (f.eps != null && f.eps <= 0) || (m.nm != null && m.nm < 0), noDiv = !(m.dy > 0), why = {eg3: loss ? 'Verlust – nicht berechenbar' : null, peg: loss ? 'Verlust' : m.eg3 != null && m.eg3 <= 0 ? 'kein Wachstum' : null,
@@ -2537,7 +2565,7 @@ function kennHtml(f, cur, big){ const m = f.m; if (!m) return ''; const P = f.qp
       ${pil('p', 'Profitabilität')}${pil('g', 'Wachstum')}${pil('h', 'Finanzielle Gesundheit')}${pil('c', 'Cashflow')}
       <p class="note">Kaufen zeigt die Einschätzung nur noch ab Note 50 – billig kann auch heißen, dass die Firma Probleme hat. Fehlende Zahlen zählen nicht, die Note wird aus den vorhandenen gerechnet.</p></div>
     <h2>Kennzahlen</h2><div class="card">
-      <small class="mut">Profitabilität</small>${row('Bruttomarge', `<span class="${cl(m.gm, 40, 15)}">${v(m.gm, ' %')}</span>`)}${row('Operative Marge', `<span class="${cl(m.om, 15, 0)}">${v(m.om, ' %')}</span>`)}${row('Nettomarge', `<span class="${cl(m.nm, 10, 0)}">${v(m.nm, ' %')}</span>`)}${row('Eigenkapitalrendite', `<span class="${cl(m.roe, 15, 0)}">${v(m.roe, ' %')}</span>`)}
+      <small class="mut">Profitabilität</small>${histHtml(m.hist)}${row('Bruttomarge', `<span class="${cl(m.gm, 40, 15)}">${v(m.gm, ' %')}</span>`)}${row('Operative Marge', `<span class="${cl(m.om, 15, 0)}">${v(m.om, ' %')}</span>`)}${row('Nettomarge', `<span class="${cl(m.nm, 10, 0)}">${v(m.nm, ' %')}</span>`)}${row('Eigenkapitalrendite', `<span class="${cl(m.roe, 15, 0)}">${v(m.roe, ' %')}</span>`)}
       <small class="mut" style="display:block;margin-top:10px">Wachstum (pro Jahr)</small>${row('Umsatz, 3 Jahre', `<span class="${cl(m.rg3, 5, 0)}">${v(m.rg3, ' %')}</span>`)}${row('Gewinn je Aktie, 3 Jahre', `<span class="${cl(m.eg3, 5, 0)}">${v(m.eg3, ' %', 1, 'eg3')}</span>`)}
       <small class="mut" style="display:block;margin-top:10px">Finanzielle Gesundheit</small>${row('Schulden ÷ Bilanzsumme', v(m.la, ' %', 0))}${row('Schulden ÷ Eigenkapital', v(m.de, '', 2))}${row('Zinsdeckung', m.ic == null ? R() : `<span class="${cl(m.ic, 8, 2)}">${v(m.ic, '×')}</span>`, 'operativer Gewinn ÷ Zinsen')}
       <small class="mut" style="display:block;margin-top:10px">Cashflow</small>${row('Freier Cashflow (12 M.)', m.fcf == null ? R() : `<span class="${m.fcf >= 0 ? 'up' : 'dn'}">${big(m.fcf)} ${esc(cur)}</span>`)}${row('Cashflow-Marge', v(m.fcfm, ' %'))}${row('Cashflow-Rendite', v(m.fcfy, ' %', 1, 'fcfy'), 'freier Cashflow ÷ Börsenwert')}
@@ -2551,10 +2579,11 @@ async function openVal(id){ const r = D.rows.find(x => x.id === id); if (!r) ret
   const ar = r.arch && r.arch[{m1: '1', m6: '1'}[vper] || vper], hasC = VAL.o && VAL.h && VAL.l, cand = hasC && vmode === 'candle', Z = (VAL.z || []).filter(z => z[0] >= t[i0]);
   ov.innerHTML = `<div class="otop"><button class="ibtn" data-close="1">‹</button><div class="t"><b>${esc(r.n)}</b><small>${esc(r.sym)}${r.isin ? ' · ' + esc(r.isin) : ''}${r.wkn ? ' · WKN ' + esc(r.wkn) : ''}${r.sec && D.sectn[r.sec] ? ' · ' + esc(D.sectn[r.sec]) : ''}</small></div><button class="star${favs.has(r.id) ? ' on' : ''}" data-fav="${r.id}" style="font-size:24px">★</button></div><div class="wrap">
     <div class="card"><div class="big">${eur(c[n - 1])}</div><div class="sub"><b class="${cls(ch)}">${pc1(ch)}</b> <span class="mut">${esc(VPER.find(x => x[0] === vper)[1])}</span>${bch != null ? ` · <span class="mut">All-World ${pc1(bch)}</span>` : ''}</div>
-      <div class="chart" id="vc" style="height:260px"></div><div class="tstrip" id="vcs">${HINT()}</div><div class="legend">${cand ? '<span>Kerzen (Tag)</span>' : `<span><i style="background:var(--acc)"></i>${esc(r.n)}</span>${bok ? `<span><i style="background:${GREY}"></i>All-World (gleicher Start)</span>` : ''}`}${Z.length ? '<span><i style="background:var(--up);opacity:.6"></i>Kaufzone</span><span><i style="background:var(--dn);opacity:.6"></i>Verkaufszone</span><span>▲▼ Eintritte (Ergebnis nach 1 Jahr)</span>' : ''}</div>
+      <div class="chart" id="vc" style="height:260px"></div><div class="tstrip" id="vcs">${HINT()}</div><div class="legend">${cand ? '<span>Kerzen (Tag)</span>' : `<span><i style="background:var(--acc)"></i>${esc(r.n)}</span>${bok ? `<span><i style="background:${GREY}"></i>All-World (gleicher Start)</span>` : ''}`}${Z.length && VOPT().z ? '<span><i style="background:var(--up);opacity:.6"></i>Kaufzone</span><span><i style="background:var(--dn);opacity:.6"></i>Verkaufszone</span><span>▲▼ Eintritte (Ergebnis nach 1 Jahr)</span>' : ''}</div>
       <div class="chips">${VPER.map(([k, l]) => `<button class="chip${vper === k ? ' on' : ''}" data-vper="${k}">${l}</button>`).join('')}</div>
-      <p class="note" style="margin:6px 0 0"><span style="color:#15803d">▲ Kauf</span> / <span style="color:#b91c1c">▼ Verkauf</span> = was du gemacht hast · <span style="color:#86efac">▲ Kaufen?</span> / <span style="color:#fca5a5">▼ Verkaufen?</span> = Vorschlag der Einschätzung – antippen zum Bestätigen.</p>
-      ${(VAL.ev || []).length ? `<div class="chips" style="margin-top:6px">${(VAL.ev || []).slice(-4).reverse().map((e, k) => `<button class="chip" data-sug="${(VAL.ev || []).length - 1 - k}" style="font-size:12px;padding:5px 10px;color:${e[1] === 'b' ? '#86efac' : '#fca5a5'}">${e[1] === 'b' ? 'Kaufen?' : 'Verkaufen?'} ${dstr(e[0])}</button>`).join('')}</div>` : ''}
+      <div class="chips" style="margin-top:6px"><button class="chip sm${VOPT().s ? ' on' : ''}" data-vopt="s">Vorschläge</button>${Z.length ? `<button class="chip sm${VOPT().z ? ' on' : ''}" data-vopt="z">Kauf-/Verkaufszone</button>` : ''}</div>
+      <p class="note" style="margin:6px 0 0"><span style="color:#15803d">▲ Kauf</span> / <span style="color:#b91c1c">▼ Verkauf</span> = was du gemacht hast${VOPT().s ? ' · <span style="color:#86efac">▲ Kaufen?</span> / <span style="color:#fca5a5">▼ Verkaufen?</span> = Vorschlag der Einschätzung – antippen zum Bestätigen' : ''}.</p>
+      ${VOPT().s && (VAL.ev || []).length ? `<div class="chips" style="margin-top:6px">${(VAL.ev || []).slice(-4).reverse().map((e, k) => `<button class="chip" data-sug="${(VAL.ev || []).length - 1 - k}" style="font-size:12px;padding:5px 10px;color:${e[1] === 'b' ? '#86efac' : '#fca5a5'}">${e[1] === 'b' ? 'Kaufen?' : 'Verkaufen?'} ${dstr(e[0])}</button>`).join('')}</div>` : ''}
       ${hasC ? `<div class="ctl" style="margin-top:6px"><span class="seg"><button data-vmode="line" class="${cand ? '' : 'on'}">Linie</button><button data-vmode="candle" class="${cand ? 'on' : ''}">Kerzen</button></span><small class="mut">${DESK ? 'Klicken und ziehen: messen' : 'Zwei Finger: messen'}</small></div>` : ''}</div>
     ${sigHtml(r)}${posHtml(r)}
     ${r.art === 'A' ? fundHtml(r) : ''}
@@ -2572,13 +2601,13 @@ async function openVal(id){ const r = D.rows.find(x => x.id === id); if (!r) ret
     cs2.setData(rows); cs2.setMarkers(evMarks().map(m => { let tt = rows[0].time; for (const x of rows) { if (x.time <= m.time) tt = x.time; else break; } return Object.assign(m, {time: tt}); })); chh.timeScale().fitContent(); charts.push(chh); chh._main = cs2; attachPStrip(el, chh, [{_s: cs2}]); attachMeasure(el, chh, main, cs2); attachStrip($('vcs'), chh); sugClick(chh); }
   function evMarks(){ const cs = getComputedStyle(document.documentElement), up = cs.getPropertyValue('--up').trim(), dn = cs.getPropertyValue('--dn').trim();
     const snap = d => { let lo = i0, hi = n - 1; if (d <= t[i0]) return t[i0]; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (t[m] <= d) lo = m; else hi = m - 1; } return t[lo]; };
-    const M = (VAL.ev || []).filter(e => e[0] >= t[i0]).map(([d, k, p, r1]) => ({time: snap(d) * 86400, position: k === 'b' ? 'belowBar' : 'aboveBar', shape: k === 'b' ? 'arrowUp' : 'arrowDown', color: k === 'b' ? '#86efac' : '#fca5a5', text: (k === 'b' ? 'Kaufen?' : 'Verkaufen?') + (r1 == null ? '' : ' ' + pc1(r1))}));
+    const M = (VOPT().s ? (VAL.ev || []) : []).filter(e => e[0] >= t[i0]).map(([d, k, p, r1]) => ({time: snap(d) * 86400, position: k === 'b' ? 'belowBar' : 'aboveBar', shape: k === 'b' ? 'arrowUp' : 'arrowDown', color: k === 'b' ? '#86efac' : '#fca5a5', text: (k === 'b' ? 'Kaufen?' : 'Verkaufen?') + (r1 == null ? '' : ' ' + pc1(r1))}));
     txList(r).E.filter(e => e.d && Math.floor(Date.parse(e.d + 'T12:00:00Z') / 864e5) >= t[i0]).forEach(e => { const d = Math.floor(Date.parse(e.d + 'T12:00:00Z') / 864e5), b = e.n > 0;
       M.push({time: snap(d) * 86400, position: b ? 'belowBar' : 'aboveBar', shape: b ? 'arrowUp' : 'arrowDown', color: b ? '#15803d' : '#b91c1c', text: (b ? 'Kauf' : 'Verkauf') + (INC ? ' · ' + eur(e.p) : ` · ${Math.abs(e.n).toLocaleString('de-DE', {maximumFractionDigits: 4})} Stk · ${eur(e.p)} · ${eur(Math.abs(e.n * e.p))}`)}); });
     return M.sort((a, b) => a.time - b.time); }
   function sugClick(chh){ if (!chh) return; chh.subscribeClick(p => { if (!p || p.time == null) return; const d = Math.round(p.time / 86400), wk = cand && (n - i0) > 700 ? 8 : 4;
       const ev = (VAL.ev || []).filter(e => Math.abs(e[0] - d) <= wk).sort((a, b) => Math.abs(a[0] - d) - Math.abs(b[0] - d))[0]; if (ev) sugDialog(r, ev); }); }
-  function zoneSeries(chh){ if (!Z.length) return; const cs = getComputedStyle(document.documentElement), up = cs.getPropertyValue('--up').trim(), dn = cs.getPropertyValue('--dn').trim(), fz = d => real ? cpiAt(t[i0]) / cpiAt(Math.min(d, t[n - 1])) : 1;
+  function zoneSeries(chh){ if (!Z.length || !VOPT().z) return; const cs = getComputedStyle(document.documentElement), up = cs.getPropertyValue('--up').trim(), dn = cs.getPropertyValue('--dn').trim(), fz = d => real ? cpiAt(t[i0]) / cpiAt(Math.min(d, t[n - 1])) : 1;
     const a = chh.addAreaSeries({lineColor: up + '99', topColor: up + '40', bottomColor: up + '08', lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false, autoscaleInfoProvider: () => null});
     a.setData(Z.map(z => ({time: z[0] * 86400, value: z[1] * fz(z[0])})));
     const h = chh.addAreaSeries({autoscaleInfoProvider: () => null, lineColor: dn + '99', topColor: dn + '08', bottomColor: dn + '38', invertFilledArea: true, lineWidth: 1, lineStyle: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false});
@@ -2589,6 +2618,9 @@ const SIGT = {kaufen: ['Kaufen', 'z'], halten: ['Halten', ''], verkaufen: ['Verk
 // v25: ein einheitliches Schild für Kaufen / Halten / Verkaufen – überall gleich (Übersicht, Favoriten, Depot, Wert-Ansicht)
 const sgBadge = (a, big) => { const x = {kaufen: ['Kaufen', 'up'], halten: ['Halten', ''], verkaufen: ['Verkaufen', 'dn']}[a]; return x ? `<span class="sgb ${x[1]}${big ? ' lg' : ''}">${x[0]}</span>` : ''; };
 const sigPill = a => sgBadge(a, 1) || '<span class="sgb">–</span>';
+// v26: Vorschlagspfeile und Kauf-/Verkaufszonen im Chart ein-/ausschaltbar (standardmäßig aus)
+const VOPT = () => { try { return Object.assign({s: 0, z: 0}, JSON.parse(store('vopt') || '{}')); } catch (e) { return {s: 0, z: 0}; } };
+document.addEventListener('click', e => { const b = e.target.closest('[data-vopt]'); if (!b) return; const o = VOPT(); o[b.dataset.vopt] = o[b.dataset.vopt] ? 0 : 1; store('vopt', JSON.stringify(o)); if (location.hash.startsWith('#v:')) { const y = $('ov').scrollTop; openVal(decodeURIComponent(location.hash.slice(3))).then(() => { $('ov').scrollTop = y; }); } });
 function sigHtml(r){ const g = r.sig; if (!g) return ''; return `<h2>Einschätzung</h2><div class="card"><div class="ctl">${sigPill(g.a)}<small class="mut">${r.art === 'A' ? 'Bewertung + Qualität + Trend' : 'Trend-Regel'}</small></div><ul class="why">${g.w.map(x => `<li>${esc(x)}</li>`).join('')}</ul><p class="note">Regelbasiert aus den Daten dieser Seite, keine Anlageberatung.</p></div>`; }
 let POSA = {}; try { POSA = JSON.parse(store('pos') || '{}') || {}; } catch (e) { POSA = {}; }
 const posSave = () => store('pos', JSON.stringify(POSA));
@@ -2620,14 +2652,14 @@ function depotEvents(){ const ev = {}; let undated = 0, oldImp = false;
 
 // Depot als Tabelle: Name, Stück, Ø Kaufkurs, Wert, Gewinn, %, Einschätzung – Spaltenkopf antippen = sortieren
 let ASORT = (() => { try { return JSON.parse(store('dsort') || 'null') || {k: 'v', d: -1}; } catch (e) { return {k: 'v', d: -1}; } })();
-const ACOLS = [['n', 'Aktie / ETF'], ['q', 'Stück'], ['a', 'Ø Kauf'], ['v', 'Positionswert'], ['g', 'Gewinn'], ['gp', 'Gewinn %'], ['t', 'Steuer bei Verkauf'], ['k', 'Anzahl Käufe']];
+const ACOLS = [['n', 'Aktie / ETF'], ['q', 'Stück'], ['a', 'Ø Kauf'], ['v', 'Positionswert'], ['g', 'Gewinn'], ['gp', 'Gewinn %'], ['t', 'Steuer bei Verkauf'], ['ga', 'Gewinn nach Verkauf'], ['k', 'Anzahl Käufe']];
 const ini = s => { const w = String(s || '?').replace(/[^A-Za-zÄÖÜäöü0-9 ]/g, '').split(' ').filter(Boolean); return ((w[0] || '?')[0] + (w[1] ? w[1][0] : (w[0] || '')[1] || '')).toUpperCase(); };
 const hueOf = s => { let h = 0; for (const ch of String(s)) h = (h * 31 + ch.charCodeAt(0)) % 360; return h; };
-function depTab(L){ const val = (x, k) => k === 'n' ? x.r.n : k === 'k' ? x.k || 0 : k === 't' ? x.tx || 0 : k === 'q' ? x.n : k === 'a' ? (x.n ? x.c / x.n : 0) : k === 'v' ? x.v : k === 'g' ? x.g : (x.c ? x.g / x.c : 0);
+function depTab(L){ const val = (x, k) => k === 'n' ? x.r.n : k === 'k' ? x.k || 0 : k === 't' ? x.tx || 0 : k === 'ga' ? x.g - (x.tx || 0) : k === 'q' ? x.n : k === 'a' ? (x.n ? x.c / x.n : 0) : k === 'v' ? x.v : k === 'g' ? x.g : (x.c ? x.g / x.c : 0);
   const R = L.slice().sort((a, b) => { const A = val(a, ASORT.k), B = val(b, ASORT.k); return (typeof A === 'string' ? A.localeCompare(B) : A - B) * ASORT.d; });
   return `<div class="tw"><table class="atab"><thead><tr>${ACOLS.map(([k, l]) => `<th data-as="${k}" class="c-${k}${ASORT.k === k ? ' on' : ''}">${l}${ASORT.k === k ? (ASORT.d > 0 ? ' ▲' : ' ▼') : ''}</th>`).join('')}</tr></thead><tbody>
-    ${R.map(x => { const gp = x.c ? x.g / x.c * 100 : null; return `<tr data-id="${x.r.id}"><td class="c-n"><span class="acn"><span class="alg" style="background:hsl(${hueOf(x.r.n)} 45% 22%);color:hsl(${hueOf(x.r.n)} 80% 75%)">${esc(ini(x.r.n))}</span><span><b>${esc(x.r.n)}</b><small>${esc(x.r.sym)}${x.r.sig ? ' ' + sgBadge(x.r.sig.a) : ''}</small></span></span></td>
-      <td class="c-q">${INC ? '••' : x.n.toLocaleString('de-DE', {maximumFractionDigits: 4})}</td><td class="c-a">${eurP(x.n ? x.c / x.n : null)}</td><td class="c-v"><b>${eurP(x.v)}</b></td><td class="c-g ${cls(x.g)}">${eurP(x.g)}</td><td class="c-gp ${cls(x.g)}">${pc1(gp)}</td><td class="c-t">${x.tx > 0.5 ? eurP(x.tx) : '<small class="mut">–</small>'}</td><td class="c-k">${x.k || 0}</td></tr>`; }).join('')}</tbody></table></div>`; }
+    ${R.map(x => { const gp = x.c ? x.g / x.c * 100 : null; return `<tr data-id="${x.r.id}"><td class="c-n"><span class="acn"><span class="alg" style="background:hsl(${hueOf(x.r.n)} 45% 22%);color:hsl(${hueOf(x.r.n)} 80% 75%)">${esc(ini(x.r.n))}${logoImg(x.r, 'alg-i')}</span><span><b>${esc(x.r.n)}</b><small>${esc(x.r.sym)}${x.r.sig ? ' ' + sgBadge(x.r.sig.a) : ''}</small></span></span></td>
+      <td class="c-q">${INC ? '••' : x.n.toLocaleString('de-DE', {maximumFractionDigits: 4})}</td><td class="c-a">${eurP(x.n ? x.c / x.n : null)}</td><td class="c-v"><b>${eurP(x.v)}</b></td><td class="c-g ${cls(x.g)}">${eurP(x.g)}</td><td class="c-gp ${cls(x.g)}">${pc1(gp)}</td><td class="c-t">${x.tx > 0.5 ? eurP(x.tx) : '<small class="mut">–</small>'}</td><td class="c-ga ${cls(x.g - (x.tx || 0))}">${eurP(x.g - (x.tx || 0))}</td><td class="c-k">${x.k || 0}</td></tr>`; }).join('')}</tbody></table></div>`; }
 document.addEventListener('click', e => { const h = e.target.closest('[data-as]'); if (!h) return; e.stopPropagation(); const k = h.dataset.as; ASORT = ASORT.k === k ? {k, d: -ASORT.d} : {k, d: k === 'n' ? 1 : -1}; store('dsort', JSON.stringify(ASORT)); render(); }, true);
 const APV = t => t.pv || 'Scalable', APVC = {Scalable: '#22d3ee', 'Trade Republic': '#f472b6', Andere: '#a78bfa'}, apvCol = p => APVC[p] || '#a78bfa';
 let DEPNOW = null;
@@ -2825,7 +2857,7 @@ document.addEventListener('click', e => { const g = s => e.target.closest(s);
   if ((b = g('[data-vmode]'))) { vmode = b.dataset.vmode; store('vmode', vmode); reopen(); return; }
   if ((b = g('[data-lt]'))) { ltSel = b.dataset.lt; store('lt', ltSel); renderLT(); return; }
   if ((b = g('[data-pk]'))) { report(+b.dataset.pk); return; }
-  if ((b = g('[data-tile]'))) { tileSel = b.dataset.tile || null; if (tileSel) tab = 'mkt'; render(); window.scrollTo(0, 0); return; }
+  if ((b = g('[data-tile]'))) { tileSel = b.dataset.tile || null; tab = tileSel ? 'mkt' : 'home'; render(); window.scrollTo(0, 0); return; }
   if ((b = g('[data-st]'))) { location.hash = 'st:' + b.dataset.st; return; }
   if ((b = g('.row[data-id], tr[data-id], .mcard[data-id]'))) { location.hash = 'v:' + b.dataset.id; return; } });
 window.addEventListener('hashchange', () => { const h = decodeURIComponent(location.hash.slice(1)); if (h.startsWith('st:')) openStrat(h.slice(3)); else if (h.startsWith('v:')) openVal(h.slice(2)); else if ($('ov').classList.contains('open')) closeOv(); });
