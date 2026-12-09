@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 26 – 09.12.2026 17:11
-APP_VERSION = "26 (09.12.2026 17:11)"
+# Aktien-Dashboard – Version 27 – 09.12.2026 18:15
+APP_VERSION = "27 (09.12.2026 18:15)"
 import os, sys, json, time, math, re, datetime as dt
 import numpy as np
 import pandas as pd
@@ -1026,6 +1026,12 @@ def sec_fund(cikmap, sym):
                 continue
             if key in FLOW:
                 rows = [(dnum(x["start"]), dnum(x["end"]), float(x["val"]), dnum(x["filed"])) for x in arr if x.get("start") and str(x.get("form", "")).startswith("10-")]
+                if key == "eps":   # v27: jeden gemeldeten Gewinn je Aktie auf die heutige Aktienzahl umrechnen (Splits nach dem Meldetag), sonst mischt das 12-Monats-Fenster alte und neue Aktien (z. B. Booking)
+                    SP = [(int(d.timestamp() // 86400), r) for d, r in (YX.get(sym, (None, []))[1] or []) if r and abs(r - 1) > 1e-6]
+                    if SP:
+                        fac = lambda f_: float(np.prod([r for d, r in SP if d > f_])) if any(d > f_ for d, r in SP) else 1.0
+                        rows = [(a_, e_, v_ / fac(f_), f_) for a_, e_, v_, f_ in rows]
+                        res["epsadj"] = 1
                 v = ttm_from_facts(rows)
             else:
                 first = {}
@@ -1082,6 +1088,26 @@ def yf_shares_now(sym):
         except Exception as e:
             diag("yf", f"{sym} Aktienzahl: {str(e)[:60]}")
     return None
+
+
+YSEC = {"Technology": "it", "Communication Services": "com", "Consumer Cyclical": "cd", "Consumer Defensive": "st", "Healthcare": "hc", "Financial Services": "fin",
+        "Energy": "en", "Industrials": "ind", "Utilities": "ut", "Basic Materials": "mat", "Real Estate": "re"}
+SECX = {}
+def yf_sector(sym):
+    """v27: Sektor für Werte, die nicht in der festen Liste stehen (z. B. aus wunsch.txt) – von Yahoo (assetProfile)."""
+    if OFFLINE: return None
+    if sym in SECX: return SECX[sym]
+    out = None
+    try:
+        c = yf_crumb()
+        r = S.get(f"https://query2.finance.yahoo.com/v10/finance/quoteSummary/{sym}", params={"modules": "assetProfile", **({"crumb": c} if c else {})}, timeout=20)
+        if r.status_code == 200:
+            ap = (((r.json().get("quoteSummary") or {}).get("result") or [{}])[0] or {}).get("assetProfile") or {}
+            out = YSEC.get(ap.get("sector"))
+    except Exception as e:
+        diag("yf", f"{sym} Sektor: {str(e)[:60]}")
+    SECX[sym] = out
+    return out
 
 
 def yf_fund(sym):
@@ -1194,7 +1220,7 @@ def load_fund(stocks):
                 f = sec_fund(cikmap, sym)
             if not f:
                 f = yf_fund(sym); time.sleep(0.3)
-                if f and f.get("cur") and f["cur"] != {"GBp": "GBP", "GBX": "GBP"}.get(cur, cur):
+                if f and f.get("cur") and f["cur"] != cur:   # v27: auch GBP ↔ Pence
                     f["fcur"] = f["cur"]; f["pcur"] = cur                       # wird mit dem Tages-Wechselkurs umgerechnet
         except Exception as e:
             log(f"{sym}: Kennzahlen fehlgeschlagen ({str(e)[:80]})")
@@ -1287,10 +1313,13 @@ def fmetrics(f, px_now, pe_now, ps_now):
     return out, qs, P
 
 
+MINH = 1250   # v27: Mindest-Historie für Kauf-/Verkaufszonen ≈ 5 Börsenjahre
+
+
 def val_series(f, t, raw_unsplit, raw_split):
     """Tägliches KGV, Kaufzone (20 %-Quantil der eigenen Historie) und Teuer-Grenze (80 %), Qualität – alles Punkt-für-Punkt ohne Blick in die Zukunft."""
     n = len(t)
-    px = raw_unsplit if f.get("src") == "SEC" else raw_split
+    px = raw_unsplit if f.get("src") == "SEC" and not f.get("epsadj") else raw_split   # v27: SEC-Gewinne sind jetzt splitbereinigt → bereinigter Kurs
     eps, epsend = asof(f.get("eps"), t)
     pe = np.where(eps > 0, px / eps, np.nan)
     ni, _ = asof(f.get("ni"), t); rev, revend = asof(f.get("rev"), t); li, _ = asof(f.get("liab"), t); asst, _ = asof(f.get("assets"), t)
@@ -1313,7 +1342,7 @@ def val_series(f, t, raw_unsplit, raw_split):
     for j in range(n):
         if newm[j]:
             h = pe[max(0, j - 2520):j + 1]; h = h[~np.isnan(h)]          # Maßstab: die letzten 10 Jahre
-            if len(h) >= 60:                        # so früh wie möglich (anfangs wenige Vergleichswerte)
+            if len(h) >= MINH:                      # v27: erst ab 5 Jahren KGV-Historie – vorher gibt es keine ehrliche Zone
                 h = np.clip(h, 0, 200); cur_lo, cur_hi, cur_md = np.percentile(h, 20), np.percentile(h, 80), np.percentile(h, 50)
         lo[j], hi[j], md[j] = cur_lo, cur_hi, cur_md
     # v21: Kurs-Umsatz-Verhältnis (KUV) für Firmen ohne Gewinn – Aktienzahl aus Gewinn ÷ Gewinn je Aktie
@@ -1329,7 +1358,7 @@ def val_series(f, t, raw_unsplit, raw_split):
     for j in range(n):
         if newm[j]:
             h = ps[max(0, j - 2520):j + 1]; h = h[~np.isnan(h)]
-            if len(h) >= 60:
+            if len(h) >= MINH:
                 h = np.clip(h, 0, 200); a_lo, a_hi = np.percentile(h, 20), np.percentile(h, 80)
         pslo[j], pshi[j] = a_lo, a_hi
     okp = ~np.isnan(ps)
@@ -1342,7 +1371,13 @@ def val_series(f, t, raw_unsplit, raw_split):
         last = pe[ok][-1]; pct_now = float((h < last).mean() * 100) if len(h) else None
     else:
         pct_now = None
-    return {"pe": pe, "eps": eps, "lo": lo, "hi": hi, "md": md, "q": q, "ni": ni, "rev": rev, "rev_old": rev_old, "li": li, "assets": asst, "pct": pct_now, "px": px,
+    # v27: geglätteter Gewinn je Aktie für die Zonen – Mittel aus heute, vor 1 und vor 2 Jahren (nur positive Werte), damit ein Ausnahmejahr die Zone nicht verschiebt
+    eps_s = np.full(n, np.nan)
+    for j in range(n):
+        vals = [eps[k] for k in (j, j - 252, j - 504) if k >= 0 and eps[k] == eps[k]]
+        if vals and eps[j] == eps[j] and eps[j] > 0:
+            pos = [x for x in vals if x > 0]; eps_s[j] = float(np.mean(pos)) if len(pos) == len(vals) else eps[j]
+    return {"eps_s": eps_s, "pe": pe, "eps": eps, "lo": lo, "hi": hi, "md": md, "q": q, "ni": ni, "rev": rev, "rev_old": rev_old, "li": li, "assets": asst, "pct": pct_now, "px": px,
             "ps": ps, "rps": rps, "pslo": pslo, "pshi": pshi, "ps_pct": ps_pct}
 
 
@@ -1752,7 +1787,7 @@ def main():
             for d, r in sp:
                 mult[t < int(d.timestamp() // 86400)] *= r
             fd = F[sym]
-            if fd.get("fcur") and fd.get("fcur") != {"GBp": "GBP", "GBX": "GBP"}.get(fd.get("pcur"), fd.get("pcur")):
+            if fd.get("fcur") and fd.get("fcur") != fd.get("pcur"):   # v27: auch GBP-Gewinn bei Kurs in Pence (GBp) umrechnen – sonst KGV ×100 (National Grid)
                 # Gewinn je Aktie in die Handelswährung umrechnen (Tageskurs) und bei ADRs mit dem Verhältnis multiplizieren
                 def rate(c):                                            # Einheiten der Währung c je Euro, auf die Tage t gelegt
                     if c == "EUR": return np.ones(len(t))
@@ -1857,7 +1892,7 @@ def main():
                     dj[col] = [sig(x) for x in a]
         fs = None
         if sym in VS:
-            v = VS[sym]; zl = v["eps"] * v["lo"] * v["conv"]; zh = v["eps"] * v["hi"] * v["conv"]; z = []
+            v = VS[sym]; es = np.where(v["eps_s"] > 0, v["eps_s"], v["eps"]); zl = es * v["lo"] * v["conv"]; zh = es * v["hi"] * v["conv"]; z = []   # v27: Zonen aus geglättetem Gewinn
             kuv = not (v["pe"][-1] > 0) and v.get("ps") is not None and v["ps"][-1] > 0 and v["pslo"][-1] > 0     # kein Gewinn → Zonen nach Umsatz (KUV)
             if kuv:
                 zl = np.where(v["eps"] > 0, zl, v["rps"] * v["pslo"] * v["conv"]); zh = np.where(v["eps"] > 0, zh, v["rps"] * v["pshi"] * v["conv"])
@@ -1979,7 +2014,7 @@ def main():
                 arch[pk] = {"s": int(t[i0]), "b": round(bnet, 4) if bnet else None, "st": st}
         rows.append({"id": fid, "n": m["n"], "isin": m["isin"], "wkn": m["wkn"], "sym": sym, "art": m["art"], "tf": m["tf"], "tile": m["tile"], "cur": m["cur"],
                      "p": sig(c[-1]), "ch": round((c[-1] / c[-2] - 1) * 100, 2), "d": int(t[-1]), "first": int(t[0]), "chg": ch, "arch": arch,
-                     "sec": SECT.get(sym) or SECT_ETF.get(sym), "f": fs, "sig": sigo,
+                     "sec": SECT.get(sym) or SECT_ETF.get(sym) or (yf_sector(sym) if meta[sym]["art"] == "A" else None), "f": fs, "sig": sigo,
                      "sp": [[int(d.timestamp() // 86400), round(r_, 6)] for d, r_ in (YX.get(sym, (None, []))[1] or []) if r_ and abs(r_ - 1) > 1e-6]})
     with open("site/data/lt.json", "w") as f:
         json.dump(LT, f, separators=(",", ":"), default=jdef)
@@ -2151,7 +2186,7 @@ a{color:var(--acc)}
 .more{display:block;width:100%;border:0;background:none;color:var(--acc);font-weight:700;padding:12px 0;cursor:pointer;text-align:left}
 .tstrip{margin:2px -6px 6px;height:26px;border-radius:9px;background:var(--card2);color:var(--mut);font-size:11px;display:flex;align-items:center;justify-content:center;touch-action:none;user-select:none;cursor:ew-resize}
 .chart{touch-action:none}.vln{position:absolute;top:0;bottom:24px;width:0;border-left:1px dashed var(--mut);z-index:2;pointer-events:none;display:none}
-.sgs{display:block;font-size:10.5px;font-weight:800;margin-bottom:2px}.sgb{display:inline-block;font-size:10.5px;font-weight:800;line-height:1.2;padding:2px 7px;border-radius:7px;border:1px solid color-mix(in srgb,var(--mut) 55%,transparent);color:var(--txt);background:color-mix(in srgb,var(--mut) 12%,transparent);white-space:nowrap;align-self:flex-start}.sgb.up{color:var(--up);border-color:color-mix(in srgb,var(--up) 60%,transparent);background:color-mix(in srgb,var(--up) 13%,transparent)}.sgb.dn{color:var(--dn);border-color:color-mix(in srgb,var(--dn) 60%,transparent);background:color-mix(in srgb,var(--dn) 12%,transparent)}.sgb.lg{font-size:13px;padding:4px 12px;border-radius:9px}.phist{margin:6px 0 8px}.phist summary{cursor:pointer;font-size:13.5px}.phb{display:flex;gap:3px;align-items:stretch;margin-top:8px;overflow-x:auto;padding-bottom:2px}.phc{flex:1 0 22px;display:flex;flex-direction:column;align-items:center;font-size:9.5px}.phw{position:relative;height:70px;width:100%;border-bottom:0}.phw::after{content:'';position:absolute;left:0;right:0;top:50%;border-top:1px solid var(--line)}.phw i{position:absolute;left:18%;right:18%;border-radius:3px;max-height:50%}.phw i.up{background:var(--up)}.phw i.dn{background:var(--dn)}.phc small{font-size:9.5px;line-height:1.3}.ftab{table-layout:auto;min-width:760px}.ftab th{cursor:pointer;white-space:nowrap;font-size:11.5px}.ftab th.on{color:var(--acc)}.ftab td{font-size:13px;white-space:nowrap}.ftab td.f-n,.ftab th.f-n{text-align:left;max-width:200px;overflow:hidden;text-overflow:ellipsis}#fbox summary{cursor:pointer}.rt .sgb{display:block;width:max-content;margin:0 0 3px auto}.sgs.up{color:var(--up)}.sgs.dn{color:var(--dn)}
+.sgs{display:block;font-size:10.5px;font-weight:800;margin-bottom:2px}.sgb{display:inline-block;font-size:10.5px;font-weight:800;line-height:1.2;padding:2px 7px;border-radius:7px;border:1px solid color-mix(in srgb,var(--mut) 55%,transparent);color:var(--txt);background:color-mix(in srgb,var(--mut) 12%,transparent);white-space:nowrap;align-self:flex-start}.sgb.up{color:var(--up);border-color:color-mix(in srgb,var(--up) 60%,transparent);background:color-mix(in srgb,var(--up) 13%,transparent)}.sgb.dn{color:var(--dn);border-color:color-mix(in srgb,var(--dn) 60%,transparent);background:color-mix(in srgb,var(--dn) 12%,transparent)}.sgb.lg{font-size:13px;padding:4px 12px;border-radius:9px}.phist{margin:6px 0 8px}.phist summary{cursor:pointer;font-size:13.5px}.phb{display:flex;gap:3px;align-items:stretch;margin-top:8px;overflow-x:auto;padding-bottom:2px}.phc{flex:1 0 22px;display:flex;flex-direction:column;align-items:center;font-size:9.5px}.phw{position:relative;height:70px;width:100%;border-bottom:0}.phw::after{content:'';position:absolute;left:0;right:0;top:50%;border-top:1px solid var(--line)}.phw i{position:absolute;left:18%;right:18%;border-radius:3px;max-height:50%}.phw i.up{background:var(--up)}.phw i.dn{background:var(--dn)}.phc small{font-size:9.5px;line-height:1.3}.ftab{table-layout:auto;min-width:760px}.ftab th{cursor:pointer;white-space:nowrap;font-size:11.5px}.ftab th.on{color:var(--acc)}.ftab td{font-size:13px;white-space:nowrap}.ftab td.f-n,.ftab th.f-n{text-align:left;max-width:200px;overflow:hidden;text-overflow:ellipsis}#fbox summary{cursor:pointer}.apl{position:relative;overflow:hidden}.apli{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#fff;padding:2px;box-sizing:border-box}.apc{margin-top:10px;border-top:1px solid var(--line);padding-top:8px}.aph .dhv{flex-wrap:wrap;justify-content:flex-end}.rt .sgb{display:block;width:max-content;margin:0 0 3px auto}.sgs.up{color:var(--up)}.sgs.dn{color:var(--dn)}
 .pform label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--mut);font-weight:600}.pform #pBtn{grid-column:1/-1}.suf{position:relative;display:block}.suf input{padding-right:52px!important}.suf em{position:absolute;right:12px;top:50%;transform:translateY(-50%);font-style:normal;color:var(--mut);font-size:13px;pointer-events:none}
 .imp{width:100%;border-collapse:collapse;font-size:13px}.btnrow{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}.btnrow .chip{border:1px solid var(--line2)}
 .why{margin:10px 0 0;padding-left:18px;font-size:14px;line-height:1.6}
@@ -2165,7 +2200,7 @@ nav#nav button{font-size:10.5px;padding:3px 4px;flex:1;min-width:0}nav#nav butto
 .wrap{padding-bottom:120px}
 .atab{width:100%;border-collapse:collapse;font-size:13px}.atab th{font-size:11px;color:var(--mut);font-weight:650;text-align:right;padding:6px;border-bottom:1px solid var(--line);cursor:pointer;user-select:none;white-space:nowrap}.atab th.on{color:var(--acc)}.atab th.c-n{text-align:left}
 .atab td{padding:9px 6px;border-bottom:1px solid var(--line);text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.atab td.c-n{text-align:left;white-space:normal}.atab tr[data-id]{cursor:pointer}.atab tr[data-id]:hover td{background:color-mix(in srgb,var(--card2) 60%,transparent)}
-.acn{display:flex;align-items:center;gap:10px}.acn b{display:block;font-size:14px}.acn small{color:var(--mut);font-size:11.5px}.alg{flex:none;width:32px;height:32px;border-radius:10px;display:grid;place-items:center;font-size:12px;font-weight:800;position:relative;overflow:hidden}.alg-i{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#fff;padding:3px;box-sizing:border-box}.lgi{width:18px;height:18px;border-radius:5px;object-fit:contain;background:#fff;padding:1px;vertical-align:-4px;margin-right:7px;box-sizing:border-box}
+.acn{display:flex;align-items:center;gap:10px}.acn b{display:block;font-size:14px}.acn small{color:var(--mut);font-size:11.5px}.alg{flex:none;width:32px;height:32px;border-radius:10px;display:grid;place-items:center;font-size:12px;font-weight:800;position:relative;overflow:hidden}.alg-i{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#3a404c;padding:3px;box-sizing:border-box}.lgi{width:18px;height:18px;border-radius:5px;object-fit:contain;background:#3a404c;padding:1px;vertical-align:-4px;margin-right:7px;box-sizing:border-box}
 @media (max-width:699px){.atab .c-q,.atab .c-a{display:none}.atab td,.atab th{padding:8px 4px}}
 .pstrip{position:absolute;top:0;right:0;width:58px;bottom:26px;z-index:5;cursor:ns-resize;border-left:1px dashed transparent;touch-action:none}.pstrip:hover{background:color-mix(in srgb,var(--card2) 50%,transparent);border-left-color:var(--line)}.pstrip.on{border-left-color:var(--acc)}
 /* v24: Depot wie bei Krypto – Beschriftungen, Block je Anbieter, gleiche Spaltenbreiten, „Verkauft“ einklappbar */
@@ -2415,7 +2450,9 @@ function favPage(){ const L = D.rows.filter(r => favs.has(r.id)); const bk = '<b
 function favHtml(){ const L = D.rows.filter(r => favs.has(r.id)); return L.length ? `<h2>Favoriten</h2><div class="card" style="padding:4px 12px">${L.map(rowHtml).join('')}</div>` : ''; }
 // v26: Firmenlogos (freier Logo-Dienst nach Börsenkürzel); ohne Treffer bleiben die farbigen Anfangsbuchstaben
 const logoUrl = r => { const s = String(r.sym || '').toUpperCase(); if (!s || r.art !== 'A') return ''; const b = s.replace(/\.(DE|F|XETRA|L|PA|AS|MI|MC|SW|VI|ST|CO|HE|OL|BR|LS|IR)$/, ''); return `https://financialmodelingprep.com/image-stock/${encodeURIComponent(b)}.png`; };
-const logoImg = (r, cls) => { const u = logoUrl(r); return u ? `<img class="${cls || 'lgi'}" src="${u}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ''; };
+// v27: zuerst Logo nach ISIN (Parqet, deckt auch Europa ab), dann nach Börsenkürzel; grauer Hintergrund, damit weiße und dunkle Logos sichtbar sind
+const logoImg = (r, cls) => { if (r.art !== 'A') return ''; const a = r.isin ? `https://assets.parqet.com/logos/isin/${encodeURIComponent(r.isin)}?format=png` : '', b = logoUrl(r); if (!a && !b) return '';
+  return `<img class="${cls || 'lgi'}" src="${a || b}" ${a && b ? `data-alt="${b}"` : ''} alt="" loading="lazy" referrerpolicy="no-referrer" onerror="if(this.dataset.alt){this.src=this.dataset.alt;this.removeAttribute('data-alt')}else this.remove()">`; };
 function rowHtml(r){ return `<div class="row" data-id="${r.id}"><button class="star${favs.has(r.id) ? ' on' : ''}" data-fav="${r.id}" aria-label="Favorit">★</button><div class="nm"><b>${logoImg(r)}${esc(r.n)}</b><small>${esc(r.sym)}${r.art !== 'A' ? ' · <span class="pill">' + (r.art === 'G' ? 'ETC' : 'ETF · Sparplan möglich') + '</span>' : ''}${inZone(r) ? ' · <span class="pill z">Kaufzone</span>' : r.f && r.f.hi && r.p >= r.f.hi ? ' · <span class="pill r">teuer</span>' : ''}</small></div><div class="rt"><b>${eur(r.p)}</b><small class="${cls(r.ch)}">${pc1(r.ch)}</small></div></div>`; }
 function mktHtml(){ if (tileSel === 'sector') { const SN = D.sectn || {};
     return `<button class="back" data-tile="">‹ Übersicht</button><h2 style="margin-top:4px">Sektoren</h2>` + Object.keys(SN).map(sc => { const L = D.rows.filter(r => r.sec === sc), E = L.filter(r => r.art !== 'A'), A = L.filter(r => r.art === 'A');
@@ -2473,10 +2510,10 @@ async function rep2(){ await strLoad(); const nm = x => (D.names && D.names[x]) 
     const m = S.max; if (m && m.hold) o += 'Depot heute: ' + (Object.entries(m.hold).sort((a, b) => b[1] - a[1]).map(([x, w]) => `${nm(x)} ${Math.round(w * 100)} %`).join(', ') || 'nur Bargeld') + '\n';
     if (m && m.tl && m.tl.length) { o += 'Letzte Trades:\n'; m.tl.slice(-25).forEach(([d, x, b, a, px, r]) => { o += `  ${dstr(d)} ${b ? 'Kauf' : 'Verkauf'} ${nm(x)} ${Math.round(a)} € @ ${f1(px)}${r == null ? '' : ' (' + f1(r) + ' %)'}\n`; }); } }
   return o; }
-function rep3(){ const A = D.rows.filter(r => r.art === 'A'), W = A.filter(r => r.f), SN = D.sectn || {}; let o = `\n== BEWERTUNGEN & KAUFZONEN ==\n${W.length} von ${A.length} Aktien mit Kennzahlen. Kaufzone = KGV in den günstigsten 20 % der eigenen Historie, teuer = teuerste 20 %.\nName | Kürzel | Sektor | Kurs € | KGV | KGV-Rang % | Kaufzone bis € | teuer ab € | Abstand % | Qualität | Umsatz % | Schulden % | Quelle | KGV-Daten seit\n`;
+function rep3(){ const A = D.rows.filter(r => r.art === 'A'), W = A.filter(r => r.f), SN = D.sectn || {}; let o = `\n== BEWERTUNGEN & KAUFZONEN ==\n${W.length} von ${A.length} Aktien mit Kennzahlen. Kaufzone = KGV in den günstigsten 20 % der eigenen Historie, teuer = teuerste 20 %.\nZonen erst ab 5 Jahren KGV-Historie, aus geglättetem Gewinn (Mittel 3 Jahre). Note = Qualitäts-Note 0–100, Hürden = Kauf-Hürden erfüllt.\nName | Kürzel | Sektor | Kurs € | KGV | KUV | KGV-Rang % | Kaufzone bis € | teuer ab € | Abstand % | Note | Hürden | Brutto-M. % | Op.-M. % | Netto-M. % | EK-Rendite % | Schulden/Bilanz % | Schulden/EK | Zinsdeckung | FCF-M. % | Div. % | profitabel Jahre | Quelle | KGV-Daten seit\n`;
   const st = r => r.f.lo && r.p <= r.f.lo ? 0 : r.f.hi && r.p >= r.f.hi ? 2 : 1;
   W.sort((a, b) => st(a) - st(b) || (a.f.lo ? a.p / a.f.lo : 9) - (b.f.lo ? b.p / b.f.lo : 9)).forEach(r => { const f = r.f;
-    o += `${r.n} | ${r.sym} | ${SN[r.sec] || '–'} | ${f1(r.p)} | ${f1(f.pe)} | ${f.pct ?? '–'} | ${f.lo ? f1(f.lo) : '–'} | ${f.hi ? f1(f.hi) : '–'} | ${f.lo ? f1((f.lo / r.p - 1) * 100) : '–'} | ${f.q == null ? '?' : f.q ? 'ok' : 'nein'} | ${f1(f.rg)} | ${f.de ?? '–'} | ${f.src} | ${f.since ? new Date(f.since * 864e5).getFullYear() : '–'}\n`; });
+    const m = f.m || {}, h = f.hd, H = m.hist; o += `${r.n} | ${r.sym} | ${SN[r.sec] || '–'} | ${f1(r.p)} | ${f1(f.pe)} | ${f1(fVal(r, 'ps'))} | ${f.pct ?? '–'} | ${f.lo ? f1(f.lo) : '– (Historie < 5 J.)'} | ${f.hi ? f1(f.hi) : '–'} | ${f.lo ? f1((f.lo / r.p - 1) * 100) : '–'} | ${f.qs ?? '–'} | ${h ? (h.q ? 1 : 0) + (h.g ? 1 : 0) + (h.s ? 1 : 0) + '/3' : '–'} | ${f1(m.gm)} | ${f1(m.om)} | ${f1(m.nm)} | ${f1(m.roe)} | ${f1(m.la)} | ${f1(m.de)} | ${f1(m.ic)} | ${f1(m.fcfm)} | ${f1(m.dy)} | ${H ? H.filter(x => x[2]).length + '/' + H.length + ' (' + H[0][0] + '–' + H[H.length - 1][0] + ')' : '–'} | ${f.src} | ${f.since ? new Date(f.since * 864e5).getFullYear() : '–'}\n`; });
   o += '\nOhne Kennzahlen: ' + A.filter(r => !r.f).map(r => r.sym).join(', ') + '\n'; return o; }
 function rep4(){ let o = `\n== DATEN & FEHLER ==\nWerte geladen: ${D.rows.length} · mit Bewertung: ${D.nval} · Laufzeit ${D.secs} s\nMesslatte: ${D.bmsrc} · Zins: ${D.rfsrc} · Inflation: ${D.inflsrc}\nWunschliste: ${(D.wish || []).join(' · ') || '–'}\n`;
   const bad = (D.log || []).filter(x => !/: ok \(|Strategie .*fertig/.test(x)); o += `\nProtokoll (ohne erfolgreiche Werte), ${bad.length} Zeilen:\n` + bad.join('\n') + '\n';
@@ -2489,8 +2526,8 @@ async function report(n){ let o = repHead(n);
 function moreHtml(){ const edit = D.repo ? `https://github.com/${D.repo}/edit/main/wunsch.txt` : '', fails = (D.log || []).filter(x => !/: ok|fertig/.test(x)).slice(-20);
   return `<h2>Bericht für Claude</h2><div class="card">${PK.map(([n, t, d]) => `<div class="pk" data-pk="${n}"><span class="n">${n}</span><span><b>Paket ${n}: ${t}</b><small>${d}</small></span></div>`).join('')}<p class="note">Tippen speichert eine Textdatei. Schick mir das Paket, nach dem ich frage.</p></div>
     <h2>Meine Daten</h2><div class="card"><p class="note" style="margin-top:0">Deine Positionen liegen nur in diesem Browser. Sichere sie ab und zu als Datei, z. B. in Google Drive – damit kommst du auch auf einem neuen Handy wieder an sie heran.</p>
-      <div class="btnrow"><button class="chip on" data-bk="save">Sichern</button><button class="chip" data-bk="load">Wiederherstellen</button><button class="chip" data-bk="csv">Scalable- oder Trade-Republic-Datei einlesen</button>${store('imp') && store('imp') !== '[]' ? '<button class="chip" data-imp="reset">Einlesen zurücksetzen</button>' : ''}</div>
-      <input type="file" id="fBk" accept=".json,application/json" hidden><input type="file" id="fCsv" accept=".csv,text/csv,text/plain" hidden><div id="impBox"></div>
+      <div class="btnrow"><button class="chip on" data-bk="save">Sichern</button><button class="chip" data-bk="load">Wiederherstellen</button></div><p class="note">Dateien von Scalable und Trade Republic liest du jetzt im Reiter „Depot“ ganz unten ein.</p>
+      <input type="file" id="fBk" accept=".json,application/json" hidden>
       <p class="note">Scalable: im Browser unter Transaktionen „Export CSV“. Die Datei wird nur hier im Browser gelesen. Bereits übernommene Trades werden beim nächsten Einlesen erkannt und nicht doppelt gezählt.</p></div>
     <h2>Wert fehlt?</h2><div class="card"><p class="note" style="margin:0">Trag die ISIN, WKN oder das Kürzel in die Datei <b>wunsch.txt</b> im Repo ein (eine Zeile je Wert). Ab dem nächsten Lauf steht er unter „Wunschliste“.${edit ? ` <a href="${edit}" target="_blank" rel="noopener">wunsch.txt bearbeiten ↗</a>` : ''}</p>${D.wish && D.wish.length ? `<p class="note">Letzter Lauf: ${D.wish.map(esc).join(' · ')}</p>` : ''}</div>
     <h2>So wird gerechnet</h2><div class="card note" style="margin-top:0">Kurse: Yahoo Finance (Ersatz Stooq), in Euro, dividendenbereinigt. Messlatte All-World: ${esc(D.bmsrc)} (verkettet). Bargeld/Tagesgeld: ${esc(D.rfsrc)}. Inflation: ${esc(D.inflsrc)}.<br>Steuer: Abgeltungsteuer ${String(D.tax.rate * 100).replace('.', ',')} %, Sparerpauschbetrag ${D.tax.free} €, Verlustvortrag, ETFs mit 30 % Teilfreistellung, offene Gewinne am Ende so gerechnet, als würde heute verkauft. Gebühr ${D.tax.fee * 100} % je Trade. Gold- und Rohstoff-ETCs vereinfacht wie Aktien besteuert. Signale zum Tagesschluss.<br>Keine Anlageberatung.</div>
@@ -2521,7 +2558,7 @@ function fundHtml(r){ const f = r.f; if (!f) return `<div class="card note">Für
   return `<h2>Bewertung</h2><div class="card"><div class="ctl"><b>${zone ? '<span class="pill z" style="font-size:13px">In der Kaufzone</span>' : dear ? '<span class="pill r" style="font-size:13px">Teuer</span>' : '<span class="pill" style="font-size:13px">Normal bewertet</span>'}</b><small class="mut">Quelle: ${esc(f.src)}${f.note ? ' · ' + esc(f.note) : ''}</small></div>
     ${f.kuv ? '<p class="note" style="margin:10px 0 0"><span class="warn" style="color:#fbbf24;font-weight:700">⚠ Achtung, kein Gewinn:</span> Die Firma macht Verlust, ein KGV gibt es nicht. Bewertet wird deshalb nach dem Kurs-Umsatz-Verhältnis (KUV) – ungenauer, weil Umsatz noch kein Gewinn ist.</p>' : ''}
     <div class="grid" style="margin-top:12px"><div class="kv"><small>${f.kuv ? 'KUV heute' : 'KGV heute'}</small><b>${f.kuv ? (f.ps == null ? '–' : f.ps.toLocaleString('de-DE')) : f.pe == null ? (f.ni != null && f.ni <= 0 ? '<span class="mut" style="font-size:13px">Verlust – kein KGV</span>' : '–') : f.pe.toLocaleString('de-DE')}</b></div><div class="kv"><small>Kaufzone bis</small><b class="up">${f.lo ? eur(f.lo) : '–'}</b></div>
-      <div class="kv"><small>Abstand zur Kaufzone</small><b class="${zone ? 'up' : ''}">${zone ? 'erreicht' : dist == null ? '–' : pc1(dist)}</b></div><div class="kv"><small>Teuer ab</small><b class="dn">${f.hi ? eur(f.hi) : '–'}</b></div></div>
+      <div class="kv"><small>Abstand zur Kaufzone</small><b class="${zone ? 'up' : ''}">${zone ? 'erreicht' : dist == null ? '–' : pc1(dist)}</b></div><div class="kv"><small>Teuer ab</small><b class="dn">${f.hi ? eur(f.hi) : '–'}</b></div></div>${!f.lo && !f.hi ? '<p class="note">Keine Kauf-/Verkaufszone: Für eine ehrliche Zone braucht es mindestens 5 Jahre KGV-Historie – die kostenlose Quelle liefert bei dieser Aktie weniger.</p>' : ''}
     ${pos != null ? `<div class="zbar"><i style="left:${pos}%"></i></div><div class="ctl note"><span>günstig</span><span>${f.kuv ? 'KUV' : 'KGV'} billiger als in ${100 - pos} % der letzten 10 Jahre</span><span>teuer</span></div>` : ''}
     ${f.kuv ? `<p class="note">Kaufzone = Kurs, bei dem das KUV (Kurs ÷ Umsatz je Aktie) so niedrig ist wie in den günstigsten 20 % der letzten 10 Jahre${f.pslo ? ' (KUV ' + f.pslo.toLocaleString('de-DE') + ')' : ''}; teuer = teuerste 20 %${f.pshi ? ' (KUV ' + f.pshi.toLocaleString('de-DE') + ')' : ''}. Ein bereinigter Gewinn steht in den kostenlosen Quellen nicht zur Verfügung.</p>` : ''}
     <p class="note"${f.kuv ? ' style="display:none"' : ''}>Kaufzone = Kurs, bei dem das KGV (Kurs ÷ Gewinn der letzten 12 Monate) so niedrig ist wie in den günstigsten 20 % der letzten 10 Jahre${f.pelo ? ' (KGV ' + f.pelo.toLocaleString('de-DE') + ')' : ''}; teuer = teuerste 20 %${f.pehi ? ' (KGV ' + f.pehi.toLocaleString('de-DE') + ')' : ''}. Die Zone wandert mit dem Gewinn: Sinkt der Gewinn, rutscht sie nach unten.</p>
@@ -2661,13 +2698,16 @@ function depTab(L){ const val = (x, k) => k === 'n' ? x.r.n : k === 'k' ? x.k ||
     ${R.map(x => { const gp = x.c ? x.g / x.c * 100 : null; return `<tr data-id="${x.r.id}"><td class="c-n"><span class="acn"><span class="alg" style="background:hsl(${hueOf(x.r.n)} 45% 22%);color:hsl(${hueOf(x.r.n)} 80% 75%)">${esc(ini(x.r.n))}${logoImg(x.r, 'alg-i')}</span><span><b>${esc(x.r.n)}</b><small>${esc(x.r.sym)}${x.r.sig ? ' ' + sgBadge(x.r.sig.a) : ''}</small></span></span></td>
       <td class="c-q">${INC ? '••' : x.n.toLocaleString('de-DE', {maximumFractionDigits: 4})}</td><td class="c-a">${eurP(x.n ? x.c / x.n : null)}</td><td class="c-v"><b>${eurP(x.v)}</b></td><td class="c-g ${cls(x.g)}">${eurP(x.g)}</td><td class="c-gp ${cls(x.g)}">${pc1(gp)}</td><td class="c-t">${x.tx > 0.5 ? eurP(x.tx) : '<small class="mut">–</small>'}</td><td class="c-ga ${cls(x.g - (x.tx || 0))}">${eurP(x.g - (x.tx || 0))}</td><td class="c-k">${x.k || 0}</td></tr>`; }).join('')}</tbody></table></div>`; }
 document.addEventListener('click', e => { const h = e.target.closest('[data-as]'); if (!h) return; e.stopPropagation(); const k = h.dataset.as; ASORT = ASORT.k === k ? {k, d: -ASORT.d} : {k, d: k === 'n' ? 1 : -1}; store('dsort', JSON.stringify(ASORT)); render(); }, true);
+// v27: Anbieter-Symbol von der eigenen Website des Anbieters (DuckDuckGo-Symboldienst, Google als Ersatz) – sonst der Anfangsbuchstabe
+const PVDOM = {Scalable: 'de.scalable.capital', 'Trade Republic': 'traderepublic.com', Bitvavo: 'bitvavo.com', Bitget: 'bitget.com'};
+const pvIco = p => PVDOM[p] ? `<img class="apli" src="https://icons.duckduckgo.com/ip3/${PVDOM[p]}.ico" data-alt="https://www.google.com/s2/favicons?domain=${PVDOM[p]}&sz=64" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="if(this.dataset.alt){this.src=this.dataset.alt;this.removeAttribute('data-alt')}else this.remove()">` : '';
 const APV = t => t.pv || 'Scalable', APVC = {Scalable: '#22d3ee', 'Trade Republic': '#f472b6', Andere: '#a78bfa'}, apvCol = p => APVC[p] || '#a78bfa';
 let DEPNOW = null;
 function realAll(){ const R = {}; for (const id of Object.keys(TX)) { const r = D.rows.find(x => x.id === id); if (!r) continue; const pvs = [...new Set((TX[id] || []).map(x => x[3] || 'Scalable'))];
     if (pvs.length < 2) { R[pvs[0] || 'Scalable'] = (R[pvs[0] || 'Scalable'] || 0) + txList(r).real; continue; }
     for (const pv of pvs) { const keep = TX[id]; TX[id] = keep.filter(x => (x[3] || 'Scalable') === pv); try { R[pv] = (R[pv] || 0) + txList(r).real; } finally { TX[id] = keep; } } } return R; }
 function depotHtml(){ const ids = Object.keys(POSA).filter(k => POSA[k] && POSA[k].length && D.rows.find(r => r.id === k)), {undated, oldImp} = depotEvents();
-  if (!ids.length) return soldHtml() + `<h2>Depot</h2><div class="card"><p class="note" style="margin-top:0">Noch keine Positionen. Trag Käufe bei einem Wert unter „Meine Position“ ein oder lies unter „Mehr → Meine Daten“ deine Scalable-Datei ein.</p></div>`;
+  if (!ids.length) return soldHtml() + impCard() + `<h2>Depot</h2><div class="card"><p class="note" style="margin-top:0">Noch keine Positionen. Trag Käufe bei einem Wert unter „Meine Position“ ein oder lies unter „Mehr → Meine Daten“ deine Scalable-Datei ein.</p></div>`;
   let C = 0, V = 0; const P = {}, RA = realAll();
   ids.forEach(id => { const r = D.rows.find(x => x.id === id), all = POSA[id], pvs = [...new Set(all.map(APV))];
     pvs.forEach(pv => { POSA[id] = all.filter(t => APV(t) === pv); let o; try { o = posCalc(r); } finally { POSA[id] = all; } const {S, T} = o, tx = S.t;
@@ -2682,9 +2722,12 @@ function depotHtml(){ const ids = Object.keys(POSA).filter(k => POSA[k] && POSA[
       <div class="chart" id="dc" style="height:240px;margin-top:6px"></div><div id="dcs"></div><div class="dleg" id="dleg"><span class="mut">Verlauf wird berechnet …</span></div><div id="dsum"></div>
       ${undated ? `<p class="note">${undated} Kauf/Käufe ohne Datum fehlen im Verlauf – Datum beim Wert nachtragen.</p>` : ''}
       ${oldImp ? `<p class="note">Deine Scalable-Käufe sind noch ohne Verkäufe gespeichert. Für einen genauen Verlauf: unter „Mehr → Meine Daten“ auf „Einlesen zurücksetzen“ tippen und die Datei noch einmal einlesen.</p>` : ''}</div>
-    ${order.map(p => { const g = P[p], rl = RA[p] || 0; return `<div class="card apv" style="padding:12px"><div class="aph"><b><span class="apl" style="background:${apvCol(p)}">${esc(p[0])}</span>${esc(p)}</b><span class="dhv"><span><small class="mut">Depotwert</small><b>${eurP(g.v)}</b></span><span><small class="mut">Gewinn</small><b class="${cls(g.v - g.c + rl)}">${eurP(g.v - g.c + rl)} · ${pc1(g.c ? (g.v - g.c + rl) / g.c * 100 : null)}</b></span>${g.t > 0.5 ? `<span><small class="mut">Steuer ca.</small><b>${eurP(g.t)}</b></span>` : ''}</span></div>
-      ${depTab(g.L)}</div>`; }).join('')}
-    ${soldHtml()}<p class="note">Ein Tipp auf eine Zeile öffnet den Wert mit „Meine Transaktionen“. Gewinn oben inkl. Verkäufe; in der Tabelle der Gewinn der noch gehaltenen Stücke. Ohne Dividenden. Kurse in Euro, Stand ${new Date(D.updated).toLocaleString('de-DE', {dateStyle: 'short', timeStyle: 'short'})}.</p>`; }
+    ${order.map(p => { const g = P[p], rl = RA[p] || 0; return `<div class="card apv" style="padding:12px"><div class="aph"><b><span class="apl" style="background:${apvCol(p)}">${esc(p[0])}${pvIco(p)}</span>${esc(p)}</b><span class="dhv"><span><small class="mut">Depotwert</small><b>${eurP(g.v)}</b></span><span><small class="mut">Aktuell investiert</small><b>${eurP(g.c)}</b></span><span><small class="mut">Gewinn</small><b class="${cls(g.v - g.c + rl)}">${eurP(g.v - g.c + rl)} · ${pc1(g.c ? (g.v - g.c + rl) / g.c * 100 : null)}</b></span><span><small class="mut">Steuer ca.</small><b>${eurP(g.t || 0)}</b></span></span></div>
+      ${depTab(g.L)}${closedHtml(p)}</div>`; }).join('')}
+    ${Object.keys(RA).filter(p => !P[p]).map(p => `<div class="card apv" style="padding:12px"><div class="aph"><b><span class="apl" style="background:${apvCol(p)}">${esc(p[0])}${pvIco(p)}</span>${esc(p)}</b><span class="dhv"><span><small class="mut">Gewinn aus Verkäufen</small><b class="${cls(RA[p])}">${eurP(RA[p])}</b></span></span></div>${closedHtml(p)}</div>`).join('')}<p class="note">Ein Tipp auf eine Zeile öffnet den Wert mit „Meine Transaktionen“. Gewinn oben inkl. Verkäufe; in der Tabelle der Gewinn der noch gehaltenen Stücke. Ohne Dividenden. Kurse in Euro, Stand ${new Date(D.updated).toLocaleString('de-DE', {dateStyle: 'short', timeStyle: 'short'})}.</p>${impCard()}`; }
+// v27: „Datei einlesen“ – in allen drei Apps ganz unten (hier: Depot). Die App erkennt Scalable oder Trade Republic selbst.
+function impCard(){ return `<h2>Datei einlesen</h2><div class="card"><p class="note" style="margin-top:0">Export von <b>Scalable</b> (Transaktionen als CSV) oder <b>Trade Republic</b> (Profil → Kontoauszüge → Transaktionsexport). Die App erkennt den Anbieter selbst, schon übernommene Buchungen werden übersprungen. Die Datei bleibt auf deinem Gerät – danach aus Downloads und Mails löschen.</p>
+    <div class="btnrow"><button class="chip on" data-bk="csv">Datei einlesen</button>${store('imp') && store('imp') !== '[]' ? '<button class="chip" data-imp="reset">Einlesen zurücksetzen</button>' : ''}</div><input type="file" id="fCsv" accept=".csv,text/csv,text/plain" hidden><div id="impBox"></div></div>`; }
 function advis(){ try { return JSON.parse(store('advis') || '{}') || {}; } catch (e) { return {}; } }
 document.addEventListener('click', e => { const b = e.target.closest('[data-advis]'); if (!b) return; const v = advis(), k = b.dataset.advis; v[k] = v[k] === 0 ? 1 : 0; store('advis', JSON.stringify(v)); b.classList.toggle('on', v[k] !== 0); try { depotChart(); } catch (x) {} });
 const DM = () => INC ? 'pct' : (store('dm') || 'eur');
@@ -2735,6 +2778,12 @@ function txHtml(r){ const {E, real} = txList(r); if (!E.length) return '';
     <div class="tw" style="margin-top:8px"><table><tr><th>Datum</th><th>Art</th><th class="v">Stück</th><th class="v">Kurs</th><th class="v">Betrag</th><th class="v">Gewinn</th></tr>
     ${E.slice().reverse().map(e => `<tr><td>${e.d ? dde(e.d) : '–'}<br><small class="mut">${esc(e.src)}</small></td><td><b class="${e.n > 0 ? 'up' : 'dn'}">${e.n > 0 ? 'Kauf' : 'Verkauf'}</b></td><td class="v">${INC ? '••' : Math.abs(e.n).toLocaleString('de-DE', {maximumFractionDigits: 4})}</td><td class="v">${eur(e.p)}</td><td class="v">${eurP(e.amt)}</td><td class="v">${e.g != null ? `<span class="${cls(e.g)}">${eurP(e.g)}<br><small>${pc1(e.gp)}</small></span>` : e.gc != null ? `<span class="${cls(e.gc)}">${eurP(e.gc)}<br><small>${pc1(e.cc ? e.gc / e.cc * 100 : null)} · offen</small></span>` : e.n > 0 && e.sold ? '<small class="mut">verkauft</small>' : ''}</td></tr>`).join('')}</table></div>
     <p class="note">Bei Käufen steht der heutige Gewinn des noch gehaltenen Teils („offen“), bei Verkäufen der realisierte Gewinn – nach „zuerst gekauft, zuerst verkauft“, vor Steuern und ohne Gebühren. Aktiensplits sind eingerechnet.</p></details>`; }
+// v27: „Geschlossene Trades“ je Anbieter (alle Verkäufe mit Ergebnis), aufklappbar unter dem Anbieter-Block
+function closedHtml(pv){ const L = []; for (const id of Object.keys(TX)) { const r = D.rows.find(x => x.id === id); if (!r) continue; const keep = TX[id], mine = keep.filter(x => (x[3] || 'Scalable') === pv); if (!mine.some(x => x[1] < 0)) continue;
+    TX[id] = mine; let x; try { x = txList(r); } finally { TX[id] = keep; } x.E.filter(e => e.g != null).forEach(e => L.push({r, e})); }
+  if (!L.length) return ''; L.sort((a, b) => String(b.e.d).localeCompare(String(a.e.d))); const G = L.reduce((a, x) => a + x.e.g, 0);
+  return `<details class="sold apc"><summary class="ctl"><b>Geschlossene Trades</b><small class="mut">${L.length} Verkäufe · Ergebnis <b class="${cls(G)}">${eurP(G)}</b></small></summary>
+    ${L.map(({r, e}) => `<div class="row" data-id="${r.id}" style="grid-template-columns:1fr auto"><div class="nm"><b>${logoImg(r)}${esc(r.n)}</b><small>${dde(e.d)} · ${Math.abs(e.n).toLocaleString('de-DE', {maximumFractionDigits: 4})} Stk zu ${eur(e.p)}</small></div><div class="rt"><b class="${cls(e.g)}">${eurP(e.g)}</b><small class="${cls(e.g)}">${pc1(e.gp)}</small></div></div>`).join('')}</details>`; }
 function soldHtml(){ const out = []; for (const id of Object.keys(TX)) { const r = D.rows.find(x => x.id === id); if (!r) continue; const x = txList(r); if (x.held > 1e-6) continue; const sells = x.E.filter(e => e.g != null); if (!sells.length) continue;
     const c = sells.reduce((a, e) => a + (e.amt - e.g), 0); out.push({r, g: x.real, c, d: sells[sells.length - 1].d}); }
   if (!out.length) return ''; out.sort((a, b) => b.d.localeCompare(a.d)); const G = out.reduce((a, x) => a + x.g, 0);
