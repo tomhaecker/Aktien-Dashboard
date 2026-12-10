@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 28 – 10.12.2026 14:22
-APP_VERSION = "28 (10.12.2026 14:22)"
+# Aktien-Dashboard – Version 29 – 11.12.2026 00:03
+APP_VERSION = "29 (11.12.2026 00:03)"
 import os, sys, json, time, math, re, datetime as dt
 import numpy as np
 import pandas as pd
@@ -1883,6 +1883,9 @@ def main():
         if sym == "ALLW": continue
         m = meta[sym]; t = np.array([int(i.timestamp() // 86400) for i in s.index]); c = s.values.astype(float); nn = len(c)
         fid = sid(sym)
+        _ok = np.isfinite(c) & (c > 0)   # v29: Lücken (NaN/0) mit dem letzten gültigen Kurs füllen – NaN im JSON macht die Datei unlesbar, dann fehlte z. B. die Trade-Republic-Linie im Depot
+        if _ok.any() and not _ok.all():
+            _ix = np.where(_ok, np.arange(nn), 0); np.maximum.accumulate(_ix, out=_ix); c = c[_ix]; _f = int(np.argmax(_ok)); c[:_f] = c[_f]
         dj = {"t": [int(x) for x in t], "c": [sig(x) for x in c]}
         if sym in YX:
             df = YX[sym][0].reindex(s.index); kf = c / df["c"].values
@@ -2109,7 +2112,75 @@ var isV=function(k){k=String(k);return V.indexOf(k)>=0||k.indexOf('ak_')===0};wi
 var lk=g.call(LS,'lock_cfg'),unl=g.call(SS,'unl')==='1',on=!!(lk&&g.call(LS,'vault'));window.__VON=on;if(lk&&!unl)document.documentElement.classList.add('locked');if(!on)return;
 P.getItem=function(k){if(this===LS&&isV(k))return unl?g.call(SS,'d:'+k):null;return g.call(this,k)};
 P.setItem=function(k,v){if(this===LS&&isV(k)){if(!unl)return;s.call(SS,'d:'+k,String(v));s.call(SS,'vdirty','1');if(window.__vseal)window.__vseal();return}return s.call(this,k,v)};
-P.removeItem=function(k){if(this===LS&&isV(k)){if(!unl)return;r.call(SS,'d:'+k);s.call(SS,'vdirty','1');if(window.__vseal)window.__vseal();return}return r.call(this,k)};}catch(e){}})();</script><style>html.locked body>*:not(#lockov){visibility:hidden!important}
+P.removeItem=function(k){if(this===LS&&isV(k)){if(!unl)return;r.call(SS,'d:'+k);s.call(SS,'vdirty','1');if(window.__vseal)window.__vseal();return}return r.call(this,k)};}catch(e){}})();</script><!--GLOSS--><script>
+/* v29/v102/v20: kleines „i“ hinter Fachbegriffen – Maus drüber (PC) oder antippen (Handy) zeigt eine kurze Erklärung.
+   Gilt in allen drei Apps gleich. Erklärt werden nur echte Fachbegriffe, nichts Alltägliches. */
+(function(){
+  const G = {
+    'KGV': 'Kurs-Gewinn-Verhältnis: Aktienkurs geteilt durch den Gewinn je Aktie. Sagt, wie viele Jahresgewinne du für die Aktie bezahlst – niedriger heißt günstiger.',
+    'KUV': 'Kurs-Umsatz-Verhältnis: Börsenwert geteilt durch den Jahresumsatz. Nützlich bei Firmen mit wenig oder gar keinem Gewinn.',
+    'PEG': 'KGV geteilt durch das erwartete Gewinnwachstum in Prozent. Um 1 gilt als fair, darunter bekommst du das Wachstum günstig.',
+    'KGV-Lage': 'Wo das heutige KGV in der eigenen Spanne der letzten Jahre liegt: 0 % = so günstig wie lange nicht, 100 % = so teuer wie lange nicht.',
+    'Note': 'Qualitäts-Note von 0 bis 100 aus Gewinn, Margen, Schulden und Wachstum der Firma. Ab etwa 70 gilt sie als solide.',
+    'Hürden': 'Drei Prüfungen vor einem Kauf: Qualität, Bewertung und Trend. 3/3 heißt, alle sind bestanden.',
+    'Marge': 'Wie viel vom Umsatz am Ende als Gewinn übrig bleibt, in Prozent.',
+    'Operative Marge': 'Gewinn aus dem Kerngeschäft (vor Zinsen und Steuern) im Verhältnis zum Umsatz.',
+    'FCF-Marge': 'Free Cashflow im Verhältnis zum Umsatz: Geld, das nach allen Ausgaben und Investitionen wirklich übrig bleibt.',
+    'Zinsdeckung': 'Wie oft der operative Gewinn die Zinskosten der Schulden deckt. Unter 3 wird es eng.',
+    'Dividendenrendite': 'Jährliche Ausschüttung im Verhältnis zum aktuellen Kurs, in Prozent.',
+    'Kaufzone': 'Kursbereich, in dem die Aktie gemessen an ihrem üblichen KGV und ihren geglätteten Gewinnen günstig ist.',
+    'Verkaufszone': 'Kursbereich, in dem die Aktie deutlich teurer ist als üblich.',
+    '200-Tage-Linie': 'Durchschnittskurs der letzten 200 Tage. Liegt der Kurs darüber, gilt das als Aufwärtstrend.',
+    '10-Monats-Linie': 'Durchschnitt der Monats-Schlusskurse der letzten 10 Monate. Fällt der Kurs darunter, rät die Crash-Schutz-Regel zum Verkaufen.',
+    'Score': 'Zahl von 0 bis 100, die mehrere Trend- und Bewertungssignale bündelt. Die Farbe zeigt, ob sie eher für Kaufen oder Verkaufen spricht.',
+    'RP': 'Realized Price: der durchschnittliche Einstandspreis aller Bitcoin im Netzwerk. Ein Kurs nahe oder unter dem RP war bisher günstig.',
+    'Hebel': 'Mit Hebel bewegt sich dein Einsatz um ein Vielfaches des Kurses – Gewinne genauso wie Verluste.',
+    'Long': 'Long: du gewinnst, wenn der Kurs steigt.',
+    'Short': 'Short: du gewinnst, wenn der Kurs fällt.',
+    'Futures': 'Verträge auf den Kurs eines Coins, meist mit Hebel. Du besitzt den Coin dabei nicht selbst.',
+    'Liquidation': 'Zwangsschließung einer Hebel-Position, wenn der Verlust deine hinterlegte Sicherheit aufbraucht.',
+    'Spot': 'Du kaufst den Coin direkt und besitzt ihn – ohne Hebel.',
+    'ETP': 'Börsengehandeltes Produkt, das den Kurs eines Coins abbildet. Du handelst es wie eine Aktie, z. B. bei Scalable.',
+    'Saveback': 'Trade Republic legt automatisch einen Teil deiner Kartenzahlungen (meist 1 %) in einen Sparplan an.',
+    'Realisiert': 'Gewinn oder Verlust aus Positionen, die du schon verkauft hast.',
+    'Drawdown': 'Größter Rückgang vom Höchststand bis zum folgenden Tiefpunkt, in Prozent.',
+    'Vorsprung': 'Wie viel besser (oder schlechter) die Strategie lief als einfaches Kaufen und Halten.',
+    'Tranchen': 'Strategie, die in mehreren Teilkäufen investiert statt alles auf einmal.',
+    'Trendfolge': 'Strategie: investiert, solange der Kurs im Aufwärtstrend ist, und steigt im Abwärtstrend aus.'
+  };
+  const A = {'qualitäts-note': 'Note', 'kauf-hürden': 'Hürden', 'nettomarge': 'Marge', 'netto-marge': 'Marge', 'op. marge': 'Operative Marge', 'operative marge': 'Operative Marge', 'fcf-m': 'FCF-Marge', 'fcf marge': 'FCF-Marge', 'free cashflow': 'FCF-Marge',
+    'div.-rendite': 'Dividendenrendite', '200t': '200-Tage-Linie', '200 tage': '200-Tage-Linie', '200-tage': '200-Tage-Linie', '10-monats-linie': '10-Monats-Linie', 'hauptscore': 'Score', 'realized price': 'RP',
+    'liquidationspreis': 'Liquidation', 'max. drawdown': 'Drawdown', 'max drawdown': 'Drawdown', 'realisiert': 'Realisiert', 'teuer ab': 'Verkaufszone', 'kaufzone bis': 'Kaufzone'};
+  const M = {}; Object.keys(G).forEach(k => M[k.toLowerCase()] = k); Object.entries(A).forEach(([a, k]) => M[a] = k);
+  const norm = t => t.replace(/[▲▼↑↓]/g, '').replace(/[:·]+\s*$/, '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const css = document.createElement('style');
+  css.textContent = `.ii{display:inline-grid;place-items:center;width:15px;height:15px;margin-left:5px;border-radius:50%;border:1px solid currentColor;font:italic 700 10px/1 Georgia,serif;opacity:.5;cursor:help;vertical-align:1px;font-style:italic;text-transform:none;letter-spacing:0}
+.ii::before{content:'i'}.ii:hover,.ii.on{opacity:1}
+.iipop{position:fixed;z-index:200;max-width:290px;padding:10px 12px;border-radius:12px;background:#1f2430;color:#e8ebf1;border:1px solid rgba(255,255,255,.14);box-shadow:0 10px 30px rgba(0,0,0,.45);font:500 13px/1.45 system-ui,-apple-system,sans-serif;text-align:left;white-space:normal;pointer-events:none}
+.iipop b{display:block;margin-bottom:3px;font-size:13.5px}`;
+  document.head.appendChild(css);
+  const SKIP = 'button,a,input,select,textarea,svg,canvas,option,script,style,.iipop,.toast,.tv-lightweight-charts';
+  let pend = 0;
+  function scan(){ pend = 0; const els = document.body.querySelectorAll('th,td,b,span,small,label,dt,dd,h2,h3,h4,div,p,summary');
+    for (const el of els) { const n = el.childElementCount; if (n > 1) continue; if (n === 1 && !el.firstElementChild.classList.contains('ii')) continue;
+      const t = el.textContent; if (!t || t.length > 28) continue; const k = M[norm(t)]; if (!k) continue; if (el.closest(SKIP)) continue;
+      if (el.querySelector('.ii')) continue; const i = document.createElement('i'); i.className = 'ii'; i.dataset.ii = k; i.setAttribute('aria-label', 'Erklärung: ' + k); el.appendChild(i); } }
+  const kick = () => { if (!pend) pend = setTimeout(scan, 250); };
+  new MutationObserver(kick).observe(document.documentElement, {childList: true, subtree: true});
+  document.addEventListener('DOMContentLoaded', kick); kick();
+  let pop = null, sticky = false;
+  const hide = () => { if (pop) pop.remove(); pop = null; sticky = false; document.querySelectorAll('.ii.on').forEach(x => x.classList.remove('on')); };
+  const show = i => { hide(); const k = i.dataset.ii; pop = document.createElement('div'); pop.className = 'iipop'; pop.innerHTML = '<b></b><span></span>'; pop.firstChild.textContent = k; pop.lastChild.textContent = G[k] || '';
+    document.body.appendChild(pop); i.classList.add('on'); const r = i.getBoundingClientRect(), W = innerWidth, w = pop.offsetWidth, h = pop.offsetHeight;
+    pop.style.left = Math.max(8, Math.min(W - w - 8, r.left + r.width / 2 - w / 2)) + 'px'; pop.style.top = (r.bottom + 8 + h > innerHeight ? Math.max(8, r.top - h - 8) : r.bottom + 8) + 'px'; };
+  // Klick/Tipp auf das „i“: Erklärung anzeigen, ohne dass z. B. die Tabelle sortiert oder eine Zeile geöffnet wird
+  ['pointerdown', 'mousedown', 'touchstart'].forEach(ev => document.addEventListener(ev, e => { if (e.target.closest && e.target.closest('.ii')) e.stopPropagation(); }, true));
+  document.addEventListener('click', e => { const i = e.target.closest && e.target.closest('.ii'); if (i) { e.preventDefault(); e.stopPropagation(); if (sticky && i.classList.contains('on')) { hide(); return; } show(i); sticky = true; return; } if (pop) hide(); }, true);
+  document.addEventListener('mouseover', e => { if (sticky) return; const i = e.target.closest && e.target.closest('.ii'); if (i) show(i); });
+  document.addEventListener('mouseout', e => { if (sticky) return; const i = e.target.closest && e.target.closest('.ii'); if (i && pop) hide(); });
+  addEventListener('scroll', () => { if (pop) hide(); }, true);
+})();
+</script><!--/GLOSS--><style>html.locked body>*:not(#lockov){visibility:hidden!important}
 .dctl{margin:12px 0 0;gap:10px;flex-wrap:wrap}.dfl{display:inline-flex;align-items:center;gap:8px;font-size:13px;font-weight:700;color:var(--mut)}.dfl input{background:var(--card);color:var(--txt);border:1px solid var(--line2);border-radius:10px;padding:7px 10px;font:inherit;font-weight:600;color-scheme:dark}
 .ybars{display:flex;align-items:flex-end;gap:3px;height:66px;margin-top:12px;overflow-x:auto}.yb{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;min-width:18px;flex:1}.yb span{width:70%;border-radius:3px 3px 0 0}.yb span.p{background:var(--up)}.yb span.n{background:var(--dn);opacity:.85}.yb small{font-size:9px;color:var(--mut);margin-top:2px}
 .dfields{margin-top:10px}.dfields .kv.wide{grid-column:1/-1}.dfields .kv small.mut{display:block;font-size:11px;margin-top:2px}
@@ -2162,6 +2233,7 @@ h2{font-size:18px;font-weight:800;margin:24px 2px 10px;letter-spacing:-.015em}
 .star{border:0;background:none;font-size:18px;color:var(--line2);cursor:pointer;padding:0}.star.on{color:#f5b301}
 .back{border:0;background:none;color:var(--acc);font-weight:700;font-size:15px;padding:8px 0;cursor:pointer}
 .ov{position:fixed;inset:0;z-index:20;background:var(--bg);overflow-y:auto;display:none}.ov.open{display:block}
+html:has(#ov.open),html:has(#ov.open) body{overflow:hidden!important}   /* v29: nur eine Scrollleiste, solange eine Aktie offen ist */
 .otop{position:sticky;top:0;z-index:6;background:color-mix(in srgb,var(--bg) 92%,transparent);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);padding:10px 16px;display:flex;gap:10px;align-items:center}
 .otop{padding-right:40px!important}.otop .t{flex:1;min-width:0}.otop .t b{display:block;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.otop .t small{color:var(--mut);font-size:12px}
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.kv{background:var(--card2);border-radius:14px;padding:10px 12px}.kv small{display:block;color:var(--mut);font-size:12px}.kv b{font-size:17px;font-variant-numeric:tabular-nums}
@@ -2192,6 +2264,9 @@ a{color:var(--acc)}
 .imp{width:100%;border-collapse:collapse;font-size:13px}.btnrow{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}.btnrow .chip{border:1px solid var(--line2)}
 .why{margin:10px 0 0;padding-left:18px;font-size:14px;line-height:1.6}
 .pform{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px}.pform input{width:100%;border:1px solid var(--line2);background:var(--card2);border-radius:12px;padding:10px;font-size:14px;outline:none}.pform input:focus{border-color:var(--acc)}
+.plb{display:inline-block;margin-left:6px;padding:1px 7px;border-radius:7px;font-size:10.5px;font-weight:700;color:#7dd3fc;border:1px solid #38bdf866;background:#38bdf814;vertical-align:1px;white-space:nowrap}.planrow{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:10px}
+.mytip{position:absolute;left:10px;top:8px;z-index:6;max-width:300px;padding:8px 10px;border-radius:10px;background:rgba(18,20,26,.94);border:1px solid var(--line);font-size:12.5px;line-height:1.45;pointer-events:none}.mytip[hidden]{display:none}.mytip b{display:block;margin-bottom:2px}
+.toast.terr{display:flex;align-items:flex-start;gap:12px;max-width:min(560px,calc(100vw - 24px));width:max-content;background:#3a1219;color:#fde2e6;border:1px solid #f43f5e;text-align:left;font-weight:600;line-height:1.4;z-index:300}.toast.terr button{border:0;background:none;color:inherit;font-size:22px;line-height:1;cursor:pointer;padding:0 2px;margin:-2px -4px 0 0}
 .toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);z-index:50;background:var(--txt);color:var(--bg);padding:10px 16px;border-radius:12px;font-size:14px;font-weight:600}
 .pk{display:grid;grid-template-columns:44px 1fr;gap:12px;align-items:center;padding:12px 0;border-top:1px solid var(--line);cursor:pointer}.pk:first-of-type{border-top:0}.pk .n{width:44px;height:44px;border-radius:14px;background:var(--acc2);color:var(--acc);display:flex;align-items:center;justify-content:center;font-weight:800;font-size:18px}.pk b{display:block}.pk small{color:var(--mut);font-size:12.5px}
 /* v11: gemeinsame App-Leiste unten (Vermögen · Aktien · Krypto), Seiten-Menü direkt darüber */
@@ -2388,10 +2463,10 @@ function attachPStrip(el, ch, series){ if (!el || !ch) return; const st = docume
   const cur = () => { if (R) return R; const H = el.clientHeight - 26; const a = main.coordinateToPrice(4), b = main.coordinateToPrice(H - 4); return a != null && b != null ? {lo: Math.min(a, b), hi: Math.max(a, b)} : null; };
   const set = r => { R = r; S().forEach(x => x.applyOptions({autoscaleInfoProvider: () => ({priceRange: {minValue: R.lo, maxValue: R.hi}})})); st.classList.add('on'); };
   const reset = () => { R = null; S().forEach(x => x.applyOptions({autoscaleInfoProvider: o => o()})); st.classList.remove('on'); };
-  const H = () => Math.max(50, el.clientHeight - 26), pan = (r, dy) => { const sh = dy / H() * (r.hi - r.lo); set({lo: r.lo + sh, hi: r.hi + sh}); }, zoom = (r, f) => { const m = (r.lo + r.hi) / 2, h = (r.hi - r.lo) / 2 * f; set({lo: m - h, hi: m + h}); };
+  const H = () => Math.max(50, el.clientHeight - 26), pan = (r, dy) => { const sh = dy / H() * (r.hi - r.lo); set({lo: r.lo + sh, hi: r.hi + sh}); }, zoom = (r, f, y) => { let m = y == null ? null : main.coordinateToPrice(y); if (m == null || !isFinite(m) || m < r.lo || m > r.hi) m = (r.lo + r.hi) / 2; set({lo: m - (m - r.lo) * f, hi: m + (r.hi - m) * f}); };   // v29: der Preis unter der Maus bleibt stehen
   let g = null; st.addEventListener('mousedown', e => { e.preventDefault(); e.stopPropagation(); const r = cur(); if (r) g = {y: e.clientY, r}; });
   window.addEventListener('mousemove', e => { if (g) pan(g.r, e.clientY - g.y); }); window.addEventListener('mouseup', () => { g = null; });
-  st.addEventListener('wheel', e => { e.preventDefault(); e.stopPropagation(); const r = cur(); if (r) zoom(r, e.deltaY > 0 ? 1.12 : 0.89); }, {passive: false});
+  st.addEventListener('wheel', e => { e.preventDefault(); e.stopPropagation(); const r = cur(); if (r) zoom(r, e.deltaY > 0 ? 1.12 : 0.89, e.clientY - el.getBoundingClientRect().top); }, {passive: false});
   st.addEventListener('dblclick', e => { e.stopPropagation(); reset(); });
   let tg = null, lastTap = 0; st.addEventListener('touchstart', e => { e.preventDefault(); e.stopPropagation(); const r = cur(); if (!r) return; const now = Date.now(); if (e.touches.length === 1 && now - lastTap < 300) { reset(); tg = null; return; } lastTap = now;
     tg = {r, y: e.touches[0].clientY, d: e.touches.length > 1 ? Math.abs(e.touches[0].clientY - e.touches[1].clientY) : null}; }, {passive: false});
@@ -2409,7 +2484,7 @@ function attachStrip(st, ch){ if (!st || !ch) return; let g = null; const ts = c
   let md = null; st.addEventListener('mousedown', e => { md = {x: e.clientX, r: ts.getVisibleLogicalRange()}; });
   window.addEventListener('mousemove', e => { if (!md || !md.r) return; const span = md.r.to - md.r.from, sh = -(e.clientX - md.x) / W() * span; ts.setVisibleLogicalRange({from: md.r.from + sh, to: md.r.to + sh}); });
   window.addEventListener('mouseup', () => { md = null; });
-  st.addEventListener('wheel', e => { e.preventDefault(); const r = ts.getVisibleLogicalRange(); if (!r) return; const span = r.to - r.from, ns = Math.max(10, span * (e.deltaY > 0 ? 1.15 : 0.87)), mid = (r.from + r.to) / 2; ts.setVisibleLogicalRange({from: mid - ns / 2, to: mid + ns / 2}); }, {passive: false}); }
+  st.addEventListener('wheel', e => { e.preventDefault(); const r = ts.getVisibleLogicalRange(); if (!r) return; const span = r.to - r.from, k = Math.max(10, span * (e.deltaY > 0 ? 1.15 : 0.87)) / span; let a = ts.coordinateToLogical(e.clientX - st.getBoundingClientRect().left); if (a == null || !isFinite(a)) a = (r.from + r.to) / 2; ts.setVisibleLogicalRange({from: a - (a - r.from) * k, to: a + (r.to - a) * k}); }, {passive: false}); }
 // ---------- Messen: ein Finger = Blase mit Kurs und Datum (läuft mit), zwei Finger = Veränderung mit Linien zur Preisskala
 function attachMeasure(el, ch, data, main, UNIT, PRIV, ALL){ if (!data || data.length < 2) return; const mk = document.createElement('div'); mk.className = 'mk'; const MC = (ALL && ALL[0] && ALL[0].col) || ACC();
   const vAt = (d, q) => { let lo = 0, hi = d.length - 1; if (hi < 0) return null; while (lo < hi) { const m = (lo + hi) >> 1; if (d[m][0] < q) lo = m + 1; else hi = m; } return d[lo] ? d[lo][1] : null; };
@@ -2621,6 +2696,12 @@ function kennHtml(f, cur, big){ const m = f.m; if (!m) return ''; const P = f.qp
       <small class="mut" style="display:block;margin-top:10px">Bewertung</small>${row('Kurs-Gewinn (KGV)', kgv == null ? `<span class="mut" style="font-weight:500;font-size:12.5px">${loss ? 'Verlust' : 'nicht gemeldet'}</span>` : v(kgv, '', 1))}${row('Kurs-Umsatz (KUV)', v(kuv, '', 2))}${row('Kurs-Buchwert (KBV)', v(m.pb, '', 2))}${row('Kurs-Cashflow (KCV)', v(m.pcf, '', 1, 'pcf'))}${row('PEG', v(m.peg, '', 2, 'peg'), 'KGV ÷ Gewinnwachstum, unter 1,5 = fair')}
       <small class="mut" style="display:block;margin-top:10px">Für Aktionäre</small>${row('Dividendenrendite', v(m.dy > 0 ? m.dy : null, ' %', 2, 'dy'))}${row('Ausschüttungsquote', v(m.dy > 0 ? m.po : null, ' %', 0, 'po'))}${row('Aktienzahl zum Vorjahr', m.bb == null ? R() : `<span class="${m.bb < 0 ? 'up' : m.bb > 2 ? 'dn' : ''}">${pc1(m.bb)}</span>`, 'minus = Rückkäufe')}
       <p class="note">Quelle wie oben, letzte 12 Monate. „nicht gemeldet“ heißt: die kostenlose Quelle liefert die Zahl nicht. Bei Firmen außerhalb der USA fehlt öfter etwas.</p></div>`; }
+let VCL = [];
+// v29: kleine Info zu deinen Käufen/Verkäufen, wenn die Maus (oder der Finger) im Chart auf einer Markierung steht
+function myTip(el, chh){ if (!el || !chh || !chh.subscribeCrosshairMove) return; let tp = el.querySelector('.mytip'); if (!tp) { tp = document.createElement('div'); tp.className = 'mytip'; el.appendChild(tp); }
+  chh.subscribeCrosshairMove(p => { const d = p && p.time != null ? Math.round((typeof p.time === 'number' ? p.time : Date.UTC(p.time.year, p.time.month - 1, p.time.day) / 1000) / 86400) : null, c = d == null ? null : VCL.find(x => d >= x.t0 - 1 && d <= x.t1 + 1);
+    if (!c) { tp.hidden = true; return; } const sum = c.L.reduce((a, e) => a + Math.abs(e.n * e.p), 0);
+    tp.innerHTML = `<b class="${c.b ? 'up' : 'dn'}">${c.L.length > 1 ? c.L.length + ' ' : ''}${c.b ? (c.L.length > 1 ? 'Käufe' : 'Kauf') : (c.L.length > 1 ? 'Verkäufe' : 'Verkauf')}</b>` + c.L.slice(0, 6).map(e => `<div>${dde(e.d)} · ${INC ? eur(e.p) : `${Math.abs(e.n).toLocaleString('de-DE', {maximumFractionDigits: 4})} Stk zu ${eur(e.p)} = ${eur(Math.abs(e.n * e.p))}`}</div>`).join('') + (c.L.length > 6 ? `<div class="mut">… und ${c.L.length - 6} weitere</div>` : '') + (c.L.length > 1 && !INC ? `<div class="mut">zusammen ${eur(sum)}</div>` : ''); tp.hidden = false; }); }
 async function openVal(id){ const r = D.rows.find(x => x.id === id); if (!r) return; const ov = $('ov'); ov.classList.add('open'); document.body.style.overflow = 'hidden'; ov.dataset.k = 'v:' + id;
   if (!VAL || VAL.id !== id) { ov.innerHTML = `<div class="otop"><button class="ibtn" data-close="1">‹</button><div class="t"><b>${esc(r.n)}</b><small>lädt …</small></div></div>`; const d = await (await fetch('data/' + id + '.json?v=' + encodeURIComponent(D.updated))).json(); await bmLoad(); VAL = Object.assign({id}, d); }
   clearCharts(); const t = VAL.t, c = VAL.c, n = t.length, days = VPER.find(x => x[0] === vper)[2], i0 = Math.max(0, t.findIndex(x => x >= t[n - 1] - days)), ch = (c[n - 1] / c[i0] - 1) * 100;
@@ -2641,20 +2722,25 @@ async function openVal(id){ const r = D.rows.find(x => x.id === id); if (!r) ret
   try { const W = ov.querySelector('.wrap'); if (W && window.deskGroup) { W.classList.add('vwide'); deskGroup(W); } } catch (e) {}   // v28: Aktienansicht am PC über die ganze Breite, Abschnitte in zwei Spalten
   const F = j => real ? cpiAt(t[i0]) / cpiAt(t[j]) : 1, el = $('vc'), L = window.LightweightCharts;
   const main = t.slice(i0).map((x, k) => [x, c[i0 + k] * F(i0 + k)]);
-  if (!cand) { const chh = lineChart(el, [{col: ACC(), d: main}].concat(bok ? [{col: GREY, w: 1.5, d: t.slice(i0).map((x, k) => [x, ba[i0 + k] / ba[i0] * c[i0] * F(i0 + k)])}] : []), {pre: zoneSeries, strip: $('vcs')}); if (chh && chh._main) chh._main.setMarkers(evMarks()); sugClick(chh); }
+  if (!cand) { const chh = lineChart(el, [{col: ACC(), d: main}].concat(bok ? [{col: GREY, w: 1.5, d: t.slice(i0).map((x, k) => [x, ba[i0 + k] / ba[i0] * c[i0] * F(i0 + k)])}] : []), {pre: zoneSeries, strip: $('vcs')}); if (chh && chh._main) chh._main.setMarkers(evMarks()); myTip(el, chh); sugClick(chh); }
   else if (L && el) { const cs = getComputedStyle(document.documentElement), up = cs.getPropertyValue('--up').trim(), dn = cs.getPropertyValue('--dn').trim();
     const chh = L.createChart(el, chartOpts());
     zoneSeries(chh);
     const cs2 = chh.addCandlestickSeries({upColor: up, downColor: dn, borderUpColor: up, borderDownColor: dn, wickUpColor: up, wickDownColor: dn, priceLineVisible: false});
     let rows = []; for (let j = i0; j < n; j++) { const f = F(j); rows.push({time: t[j] * 86400, open: VAL.o[j] * f, high: VAL.h[j] * f, low: VAL.l[j] * f, close: c[j] * f}); }
     if (rows.length > 700) { const wk = []; let cur = null; for (const x of rows) { const w = Math.floor((x.time / 86400 + 3) / 7); if (!cur || cur.w !== w) { if (cur) wk.push(cur.k); cur = {w, k: Object.assign({}, x)}; } else { cur.k.high = Math.max(cur.k.high, x.high); cur.k.low = Math.min(cur.k.low, x.low); cur.k.close = x.close; } } if (cur) wk.push(cur.k); rows = wk; }
-    cs2.setData(rows); cs2.setMarkers(evMarks().map(m => { let tt = rows[0].time; for (const x of rows) { if (x.time <= m.time) tt = x.time; else break; } return Object.assign(m, {time: tt}); })); chh.timeScale().fitContent(); charts.push(chh); chh._main = cs2; attachPStrip(el, chh, [{_s: cs2}]); attachMeasure(el, chh, main, cs2); attachStrip($('vcs'), chh); sugClick(chh); }
+    cs2.setData(rows); cs2.setMarkers(evMarks().map(m => { let tt = rows[0].time; for (const x of rows) { if (x.time <= m.time) tt = x.time; else break; } return Object.assign(m, {time: tt}); })); chh.timeScale().fitContent(); charts.push(chh); chh._main = cs2; attachPStrip(el, chh, [{_s: cs2}]); attachMeasure(el, chh, main, cs2); attachStrip($('vcs'), chh); sugClick(chh); myTip(el, chh); }
   function evMarks(){ const cs = getComputedStyle(document.documentElement), up = cs.getPropertyValue('--up').trim(), dn = cs.getPropertyValue('--dn').trim();
     const snap = d => { let lo = i0, hi = n - 1; if (d <= t[i0]) return t[i0]; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (t[m] <= d) lo = m; else hi = m - 1; } return t[lo]; };
     const M = (VOPT().s ? (VAL.ev || []) : []).filter(e => e[0] >= t[i0]).map(([d, k, p, r1]) => ({time: snap(d) * 86400, position: k === 'b' ? 'belowBar' : 'aboveBar', shape: k === 'b' ? 'arrowUp' : 'arrowDown', color: k === 'b' ? '#86efac' : '#fca5a5', text: (k === 'b' ? 'Kaufen?' : 'Verkaufen?') + (r1 == null ? '' : ' ' + pc1(r1))}));
-    txList(r).E.filter(e => e.d && Math.floor(Date.parse(e.d + 'T12:00:00Z') / 864e5) >= t[i0]).forEach(e => { const d = Math.floor(Date.parse(e.d + 'T12:00:00Z') / 864e5), b = e.n > 0;
-      M.push({time: snap(d) * 86400, position: 'inBar', shape: 'circle', color: b ? '#22c55e' : '#f43f5e', size: 1.2});   // v28: deutlicher – Punkt auf der Linie plus großer Pfeil
-      M.push({time: snap(d) * 86400, position: b ? 'belowBar' : 'aboveBar', shape: b ? 'arrowUp' : 'arrowDown', color: b ? '#22c55e' : '#f43f5e', size: 2, text: (b ? 'Kauf' : 'Verkauf') + (INC ? ' · ' + eur(e.p) : ` · ${Math.abs(e.n).toLocaleString('de-DE', {maximumFractionDigits: 4})} Stk · ${eur(e.p)} · ${eur(Math.abs(e.n * e.p))}`)}); });
+    // v29: deine Käufe/Verkäufe immer sichtbar – kurz „K“/„V“; dicht beieinander (z. B. Sparplan) wird zu „3 K“ zusammengefasst. Details beim Drüberfahren/Antippen
+    const gap = Math.max(3, Math.round((t[n - 1] - t[i0]) / 60)), CL = [];
+    txList(r).E.filter(e => e.d && Math.floor(Date.parse(e.d + 'T12:00:00Z') / 864e5) >= t[i0]).map(e => ({d: Math.floor(Date.parse(e.d + 'T12:00:00Z') / 864e5), b: e.n > 0, e})).sort((x, y) => x.d - y.d)
+      .forEach(x => { const c = CL[CL.length - 1]; if (c && c.b === x.b && x.d - c.d1 <= gap) { c.d1 = x.d; c.L.push(x.e); } else CL.push({d0: x.d, d1: x.d, b: x.b, L: [x.e]}); });
+    VCL = CL.map(c => Object.assign(c, {t0: snap(c.d0), t1: snap(c.d1)}));
+    CL.forEach(c => { const tm = snap(c.L.length > 1 ? Math.round((c.d0 + c.d1) / 2) : c.d0) * 86400, col = c.b ? '#22c55e' : '#f43f5e';
+      M.push({time: tm, position: 'inBar', shape: 'circle', color: col, size: 1.2});
+      M.push({time: tm, position: c.b ? 'belowBar' : 'aboveBar', shape: c.b ? 'arrowUp' : 'arrowDown', color: col, size: 2, text: (c.L.length > 1 ? c.L.length + ' ' : '') + (c.b ? 'K' : 'V')}); });
     return M.sort((a, b) => a.time - b.time); }
   function sugClick(chh){ if (!chh) return; chh.subscribeClick(p => { if (!p || p.time == null) return; const d = Math.round(p.time / 86400), wk = cand && (n - i0) > 700 ? 8 : 4;
       const ev = (VAL.ev || []).filter(e => Math.abs(e[0] - d) <= wk).sort((a, b) => Math.abs(a[0] - d) - Math.abs(b[0] - d))[0]; if (ev) sugDialog(r, ev); }); }
@@ -2684,9 +2770,14 @@ function posCalc(r){ const L = (POSA[r.id] || []).map((e, i) => [e, i]).sort((a,
     if (g < 0 && sg === 'verkaufen') tip += ' (Verlust mindert die Steuer)'; if (k === 0 && sg !== 'verkaufen' && L.length > 1) tip += ' · bei Verkauf zuerst dran';
     return {e, i, k, cost, val, g, tax, tip}; });
   const S = T.reduce((a, x) => ({n: a.n + x.e.n, c: a.c + x.cost, v: a.v + x.val, t: a.t + x.tax}), {n: 0, c: 0, v: 0, t: 0}); return {T, S}; }
+const planOf = id => { const L = POSA[id] || []; const t = L.find(x => x.plan); return t ? t.plan : ''; };
+const planBadge = id => { const v = planOf(id); return v === 'sp' ? '<span class="plb">Sparplan</span>' : v === 'spsb' ? '<span class="plb">Sparplan + Saveback</span>' : ''; };
+// v29: Schild in „Meine Position“ von Hand setzen: kein Sparplan · Sparplan · Sparplan + Saveback
+document.addEventListener('click', e => { const b = e.target.closest('[data-plan]'); if (!b) return; const id = b.dataset.pid, v = b.dataset.plan; (POSA[id] || []).forEach(t => t.plan = v || 'x'); posSave(); render(); });
+function planCtl(id){ const v = planOf(id); return `<div class="planrow"><small class="mut">Sparplan</small><span class="pseg">${[['x', 'nein'], ['sp', 'Sparplan'], ['spsb', 'Sparplan + Saveback']].map(([k, l]) => `<button data-plan="${k}" data-pid="${id}" class="${(v || 'x') === k ? 'on' : ''}">${l}</button>`).join('')}</span></div>`; }
 function posHtml(r){ const {T, S} = posCalc(r), g = S.v - S.c;
   return `<h2>Meine Position</h2><div class="card">${T.length ? `<div class="grid"><div class="kv"><small>Positionswert</small><b>${eurP(S.v)}</b></div><div class="kv"><small>Gewinn</small><b class="${cls(g)}">${eurP(g)} <small>${pc1(S.c ? g / S.c * 100 : null)}</small></b></div>
-      <div class="kv"><small>Ø Kaufkurs · Stück</small><b>${eurP(S.c / S.n)} · ${S.n.toLocaleString('de-DE')}</b></div><div class="kv"><small>Steuer bei Verkauf ca.</small><b>${eurP(S.t)}</b></div></div>
+      <div class="kv"><small>Ø Kaufkurs · Stück</small><b>${eurP(S.c / S.n)} · ${S.n.toLocaleString('de-DE')}</b></div><div class="kv"><small>Steuer bei Verkauf ca.</small><b>${eurP(S.t)}</b></div></div>${r.art === 'E' || planOf(r.id) ? planCtl(r.id) : ''}
     <div class="tw" style="margin-top:10px"><table><tr><th>#</th><th>Kauf</th><th class="v">Stück</th><th class="v">Gewinn</th><th class="v">Steuer</th><th>Einschätzung</th><th></th></tr>${T.map(x => `<tr><td>${x.k + 1}</td><td>${eurP(x.e.p)}<br><small class="mut">${x.e.d ? dde(x.e.d) : 'ohne Datum'}</small></td><td class="v">${x.e.n.toLocaleString('de-DE')}</td><td class="v ${cls(x.g)}">${eurP(x.g)}<br><small>${pc1(x.g / x.cost * 100)}</small></td><td class="v">${eurP(x.tax)}</td><td style="white-space:normal;min-width:120px" class="${/verkaufen/.test(x.tip) ? 'dn' : ''}">${esc(x.tip)}</td><td style="white-space:nowrap"><button class="chip" data-pedit="${x.i}" style="padding:4px 8px" aria-label="bearbeiten">✎</button><button class="chip" data-pdel="${x.i}" style="padding:4px 9px">×</button></td></tr>`).join('')}</table></div>
     <p class="note">Reihenfolge nach Kaufdatum: zuerst gekauft = zuerst verkauft (so rechnet auch das Finanzamt). Steuer grob mit 26,375 %${r.art === 'E' ? ' auf 70 % des Gewinns (Teilfreistellung)' : ''}, ohne Pauschbetrag und Verlusttöpfe.</p>` : '<p class="note" style="margin-top:0">Trag deine Käufe ein – Ausführungspreis und Stückzahl, das Datum ist freiwillig. Gespeichert wird nur auf diesem Gerät.</p>'}
     <div class="pform"><label>Kaufkurs<span class="suf"><input id="pP" type="number" inputmode="decimal" step="any" min="0"><em>€</em></span></label><label>Anzahl<span class="suf"><input id="pN" type="number" inputmode="decimal" step="any" min="0"><em>Stück</em></span></label>
@@ -2709,7 +2800,7 @@ const hueOf = s => { let h = 0; for (const ch of String(s)) h = (h * 31 + ch.cha
 function depTab(L){ const val = (x, k) => k === 'n' ? x.r.n : k === 'k' ? x.k || 0 : k === 't' ? x.tx || 0 : k === 'ga' ? x.g - (x.tx || 0) : k === 'q' ? x.n : k === 'a' ? (x.n ? x.c / x.n : 0) : k === 'v' ? x.v : k === 'g' ? x.g : (x.c ? x.g / x.c : 0);
   const R = L.slice().sort((a, b) => { const A = val(a, ASORT.k), B = val(b, ASORT.k); return (typeof A === 'string' ? A.localeCompare(B) : A - B) * ASORT.d; });
   return `<div class="tw"><table class="atab"><thead><tr>${ACOLS.map(([k, l]) => `<th data-as="${k}" class="c-${k}${ASORT.k === k ? ' on' : ''}">${l}${ASORT.k === k ? (ASORT.d > 0 ? ' ▲' : ' ▼') : ''}</th>`).join('')}</tr></thead><tbody>
-    ${R.map(x => { const gp = x.c ? x.g / x.c * 100 : null; return `<tr data-id="${x.r.id}"><td class="c-n"><span class="acn"><span class="alg" style="background:hsl(${hueOf(x.r.n)} 45% 22%);color:hsl(${hueOf(x.r.n)} 80% 75%)">${esc(ini(x.r.n))}${logoImg(x.r, 'alg-i')}</span><span><b>${esc(x.r.n)}</b><small>${esc(x.r.sym)}${x.r.sig ? ' ' + sgBadge(x.r.sig.a) : ''}</small></span></span></td>
+    ${R.map(x => { const gp = x.c ? x.g / x.c * 100 : null; return `<tr data-id="${x.r.id}"><td class="c-n"><span class="acn"><span class="alg" style="background:hsl(${hueOf(x.r.n)} 45% 22%);color:hsl(${hueOf(x.r.n)} 80% 75%)">${esc(ini(x.r.n))}${logoImg(x.r, 'alg-i')}</span><span><b>${esc(x.r.n)}</b>${planBadge(x.r.id)}<small>${esc(x.r.sym)}${x.r.sig ? ' ' + sgBadge(x.r.sig.a) : ''}</small></span></span></td>
       <td class="c-q">${INC ? '••' : x.n.toLocaleString('de-DE', {maximumFractionDigits: 4})}</td><td class="c-a">${eurP(x.n ? x.c / x.n : null)}</td><td class="c-v"><b>${eurP(x.v)}</b></td><td class="c-g ${cls(x.g)}">${eurP(x.g)}</td><td class="c-gp ${cls(x.g)}">${pc1(gp)}</td><td class="c-t">${x.tx > 0.5 ? eurP(x.tx) : '<small class="mut">–</small>'}</td><td class="c-ga ${cls(x.g - (x.tx || 0))}">${eurP(x.g - (x.tx || 0))}</td><td class="c-k">${x.k || 0}</td></tr>`; }).join('')}</tbody></table></div>`; }
 document.addEventListener('click', e => { const h = e.target.closest('[data-as]'); if (!h) return; e.stopPropagation(); const k = h.dataset.as; ASORT = ASORT.k === k ? {k, d: -ASORT.d} : {k, d: k === 'n' ? 1 : -1}; store('dsort', JSON.stringify(ASORT)); render(); }, true);
 // v27: Anbieter-Symbol von der eigenen Website des Anbieters (DuckDuckGo-Symboldienst, Google als Ersatz) – sonst der Anfangsbuchstabe
@@ -2753,13 +2844,15 @@ document.addEventListener('click', e => { const b = e.target.closest('[data-dm]'
 const BMID = () => ['IUSQ_DE', 'VWCE_DE', 'EUNL_DE'].find(id => D.rows.some(r => r.id === id));
 const pxCache = {};
 async function pxOf(id){ if (pxCache[id]) return pxCache[id]; try { const j = await (await fetch('data/' + id + '.json')).json(); pxCache[id] = j; return j; } catch (e) { return null; } }
-function ffill(j, start, N){ const o = new Float64Array(N).fill(NaN); if (!j) return o; let k = 0, last = NaN; for (let d = 0; d < N; d++) { while (k < j.t.length && j.t[k] <= start + d) { last = j.c[k]; k++; } o[d] = last; } return o; }
+function ffill(j, start, N){ const o = new Float64Array(N).fill(NaN); if (!j) return o; let k = 0, last = NaN; for (let d = 0; d < N; d++) { while (k < j.t.length && j.t[k] <= start + d) { const v = j.c[k]; if (v != null && isFinite(v) && v > 0) last = v; k++; }   /* v29: Lücken/Nullen im Kursverlauf überspringen */ o[d] = last; } return o; }
 async function depotChart(){ const el = $('dc'); if (!el) return; const {ev} = depotEvents(), ids = Object.keys(ev).filter(id => ev[id].length); if (!ids.length) { $('dleg').innerHTML = '<span class="mut">Für den Verlauf brauchen die Käufe ein Datum.</span>'; return; }
   const end = Math.floor(Date.now() / 864e5), start = Math.min(...ids.map(id => ev[id][0][0])), N = end - start + 1; if (N < 2) return;
   const bid = BMID(), [bj, ...J] = await Promise.all([pxOf(bid), ...ids.map(pxOf)]); if (tab !== 'dep' || !$('dc')) return;
   const val = new Float64Array(N), inv = new Float64Array(N), etf = new Float64Array(N), hold = new Float64Array(N), bp = ffill(bj, start, N); let etfSh = 0, cashD = 0, newIn = 0;
-  const flows = [], PH = {}, pvId = id => APV((POSA[id] || [])[0] || {}); ids.forEach((id, i) => { const px = ffill(J[i], start, N); let q = 0, k = 0; const L = ev[id], pv = pvId(id), ph = PH[pv] = PH[pv] || {h: new Float64Array(N), f: []};
-    for (let d = 0; d < N; d++) { while (k < L.length && L[k][0] <= start + d) { const [, n, p] = L[k]; const n2 = n < 0 ? -Math.min(q, -n) : n; q = Math.max(0, q + n2); flows.push([d, n2 * p]); ph.f.push([d, n2 * p]); k++; } const pr = isNaN(px[d]) ? (L[0] ? L[0][2] : 0) : px[d]; hold[d] += q * pr; ph.h[d] += q * pr; } });
+  const flows = [], PH = {}, pvId = id => APV((POSA[id] || [])[0] || {}); ids.forEach((id, i) => { const px = ffill(J[i], start, N); let q = 0, k = 0, lp = NaN; const L = ev[id], pv = pvId(id), ph = PH[pv] = PH[pv] || {h: new Float64Array(N), f: []}, rp = (D.rows.find(r => r.id === id) || {}).p;
+    for (let d = 0; d < N; d++) { while (k < L.length && L[k][0] <= start + d) { const [, n, p] = L[k]; const n2 = n < 0 ? -Math.min(q, -n) : n; q = Math.max(0, q + n2); flows.push([d, n2 * p]); ph.f.push([d, n2 * p]); k++; } if (k > 0 && L[k - 1][2] > 0) lp = L[k - 1][2];
+      // v29: fehlt der Tageskurs (z. B. bei Sparplan-ETFs von Trade Republic), zählt der letzte Kaufkurs und am Ende der aktuelle Kurs – nie 0 €
+      const pr = px[d] > 0 ? px[d] : d === N - 1 && rp > 0 ? rp : lp > 0 ? lp : rp > 0 ? rp : 0; hold[d] += q * pr; ph.h[d] += q * pr; } });
   const PVL = Object.keys(PH); PVL.forEach(pv => { const o = PH[pv]; o.f.sort((a, b) => a[0] - b[0] || a[1] - b[1]); let c = 0, j = 0; o.v = new Float64Array(N); for (let d = 0; d < N; d++) { while (j < o.f.length && o.f[j][0] === d) { const a = o.f[j][1]; if (a < 0) c += -a; else c -= Math.min(c, a); j++; } o.v[d] = o.h[d] + c; } });   // v24: Linie je Anbieter inkl. Realisiertem
   flows.sort((a, b) => a[0] - b[0] || a[1] - b[1]); let f = 0;
   for (let d = 0; d < N; d++) { while (f < flows.length && flows[f][0] === d) { const amt = flows[f][1], b = bp[d] > 0 ? bp[d] : NaN;
@@ -2835,7 +2928,10 @@ document.addEventListener('click', e => { const a = e.target.closest('[data-padd
     $('pP').value = t.p; $('pN').value = t.n; $('pD').value = t.d || ''; $('pE').value = ed.dataset.pedit; $('pBtn').textContent = '✓ Änderung speichern'; $('pP').focus(); $('pP').scrollIntoView({block: 'center', behavior: 'smooth'}); return; }
   const d = e.target.closest('[data-pdel]'); if (d) { if (!d.dataset.sure) { d.dataset.sure = '1'; d.textContent = 'löschen?'; return; } const id = ($('ov').dataset.k || '').slice(2); (POSA[id] || []).splice(+d.dataset.pdel, 1); if (POSA[id] && !POSA[id].length) delete POSA[id]; posSave(); reopen(); } }, true);
 document.addEventListener('click', e => { const b = e.target.closest('[data-sug]'); if (!b || !VAL) return; const r = D.rows.find(x => x.id === VAL.id), ev = (VAL.ev || [])[+b.dataset.sug]; if (r && ev) sugDialog(r, ev); });
-function alertBox(m){ const x = document.createElement('div'); x.className = 'toast'; x.textContent = m; document.body.append(x); setTimeout(() => x.remove(), 2200); }
+function alertBox(m){ const x = document.createElement('div'); x.className = 'toast'; const err = /nicht|fehl|kein|ungültig|abgebrochen|error|falsch|abgelehnt|⚠|bitte/i.test(m);
+  // v29/v20: Fehlermeldungen bleiben stehen, bis du sie mit dem Kreuz schließt; normale Hinweise verschwinden nach gut 2 Sekunden
+  if (err) { x.classList.add('terr'); x.innerHTML = '<span></span><button aria-label="Schließen">×</button>'; x.firstChild.textContent = m; x.lastChild.onclick = () => x.remove(); document.querySelectorAll('.toast.terr').forEach(o => o.remove()); }
+  else { x.textContent = m; setTimeout(() => x.remove(), 2200); } document.body.append(x); }
 
 // ---------- Sichern / Wiederherstellen (Aktien + Krypto-Positionen, gleiche Adresse) und Scalable-Import
 const KEYS = ['ak_pos', 'ak_imp', 'ak_tx', 'ak_favs', 'pos', 'ksig', 'kimp'];
@@ -2855,7 +2951,8 @@ function trRows(R, H){ const ix = n => H.indexOf(n), c = {d: ix('date'), dt: ix(
     const sh = numDE(r[c.sh]), amt = c.amt >= 0 ? numDE(r[c.amt]) : NaN; let n = Math.abs(sh), p = Math.abs(numDE(r[c.px])); if (!(n > 0)) return; if (!(p > 0) && Math.abs(amt) > 0) p = Math.abs(amt) / n; if (!(p > 0)) return;
     const tt = (String(r[c.ty] || '') + ' ' + String(r[c.cat] || '')).toLowerCase(); if (/divid|interest|zins|tax|steuer/.test(tt) && !/buy|sell|kauf|savings|sparplan|trade|order/.test(tt)) return;
     const buy = isFinite(amt) && amt !== 0 ? amt < 0 : sh > 0, d = String(r[c.d >= 0 ? c.d : c.dt] || '').trim().slice(0, 10);
-    out.push({d, isin, n, p, buy, ref: 'tr:' + (c.id >= 0 && r[c.id] ? String(r[c.id]).trim() : `${d}|${isin}|${n}|${p}|${i}`), name: c.nm >= 0 ? String(r[c.nm] || '') : '', crypto: /crypto|krypto/i.test(String(r[c.cls] || '')), pv: 'Trade Republic'}); });
+    const plan = /saveback/.test(tt) ? 'sb' : /savings|sparplan|saving_plan/.test(tt) ? 'sp' : '';
+    out.push({d, isin, n, p, buy, plan, ref: 'tr:' + (c.id >= 0 && r[c.id] ? String(r[c.id]).trim() : `${d}|${isin}|${n}|${p}|${i}`), name: c.nm >= 0 ? String(r[c.nm] || '') : '', crypto: /crypto|krypto/i.test(String(r[c.cls] || '')), pv: 'Trade Republic'}); });
   return {rows: out.sort((a, b) => a.d.localeCompare(b.d)), cols: H, tr: true, crypto}; }
 function scalableRows(txt){ const R = parseCSV(txt); if (R.length < 2) return {err: 'leer', cols: []}; const H = R[0].map(h => h.trim().toLowerCase());
   if (H.includes('transaction_id') && H.includes('asset_class') && H.includes('symbol')) return trRows(R, H);
@@ -2876,6 +2973,10 @@ const KETP = {GB00BLD4ZL17: 'BTC', GB00BLD4ZM24: 'ETH', GB00BLD4ZN31: 'XRP', GB0
   GB00BLD4ZP54: 'LTC', GB00BMWB4910: 'LINK', GB00BNRRF980: 'ATOM', GB00BMWB4803: 'XTZ', GB00BNRRG624: 'UNI', CH0454664001: 'BTC', CH0454664027: 'ETH', CH1135202088: 'AVAX', CH1360612134: 'INJ', CH1396343266: 'RENDER',
   CH1135202096: 'UNI', CH1162108893: 'NEAR', CH1431521033: 'DOGE', CH0496454155: 'BNB', CH1199067674: 'BTC', CH1209763130: 'ETH', CH1360612159: 'SUI', CH1297762812: 'TON', CH1396389921: 'ONDO'};
 function importPreview(txt){ const box = $('impBox'), res = scalableRows(txt); if (res.err || !res.rows.length) { box.innerHTML = `<p class="note"><b>Datei nicht erkannt.</b> Gefundene Spalten (ohne deine Zahlen): ${esc(res.cols.join(' · ') || '–')}. Schick mir diese Spaltennamen, dann passe ich das Einlesen an.</p>`; return; }
+  // v29: Sparplan / Saveback aus der Trade-Republic-Datei erkennen und an der Position vermerken (nur das Schild, keine Beträge)
+  if (res.tr) { let ch = 0; const F = {}; res.rows.forEach(x => { if (x.plan) (F[x.isin] = F[x.isin] || new Set()).add(x.plan); });
+    Object.entries(F).forEach(([isin, S]) => { const r = D.rows.find(z => z.isin === isin), L = r && POSA[r.id]; if (!L || !L.length) return; const v = S.has('sb') ? 'spsb' : 'sp'; if (L.some(t => t.plan === 'x')) return; if (L[0].plan !== v) { L.forEach(t => t.plan = v); ch++; } });
+    window.TRPL = F; if (ch) posSave(); }
   const done = new Set(JSON.parse(store('imp') || '[]')), byIsin = {}; let skip = 0;
   res.rows.forEach(x => { if (done.has(x.ref)) { skip++; return; } (byIsin[x.isin] = byIsin[x.isin] || []).push(x); });
   const G = Object.entries(byIsin).map(([isin, L]) => { const r = D.rows.find(z => z.isin === isin); return {isin, r, L, nm: r ? r.n : (L[0].name || isin), buys: L.filter(x => x.buy).length, sells: L.filter(x => !x.buy).length, crypto: L.some(x => x.crypto) || !!KETP[isin], coin: KETP[isin]}; });
@@ -2892,7 +2993,7 @@ function importApply(){ if (!IMP) return; const done = new Set(JSON.parse(store(
         KP[sym] = L.filter(t => !(t.isin && t.etpN <= 1e-9)); }
       done.add(x.ref); }); if (KP[sym] && !KP[sym].length) delete KP[sym]; });
     localStorage.setItem('pos', JSON.stringify(KP)); }
-  IMP.forEach(g => { POSA[g.r.id] = POSA[g.r.id] || []; g.L.forEach(x => { const L = POSA[g.r.id] = POSA[g.r.id] || []; if (x.buy) L.push(Object.assign({p: +x.p.toFixed(4), n: x.n, d: x.d, ref: x.ref}, x.pv ? {pv: x.pv} : {}));
+  IMP.forEach(g => { POSA[g.r.id] = POSA[g.r.id] || []; const F = (window.TRPL || {})[g.isin], pl = F ? (F.has('sb') ? 'spsb' : 'sp') : ''; g.L.forEach(x => { const L = POSA[g.r.id] = POSA[g.r.id] || []; if (x.buy) L.push(Object.assign({p: +x.p.toFixed(4), n: x.n, d: x.d, ref: x.ref}, x.pv ? {pv: x.pv} : {}, pl ? {plan: pl} : {}));
       else { let need = x.n; const fs = spF(g.r, x.d); L.sort((a, b) => (a.d || '9999').localeCompare(b.d || '9999'));
         for (const t of L) { if (need <= 1e-9) break; const k = t.d ? spF(g.r, t.d) / fs : 1, have = t.n * k, q = Math.min(have, need); t.n = +(t.n - q / k).toFixed(8); need -= q; } POSA[g.r.id] = L.filter(t => t.n > 1e-9); }
       (TX[g.r.id] = TX[g.r.id] || []).push([x.d, x.buy ? x.n : -x.n, +x.p.toFixed(4)].concat(x.pv ? [x.pv] : []));
