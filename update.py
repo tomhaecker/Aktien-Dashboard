@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 30 – 11.12.2026 01:04
-APP_VERSION = "30 (11.12.2026 01:04)"
+# Aktien-Dashboard – Version 31 – 11.12.2026 01:57
+APP_VERSION = "31 (11.12.2026 01:57)"
 import os, sys, json, time, math, re, datetime as dt
 import numpy as np
 import pandas as pd
@@ -1477,101 +1477,187 @@ def benner_next():
 SHDF = None
 
 
-def crash_baro():
-    """v30: Crash-Risiko-Barometer für den US-Gesamtmarkt (S&P 500).
-    Überhitzung 0–100 aus Vorab-Signalen: Shiller-KGV, Zinskurve (10 J. minus 3 Mon.), Angst-Sprung beim VIX.
-    Getrennt davon der Trendbruch (S&P 500 unter seiner 10-Monats-Linie). Dazu ein ehrlicher Rückblick."""
-    lin = lambda x, a, b: None if x is None or not np.isfinite(x) else float(np.clip((x - a) / (b - a) * 100, 0, 100))
-    src, M = [], {}
-    # Monatsreihen (Monatsende-Tag als Index in Tagen seit 1970)
+def yahoo_long(sym, start=-1325635200):
+    """Tageskurse von Yahoo ab 1928 (für den Rückblick des Barometers)."""
+    j = get(f"https://query1.finance.yahoo.com/v8/finance/chart/{sym}", {"period1": start, "period2": int(time.time()) + 86400, "interval": "1d"}, timeout=40)
+    r = j["chart"]["result"][0]; ts = r.get("timestamp") or []; c = r["indicators"]["quote"][0]["close"]
+    s = pd.Series(c, index=pd.to_datetime(ts, unit="s").normalize(), dtype="float64").dropna()
+    return s[~s.index.duplicated(keep="last")]
+
+
+def fred_multi(ids):
+    """Mehrere FRED-Reihen in einem Abruf (monatlich/vierteljährlich). Bei Zeitüberschreitung bis zu 3 Versuche."""
     import io
-    def monthly(s):
+    last = None
+    for k in range(3):
+        try:
+            r = requests.get("https://fred.stlouisfed.org/graph/fredgraph.csv", params={"id": ",".join(ids)}, timeout=90, headers=UA)
+            r.raise_for_status()
+            df = pd.read_csv(io.StringIO(r.text)); df.columns = ["d"] + list(df.columns[1:])
+            df["d"] = pd.to_datetime(df["d"]); df = df.set_index("d").apply(pd.to_numeric, errors="coerce")
+            return df
+        except Exception as e:
+            last = e; time.sleep(5 * (k + 1))
+    raise RuntimeError(f"FRED: {str(last)[:120]}")
+
+
+def crash_baro():
+    """v31: Crash-Risiko-Barometer für den US-Gesamtmarkt (S&P 500), Rückblick bis 1929.
+    Gruppen (je gleich gewichtet, nur Vorab-Signale): Bewertung (Shiller-KGV + Buffett-Indikator), Zinskurve, Kreditaufschläge,
+    Arbeitslosigkeit (Sahm-Regel), Angst am Markt (VIX, vor 1990 die tatsächliche Schwankung des S&P 500).
+    Getrennt davon der Trendbruch (S&P 500 unter seiner 10-Monats-Linie). Jeder Monat nutzt nur Daten bis zu diesem Monat."""
+    lin = lambda x, a, b: ((x - a) / (b - a) * 100).clip(0, 100)
+    src, notes = [], []
+    def ME(s):
         s = s.dropna(); s.index = pd.to_datetime(s.index)
         try:
             return s.resample("ME").last().dropna()
         except Exception:
             return s.resample("M").last().dropna()
-    cape = None
-    if SHDF is not None and "cape" in SHDF:
-        cape = monthly(SHDF["cape"]); src.append("Shiller (Yale)")
+    # --- S&P 500 täglich (ab 1928) und monatlich
     spx = None
-    try:
-        if OFFLINE:
-            raise RuntimeError("offline")
-        spx, _, _ = yahoo("^GSPC"); src.append("Yahoo")
-    except Exception:
-        if SHDF is not None:
-            spx = SHDF["p"].dropna()
-    vix = None
-    try:
-        if OFFLINE:
-            raise RuntimeError("offline")
-        vix, _, _ = yahoo("^VIX")
-    except Exception as e:
-        log(f"Barometer VIX: {e}")
-    curve = None
-    try:
-        if OFFLINE:
-            raise RuntimeError("offline")
-        t = get("https://fred.stlouisfed.org/graph/fredgraph.csv", {"id": "T10Y3M"}, text=True, timeout=40)
-        df = pd.read_csv(io.StringIO(t)); df.columns = ["d", "v"]; df["v"] = pd.to_numeric(df["v"], errors="coerce")
-        curve = pd.Series(df["v"].values, index=pd.to_datetime(df["d"])).dropna(); src.append("FRED")
-    except Exception as e:
-        log(f"Barometer Zinskurve: {e}")
+    if not OFFLINE:
+        try:
+            spx = yahoo_long("^GSPC"); src.append("Yahoo")
+        except Exception as e:
+            log(f"Barometer S&P 500: {e}")
+    if spx is None and SHDF is not None:
+        spx = SHDF["p"].dropna()
+    pm = ME(spx) if spx is not None else None
+    # --- FRED (ein Abruf); bei Ausfall die Rohdaten aus dem letzten Lauf
+    F = None
+    ids = ["GS10", "TB3MS", "BAA", "AAA", "UNRATE", "NCBEILQ027S", "GDP"]
+    if not OFFLINE:
+        try:
+            F = fred_multi(ids); src.append("FRED")
+            try:
+                with open("site/data/baro_src.json", "w") as f:
+                    json.dump({"d": [str(x.date()) for x in F.index], **{k: [None if not np.isfinite(v) else float(v) for v in F[k].values] for k in F.columns}}, f, separators=(",", ":"))
+            except Exception:
+                pass
+        except Exception as e:
+            log(f"Barometer FRED: {e}")
+            old = prev_site("baro_src.json")
+            if old and old.get("d"):
+                F = pd.DataFrame({k: v for k, v in old.items() if k != "d"}, index=pd.to_datetime(old["d"])).astype(float); src.append("FRED (letzter Lauf)")
+                notes.append("FRED war nicht erreichbar – Zins- und Wirtschaftsdaten aus dem letzten Lauf")
     if OFFLINE:
-        idx = pd.date_range("1990-01-01", periods=440, freq="MS"); rng = np.random.default_rng(5)
-        vix = pd.Series(np.abs(18 + np.cumsum(rng.normal(0, 1.5, len(idx)))) + 9, index=idx)
-        curve = pd.Series(1.5 * np.sin(np.arange(len(idx)) / 30), index=idx)
-    # Teil-Scores als Monatsreihen
-    S = {}
+        idx = pd.date_range("1919-01-01", "2026-11-01", freq="MS"); rng = np.random.default_rng(5); n = len(idx)
+        F = pd.DataFrame({"GS10": 4 + np.sin(np.arange(n) / 50), "TB3MS": 3.5 + 1.6 * np.sin(np.arange(n) / 37), "BAA": 6 + np.abs(np.sin(np.arange(n) / 23)), "AAA": 5.2,
+                          "UNRATE": 5 + 2 * np.sin(np.arange(n) / 70), "NCBEILQ027S": np.exp(np.arange(n) / 150) * 1e5, "GDP": np.exp(np.arange(n) / 170) * 300}, index=idx)
+    col = lambda k: None if F is None or k not in F or not F[k].notna().any() else F[k].dropna()
+    S, raw = {}, {}
+    # --- Bewertung: Shiller-KGV (Yale; danach mit dem S&P 500 fortgeschrieben) + Buffett-Indikator
+    cape = None
+    if not OFFLINE:
+        try:   # multpl.com führt das Shiller-KGV monatlich fort
+            t = requests.get("https://www.multpl.com/shiller-pe/table/by-month", timeout=40, headers=UA).text
+            rows = re.findall(r"<td>\s*([A-Z][a-z]{2} \d{1,2}, \d{4})\s*</td>\s*<td>\s*(?:&#x2002;|&#8194;|\s)*([\d.]+)", t)
+            if len(rows) > 500:
+                cape = pd.Series([float(v) for _, v in rows], index=pd.to_datetime([d for d, _ in rows], format="%b %d, %Y")).sort_index(); src.append("multpl.com")
+        except Exception as e:
+            log(f"Barometer multpl: {str(e)[:100]}")
+    if cape is None and SHDF is not None and "cape" in SHDF:
+        cape = SHDF["cape"].dropna(); src.append("Shiller (Yale)")
     if cape is not None and len(cape):
-        S["cape"] = cape.apply(lambda x: lin(x, 15, 35))
-    if curve is not None and len(curve):
-        cm = monthly(curve)
-        inv24 = (cm < 0).astype(float).rolling(24, min_periods=1).max()      # in den letzten 2 Jahren invertiert?
-        sc = cm.apply(lambda x: lin(-x, -1.5, 0.5))
-        S["curve"] = pd.concat([sc, inv24 * 60], axis=1).max(axis=1)          # nach einer Inversion bleibt das Signal mindestens bei 60
+        cape = ME(cape)
+        if pm is not None and len(pm) and pm.index[-1] > cape.index[-1] + pd.Timedelta(days=40):   # fortschreiben: Kurs geändert, Gewinne gleich
+            base = pm[pm.index <= cape.index[-1]]
+            if len(base):
+                ext = pm[pm.index > cape.index[-1]] / base.iloc[-1] * cape.iloc[-1]
+                notes.append(f"Shiller-KGV ab {cape.index[-1].strftime('%m/%Y')} mit dem S&P 500 fortgeschrieben")
+                cape = pd.concat([cape, ext])
+        raw["cape"] = cape; S["cape"] = lin(cape, 15, 35)
+    eq, gdp = col("NCBEILQ027S"), col("GDP")
+    if eq is not None and gdp is not None:
+        q = (eq / (gdp.reindex(eq.index, method="ffill") * 1000)).dropna()
+        if len(q) > 20:
+            bm = ME(q.resample("D").ffill()) if len(q) else q
+            raw["buf"] = bm * 100; S["buf"] = (bm.expanding(min_periods=40).rank(pct=True) * 100)
+    # --- Zinskurve (10 J. minus 3 Mon.)
+    g10, t3 = col("GS10"), col("TB3MS")
+    if (g10 is None or t3 is None) and not OFFLINE:
+        try:
+            g10, t3 = yahoo_long("^TNX", -252460800), yahoo_long("^IRX", -252460800); g10, t3 = ME(g10), ME(t3); src.append("Yahoo-Zinsen")
+        except Exception as e:
+            log(f"Barometer Zinsen Yahoo: {e}")
+    if g10 is not None and t3 is not None:
+        cs = (ME(g10) - ME(t3)).dropna()
+        inv24 = (cs < 0).astype(float).rolling(24, min_periods=1).max()
+        raw["curve"] = cs; S["curve"] = pd.concat([lin(-cs, -1.5, 0.5), inv24 * 60], axis=1).max(axis=1)
+    # --- Kreditaufschläge: Abstand riskanter zu sicheren Firmenanleihen (BAA − AAA), Anstieg über 6 Monate
+    baa, aaa = col("BAA"), col("AAA")
+    if baa is not None and aaa is not None:
+        cr = ME(baa - aaa); d6 = cr - cr.rolling(7, min_periods=4).min()
+        raw["credit"] = cr; S["credit"] = lin(d6, 0.05, 0.8)
+    # --- Arbeitslosigkeit (Sahm-Regel): 3-Monats-Schnitt über dem Tief der letzten 12 Monate
+    ur = col("UNRATE")
+    if ur is not None:
+        u3 = ME(ur).rolling(3).mean(); sahm = u3 - u3.shift(1).rolling(12, min_periods=6).min()
+        raw["sahm"] = sahm; S["sahm"] = lin(sahm, 0.1, 0.5)
+    # --- Angst am Markt: VIX-Sprung (ab 1990), davor die tatsächliche Schwankung des S&P 500
+    vix = None
+    if not OFFLINE:
+        try:
+            vix = yahoo_long("^VIX", 631152000)
+        except Exception as e:
+            log(f"Barometer VIX: {e}")
+    fear = None
+    if spx is not None and len(spx) > 300 and (spx.index[1] - spx.index[0]).days < 10:
+        rv = np.log(spx).diff().rolling(21, min_periods=15).std() * np.sqrt(252) * 100
+        fear = rv.rolling(20, min_periods=5).mean() / rv.rolling(250, min_periods=60).median()
     if vix is not None and len(vix):
-        vd = vix.dropna(); vd.index = pd.to_datetime(vd.index)
-        ratio = vd.rolling(20, min_periods=5).mean() / vd.rolling(250, min_periods=60).median()
-        S["vix"] = monthly(ratio).apply(lambda x: lin(x, 1.0, 1.8))
+        vr = vix.rolling(20, min_periods=5).mean() / vix.rolling(250, min_periods=60).median()
+        fear = vr if fear is None else pd.concat([fear[fear.index < vr.dropna().index[0]], vr.dropna()])
+        src.append("CBOE VIX")
+    if OFFLINE:
+        idx = pd.date_range("1928-01-01", "2026-11-30", freq="ME"); fear = pd.Series(1 + 0.4 * np.abs(np.sin(np.arange(len(idx)) / 9)), index=idx)
+    if fear is not None:
+        fm = ME(fear); raw["fear"] = fm; S["fear"] = lin(fm, 1.0, 1.8)
     if not S:
         return None
-    allm = pd.concat(S, axis=1).sort_index()
-    allm = allm[allm.index >= pd.Timestamp("1960-01-01")]
-    score = allm.mean(axis=1, skipna=True).dropna()
-    def last(key):
-        x = S.get(key); return None if x is None or not len(x.dropna()) else float(x.dropna().iloc[-1])
+    A = pd.concat(S, axis=1).sort_index()
+    A = A[A.index >= pd.Timestamp("1929-01-01")].ffill(limit=4)
+    GRP = {"bew": ["cape", "buf"], "curve": ["curve"], "credit": ["credit"], "sahm": ["sahm"], "fear": ["fear"]}
+    G = pd.DataFrame({g: A[[k for k in ks if k in A]].mean(axis=1) for g, ks in GRP.items() if any(k in A for k in ks)})
+    score = G.mean(axis=1, skipna=True).dropna()
+    LAB = {"bew": ("Bewertung: Shiller-KGV und Buffett-Indikator", "Bewertung"), "curve": ("Zinskurve (10 Jahre minus 3 Monate)", "Zinskurve"),
+           "credit": ("Kreditaufschläge steigen (BAA minus AAA)", "Kredit"), "sahm": ("Arbeitslosigkeit steigt (Sahm-Regel)", "Arbeit"), "fear": ("Angst am Markt: VIX-Sprung", "Angst")}
+    f1 = lambda x, d=1: f"{x:.{d}f}".replace(".", ",")
+    def txt(g):
+        if g == "bew":
+            o = []
+            if "cape" in raw: o.append(f"Shiller-KGV {f1(raw['cape'].iloc[-1])} (Mittel seit 1950: {f1(raw['cape'][raw['cape'].index >= '1950'].median())})")
+            if "buf" in raw: o.append(f"Buffett-Indikator {f1(raw['buf'].iloc[-1], 0)} % der Wirtschaftsleistung")
+            return " · ".join(o)
+        if g == "curve": return f"{f1(raw['curve'].iloc[-1], 2)} Prozentpunkte" + (" · invertiert" if raw["curve"].iloc[-1] < 0 else " · in den letzten 2 Jahren invertiert – danach kam oft die Rezession" if (raw["curve"].iloc[-24:] < 0).any() else " · normal")
+        if g == "credit": return f"Aufschlag {f1(raw['credit'].iloc[-1], 2)} Prozentpunkte, Anstieg in 6 Monaten {f1(raw['credit'].iloc[-1] - raw['credit'].iloc[-7:].min(), 2)}"
+        if g == "sahm": return f"{f1(raw['sahm'].iloc[-1], 2)} Prozentpunkte über dem Tief (ab 0,5 begann bisher fast immer eine Rezession)"
+        if g == "fear": return (f"VIX {f1(vix.iloc[-1])} (Median 1 Jahr: {f1(vix.iloc[-250:].median())})" if vix is not None and len(vix) else f"Schwankung {f1(raw['fear'].iloc[-1], 2)} × üblich")
     parts = []
-    if cape is not None and len(cape):
-        c0 = float(cape.iloc[-1]); med = float(cape[cape.index >= pd.Timestamp("1950-01-01")].median())
-        parts.append({"k": "cape", "l": "Bewertung: Shiller-KGV", "s": round(last("cape")), "t": f"{c0:.1f} (Mittel seit 1950: {med:.1f}) · Stand {cape.index[-1].strftime('%m/%Y')}".replace(".", ",")})
-    if curve is not None and len(curve):
-        c0 = float(curve.iloc[-1]); inv = bool((curve[curve.index >= curve.index[-1] - pd.Timedelta(days=730)] < 0).any())
-        parts.append({"k": "curve", "l": "Zinskurve (10 Jahre minus 3 Monate)", "s": round(last("curve")),
-                      "t": f"{c0:+.2f}".replace(".", ",") + " Prozentpunkte" + (" · invertiert" if c0 < 0 else " · in den letzten 2 Jahren invertiert – danach kam oft die Rezession" if inv else " · normal")})
-    if vix is not None and len(vix):
-        v0 = float(vix.dropna().iloc[-1]); m0 = float(vix.dropna().iloc[-250:].median())
-        parts.append({"k": "vix", "l": "Angst am Markt: VIX-Sprung", "s": round(last("vix")), "t": f"VIX {v0:.1f} (Median 1 Jahr: {m0:.1f})".replace(".", ",")})
-    now = round(float(np.mean([p["s"] for p in parts]))) if parts else None
+    for g in G.columns:
+        v = G[g].dropna()
+        if len(v):
+            parts.append({"k": g, "l": LAB[g][0], "sl": LAB[g][1], "s": round(float(v.iloc[-1])), "t": txt(g), "at": v.index[-1].strftime("%m/%Y")})
+    now = round(float(np.mean([p_["s"] for p_ in parts])))
     trend = {"on": None, "t": "keine Kursdaten"}
     if spx is not None and len(spx) > 300:
-        sm = monthly(spx); ma = sm.rolling(10).mean(); px0 = float(spx.dropna().iloc[-1]); m10 = float(ma.iloc[-1])
-        on = px0 < m10
-        trend = {"on": bool(on), "t": f"S&P 500 {'unter' if on else 'über'} seiner 10-Monats-Linie ({px0:,.0f} gegen {m10:,.0f})".replace(",", ".")}
-    # Rückblick: Wert am Hoch vor großen Rückgängen, Rückgang danach (S&P-Monatskurse)
+        sm = ME(spx); ma = sm.rolling(10).mean(); px0 = float(spx.iloc[-1]); m10 = float(ma.iloc[-1]); on = px0 < m10
+        trend = {"on": bool(on), "t": f"S&P 500 {'unter' if on else 'über'} seiner 10-Monats-Linie ({px0:,.0f} gegen {m10:,.0f}".replace(",", ".") + f", Kurs vom {spx.index[-1].strftime('%d.%m.%Y')})"}
+    dayn = lambda ts: int(pd.Timestamp(ts).value // 86_400_000_000_000)
     ev = []
-    pm = monthly(spx) if spx is not None else None
-    for lab_, d in (("Okt. 1987", "1987-08-31"), ("März 2000", "2000-03-31"), ("Okt. 2007", "2007-10-31"), ("Feb. 2020", "2020-02-29"), ("Jan. 2022", "2022-01-31")):
-        ts = pd.Timestamp(d); sv = score[score.index <= ts]
-        val = round(float(sv.iloc[-1])) if len(sv) and (ts - sv.index[-1]).days < 70 else None
+    for lab_, d in (("Sep. 1929", "1929-09-30"), ("Dez. 1961", "1961-12-31"), ("Nov. 1968", "1968-11-30"), ("Jan. 1973", "1973-01-31"), ("Nov. 1980", "1980-11-30"),
+                    ("Aug. 1987", "1987-08-31"), ("Juli 1990", "1990-07-31"), ("Juli 1998", "1998-07-31"), ("März 2000", "2000-03-31"), ("Okt. 2007", "2007-10-31"),
+                    ("Apr. 2011", "2011-04-30"), ("Sep. 2018", "2018-09-30"), ("Feb. 2020", "2020-02-29"), ("Jan. 2022", "2022-01-31")):
+        ts = pd.Timestamp(d); row = G[G.index <= ts]
+        gv = {g: (None if not len(row) or (ts - row.index[-1]).days > 70 or not np.isfinite(row[g].iloc[-1]) else round(float(row[g].iloc[-1]))) for g in G.columns}
+        sv = score[score.index <= ts]; val = round(float(sv.iloc[-1])) if len(sv) and (ts - sv.index[-1]).days < 70 else None
         dd = None
         if pm is not None:
-            w = pm[(pm.index >= ts - pd.Timedelta(days=62)) & (pm.index <= ts + pd.Timedelta(days=760))]
+            w = pm[(pm.index >= ts - pd.Timedelta(days=62)) & (pm.index <= ts + pd.Timedelta(days=1100))]
             if len(w) > 3:
                 hi = w[w.index <= ts + pd.Timedelta(days=31)].max(); dd = float((1 - w[w.index >= ts].min() / hi) * 100)
-        ev.append([lab_, int(ts.value // 86400_000_000_000), val, dd])
-    # Fehlalarme: Monate über 70, nach denen innerhalb von 12 Monaten kein Rückgang von 20 % kam
+        ev.append([lab_, dayn(ts), val, dd, gv])
     fa = ""
     if pm is not None and len(score) > 24:
         hit = miss = 0
@@ -1584,10 +1670,14 @@ def crash_baro():
             if (1 - w.min() / w.iloc[0]) >= 0.2: hit += 1
             else: miss += 1
         if hit + miss:
-            fa = f"Seit {score.index[0].year}: In {hit + miss} Monaten stand das Barometer über 70. Nur in {hit} davon ({round(hit / (hit + miss) * 100)} %) fiel der S&P 500 im folgenden Jahr um 20 % oder mehr – der Rest waren Fehlalarme."
-    hs = score[score.index >= pd.Timestamp("1985-01-01")]
-    return {"score": now, "parts": parts, "trend": trend, "ev": ev, "fa": fa, "base": "US-Gesamtmarkt (S&P 500)",
-            "hist": [[int(t.value // 86400_000_000_000), round(float(v))] for t, v in hs.items()], "at": str(dt.date.today()), "src": ", ".join(dict.fromkeys(src)) or "–"}
+            fa = f"Seit {score.index[0].year}: In {hit + miss} Monaten stand das Barometer über 70. In {hit} davon ({round(hit / (hit + miss) * 100)} %) fiel der S&P 500 im folgenden Jahr um 20 % oder mehr – der Rest waren Fehlalarme."
+    pmr = pm.reindex(score.index, method="ffill") if pm is not None else None
+    hist = []
+    for ts, v in score.items():
+        o = {g: (None if not np.isfinite(G.at[ts, g]) else round(float(G.at[ts, g]))) for g in G.columns}
+        hist.append([dayn(ts), round(float(v)), o, None if pmr is None or not np.isfinite(pmr.get(ts, np.nan)) else round(float(pmr[ts]), 2)])
+    return {"score": now, "parts": parts, "trend": trend, "ev": ev, "fa": fa, "base": "US-Gesamtmarkt (S&P 500)", "pname": "S&P 500", "notes": notes,
+            "hist": hist, "at": str(dt.date.today()), "src": ", ".join(dict.fromkeys(src)) or "–"}
 
 
 def longterm():
@@ -2305,6 +2395,12 @@ P.removeItem=function(k){if(this===LS&&isV(k)){if(!unl)return;r.call(SS,'d:'+k);
     'Sparplan': 'Regelmäßiger automatischer Kauf mit festem Betrag, z. B. monatlich.',
     'Überhitzung': 'Wie viele Warnsignale gerade gleichzeitig anschlagen, die vor früheren Crashs oft auftraten. Keine Prognose, nur ein Risiko-Hinweis.',
     'Trendbruch': 'Der Kurs ist unter seine langfristige Durchschnittslinie gefallen. Bei großen Crashs kam der Großteil des Verlusts oft erst danach.',
+    'Buffett-Indikator': 'Börsenwert aller US-Firmen geteilt durch die Wirtschaftsleistung der USA. Weit über 100 % heißt: Die Börse ist im Verhältnis zur Wirtschaft teuer.',
+    'Kreditaufschläge': 'Wie viel mehr Zinsen riskantere Firmen zahlen müssen als sehr sichere. Steigt der Abstand schnell, werden Geldgeber nervös – oft ein frühes Warnsignal.',
+    'Sahm-Regel': 'Steigt die Arbeitslosenquote (3-Monats-Schnitt) um 0,5 Prozentpunkte über ihr Tief der letzten 12 Monate, hatte bisher fast immer eine Rezession begonnen.',
+    'Open Interest': 'Summe aller offenen Futures-Positionen. Viel offenes Interesse heißt viel Hebel – bei einem Kursrutsch drohen Massen-Liquidationen.',
+    'LTH-MVRV': 'Wie stark Langzeit-Halter (Bitcoin seit über 155 Tagen) im Gewinn liegen. Sehr hoch hieß bisher: Sie fangen an zu verkaufen.',
+    'Realized Price': 'Durchschnittlicher Einstandspreis aller Bitcoin im Netzwerk. Ein Kurs nahe oder unter diesem Wert war bisher günstig.',
     'Trendfolge': 'Strategie: investiert, solange der Kurs im Aufwärtstrend ist, und steigt im Abwärtstrend aus.'
   };
   const A = {'qualitäts-note': 'Note', 'kauf-hürden': 'Hürden', 'nettomarge': 'Marge', 'netto-marge': 'Marge', 'op. marge': 'Operative Marge', 'operative marge': 'Operative Marge', 'fcf-m': 'FCF-Marge', 'fcf marge': 'FCF-Marge', 'free cashflow': 'FCF-Marge',
@@ -2312,6 +2408,7 @@ P.removeItem=function(k){if(this===LS&&isV(k)){if(!unl)return;r.call(SS,'d:'+k);
     'liquidationspreis': 'Liquidation', 'max. drawdown': 'Drawdown', 'max drawdown': 'Drawdown', 'realisiert': 'Realisiert', 'teuer ab': 'Verkaufszone', 'kaufzone bis': 'Kaufzone', 'kurs-gewinn (kgv)': 'KGV', 'kurs-umsatz (kuv)': 'KUV', 'kurs-buchwert (kbv)': 'KBV', 'kurs-cashflow (kcv)': 'KCV', 'freier cashflow (12 m.)': 'Freier Cashflow', 'gewinn je aktie, 3 jahre': 'Gewinn je Aktie', 'umsatz, 3 jahre': 'Umsatzwachstum', 'eps': 'Gewinn je Aktie', 'cape': 'Shiller-KGV', 'funding-rate': 'Funding', 'fear & greed index': 'Fear & Greed', 'zinsdeckung': 'Zinsdeckung', 'kurs ÷ realized price': 'MVRV'};
   const M = {}; Object.keys(G).forEach(k => M[k.toLowerCase()] = k); Object.entries(A).forEach(([a, k]) => M[a] = k);
   const PRE = Object.keys(M).filter(a => a.length >= 3).sort((a, b) => b.length - a.length);
+  const MID = ['shiller-kgv', 'buffett-indikator', 'zinskurve', 'kreditaufschläge', 'sahm-regel', 'vix', 'fear & greed', 'funding', 'open interest', 'lth-mvrv', 'realized price', '200-tage-linie', '10-monats-linie'].filter(a => M[a]);
   const norm = t => t.replace(/[▲▼↑↓]/g, '').replace(/[:·]+\s*$/, '').replace(/\s+/g, ' ').trim().toLowerCase();
   const css = document.createElement('style');
   css.textContent = `.ii{display:inline-grid;place-items:center;width:15px;height:15px;margin-left:5px;border-radius:50%;border:1px solid currentColor;font:italic 700 10px/1 Georgia,serif;opacity:.5;cursor:help;vertical-align:1px;font-style:italic;text-transform:none;letter-spacing:0}
@@ -2334,36 +2431,67 @@ P.removeItem=function(k){if(this===LS&&isV(k)){if(!unl)return;r.call(SS,'d:'+k);
 .baro .tb{margin-top:10px;padding:9px 11px;border-radius:10px;font-size:13.5px;background:rgba(255,255,255,.05)}.baro .tb.on{background:rgba(239,68,68,.14);color:#fecaca}
 .baro details{margin-top:10px}.baro summary{cursor:pointer;font-weight:650;font-size:13.5px}.baro svg{width:100%;height:110px;display:block;margin-top:8px}
 .baro table{width:100%;border-collapse:collapse;font-size:13px;margin-top:8px}.baro td,.baro th{padding:6px 4px;border-bottom:1px solid rgba(255,255,255,.07);text-align:left}.baro td.r,.baro th.r{text-align:right}
-.baro .note{font-size:12.5px;opacity:.7;margin:8px 0 0}`;
+.baro .note{font-size:12.5px;opacity:.7;margin:8px 0 0}
+.baro .btg{margin:10px 0 6px}.baro .btg button i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;vertical-align:1px}.baro .btg button:not(.on) i{opacity:.35}
+.baro .binfo{font-size:12.5px;min-height:2.8em;line-height:1.4;opacity:.9}.baro .bch{height:260px;margin-top:4px}
+.baro .btw{overflow-x:auto}.baro .btw table{min-width:520px}.baro td.nd{opacity:.4}`;
   document.head.appendChild(css);
   // v30: Crash-Risiko-Barometer (gleich in Aktien und Krypto). B kommt aus dem täglichen Lauf.
   const col = v => v == null ? '#6b7280' : v < 35 ? '#22c55e' : v < 55 ? '#eab308' : v < 70 ? '#f97316' : '#ef4444';
   const lab = v => v == null ? 'keine Daten' : v < 35 ? 'niedrig' : v < 55 ? 'mittel' : v < 70 ? 'erhöht' : 'hoch';
   const E = x => String(x == null ? '' : x).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'})[c]);
-  window.baroHtml = function(B, title){ if (!B || !B.parts) return ''; const v = B.score, H = B.hist || [];
-    let svg = ''; if (H.length > 3) { const t0 = H[0][0], t1 = H[H.length - 1][0], X = t => (t - t0) / (t1 - t0 || 1) * 300, Y = s => 100 - s;
-      svg = `<svg viewBox="0 0 300 100" preserveAspectRatio="none"><rect x="0" y="0" width="300" height="30" fill="rgba(239,68,68,.08)"/><line x1="0" x2="300" y1="30" y2="30" stroke="rgba(239,68,68,.4)" stroke-dasharray="3 3" vector-effect="non-scaling-stroke"/>
-        <polyline fill="none" stroke="#e8ebf1" stroke-width="1.4" vector-effect="non-scaling-stroke" points="${H.map(p => X(p[0]).toFixed(1) + ',' + Y(p[1]).toFixed(1)).join(' ')}"/>
-        ${(B.ev || []).filter(e => e[1] >= t0).map(e => `<line x1="${X(e[1]).toFixed(1)}" x2="${X(e[1]).toFixed(1)}" y1="0" y2="100" stroke="#ef4444" stroke-width="1" vector-effect="non-scaling-stroke" opacity=".7"/>`).join('')}</svg>
-        <div class="bs"><span>${new Date(t0 * 864e5).getFullYear()}</span><span>heute</span></div><p class="note" style="margin-top:4px">Rote Linien = frühere Hochs vor einem Crash · rote Fläche = Barometer über 70.</p>`; }
-    const tr = B.trend || {};
+  const PC = {bew: '#f59e0b', curve: '#38bdf8', credit: '#a78bfa', sahm: '#f472b6', fear: '#f87171', lth: '#34d399', fng: '#fbbf24', hebel: '#fb7185'};
+  const fD = d => new Date(d * 864e5).toLocaleDateString('de-DE', {month: '2-digit', year: 'numeric'});
+  window.baroHtml = function(B, title){ if (!B || !B.parts) return ''; const v = B.score, tr = B.trend || {}, P = B.parts;
+    const ev = B.ev || [], cell = x => x == null ? '<td class="r nd">–</td>' : `<td class="r" style="color:${col(x)}">${x}</td>`;
     return `<div class="card baro"><div class="bh"><b>${E(title || 'Crash-Risiko')} <span>Überhitzung</span></b><small style="opacity:.6">${E(B.base || '')}</small></div>
       <div class="bh" style="margin-top:8px"><span class="bv" style="color:${col(v)}">${v == null ? '–' : v}</span><span class="bl" style="color:${col(v)}">${lab(v)}</span></div>
       <div class="bg">${v == null ? '' : `<i style="left:${Math.max(0, Math.min(100, v))}%"></i>`}</div><div class="bs"><span>0 ruhig</span><span>100 stark überhitzt</span></div>
-      ${B.parts.map(p => `<div class="bp"><span>${E(p.l)}</span><b style="color:${col(p.s)}">${p.s == null ? '–' : p.s}</b><div class="mb"><span class="mbf" style="width:${p.s == null ? 0 : p.s}%;background:${col(p.s)}"></span></div><small>${E(p.t)}</small></div>`).join('')}
+      ${P.map(p => `<div class="bp"><span>${E(p.l)}</span><b style="color:${col(p.s)}">${p.s == null ? '–' : p.s}</b><div class="mb"><span class="mbf" style="width:${p.s == null ? 0 : p.s}%;background:${col(p.s)}"></span></div><small>${E(p.t)}</small></div>`).join('')}
       <div class="tb${tr.on ? ' on' : ''}"><b>Trendbruch: ${tr.on == null ? 'unbekannt' : tr.on ? 'ja' : 'nein'}</b> – ${E(tr.t || '')}</div>
-      <details><summary>Rückblick: Wie stand das Barometer vor früheren Crashs?</summary>${svg}
-        ${(B.ev || []).length ? `<table><tr><th>Hoch vor dem Crash</th><th class="r">Barometer</th><th class="r">Rückgang danach</th></tr>${B.ev.map(e => `<tr><td>${E(e[0])}</td><td class="r" style="color:${col(e[2])}">${e[2] == null ? 'keine Daten' : e[2]}</td><td class="r" style="color:#f87171">${e[3] == null ? '–' : '−' + Math.round(e[3]) + ' %'}</td></tr>`).join('')}</table>` : ''}
+      ${(B.notes || []).map(n => `<p class="note">Hinweis: ${E(n)}</p>`).join('')}
+      <details class="bdet"><summary>Rückblick: Wie stand das Barometer vor früheren Crashs?</summary>
+        <div class="btg"><span class="pseg">${[['s', 'Barometer', '#e8ebf1']].concat(P.map(p => [p.k, p.sl || p.k, PC[p.k] || '#9aa3af'])).concat([['px', B.pname || 'Kurs', '#9aa3af']]).map(([k, l, c]) => `<button data-bv="${k}" style="--c:${c}"><i style="background:${c}"></i>${E(l)}</button>`).join('')}</span></div>
+        <div class="binfo">Fahre mit der Maus über den Chart oder tippe hinein.</div><div class="bch"></div>
+        <p class="note">Rote Markierungen = Hochs vor früheren Crashs · gestrichelt = 70. Ziehen = verschieben, Mausrad oder zwei Finger = zoomen. ${E(B.pname || 'Kurs')} auf der linken Skala (logarithmisch).</p>
+        ${ev.length ? `<div class="btw"><table><tr><th>Hoch vor dem Crash</th>${P.map(p => `<th class="r">${E(p.sl || p.k)}</th>`).join('')}<th class="r">Barometer</th><th class="r">Rückgang danach</th></tr>
+          ${ev.map(e => `<tr><td>${E(e[0])}</td>${P.map(p => cell((e[4] || {})[p.k])).join('')}${cell(e[2])}<td class="r" style="color:#f87171">${e[3] == null ? '–' : '−' + Math.round(e[3]) + ' %'}</td></tr>`).join('')}</table></div><p class="note">– = für diesen Zeitpunkt gab es das Signal noch nicht (keine Daten).</p>` : ''}
         <p class="note">${E(B.fa || '')}</p>
         <p class="note">Ehrlich: Kein Indikator sagt Crashs zuverlässig voraus. Das Barometer zeigt nur, wie viele Warnsignale gleichzeitig anschlagen. Hohe Werte können lange anhalten, während die Kurse weiter steigen.</p></details>
       <p class="note">Stand ${E(B.at || '')} · Quellen: ${E(B.src || '')}</p></div>`; };
-  const SKIP = 'button,a,input,select,textarea,svg,canvas,option,script,style,.iipop,.toast,.tv-lightweight-charts,.plb,.sgb,.pill,.mytip,.tbox';
+  // Verlauf als richtiger Chart: Barometer 0–100 rechts, Signale zuschaltbar, Kurs links (log), Fadenkreuz mit Datum und Werten
+  const BV = () => { try { return Object.assign({s: 1, px: 1}, JSON.parse(localStorage.getItem('baro_vis') || '{}')); } catch (e) { return {s: 1, px: 1}; } };
+  function baroChart(card, B){ const el = card.querySelector('.bch'), LW = window.LightweightCharts; if (!el || !LW || !B.hist || !B.hist.length) return; if (el._ch) { try { el._ch.remove(); } catch (e) {} el._ch = null; }
+    const vis = BV(), H = B.hist, P = B.parts, T = d => d * 86400;
+    card.querySelectorAll('[data-bv]').forEach(b => b.classList.toggle('on', !!vis[b.dataset.bv]));
+    const ch = LW.createChart(el, {autoSize: true, layout: {background: {type: 'solid', color: 'transparent'}, textColor: '#aeb5c1', fontSize: 11}, grid: {vertLines: {color: 'rgba(255,255,255,.04)'}, horzLines: {color: 'rgba(255,255,255,.05)'}},
+      rightPriceScale: {visible: true, borderVisible: false, scaleMargins: {top: .05, bottom: .05}}, leftPriceScale: {visible: !!vis.px, borderVisible: false, mode: 1}, timeScale: {borderVisible: false}, crosshair: {mode: 0},
+      handleScroll: {vertTouchDrag: false}, localization: {locale: 'de-DE', dateFormat: 'MM.yyyy'}});
+    el._ch = ch; const fix = () => ({priceRange: {minValue: 0, maxValue: 100}}), S = {};
+    const add = (k, c, w, data) => { const s = ch.addLineSeries({color: c, lineWidth: w, priceLineVisible: false, lastValueVisible: k === 's', crosshairMarkerVisible: true, autoscaleInfoProvider: fix, priceScaleId: 'right'}); s.setData(data); S[k] = s; return s; };
+    const main = add('s', '#e8ebf1', 2, H.map(h => ({time: T(h[0]), value: h[1]})));
+    main.createPriceLine({price: 70, color: 'rgba(239,68,68,.7)', lineWidth: 1, lineStyle: 2, axisLabelVisible: false, title: ''});
+    try { main.setMarkers((B.ev || []).filter(e => e[1] >= H[0][0]).map(e => { let h = H.find(x => x[0] >= e[1]) || H[H.length - 1]; return {time: T(h[0]), position: 'aboveBar', color: '#ef4444', shape: 'arrowDown', text: e[0]}; })); } catch (e) {}
+    P.forEach(p => { if (vis[p.k]) add(p.k, PC[p.k] || '#9aa3af', 1.3, H.filter(h => h[2] && h[2][p.k] != null).map(h => ({time: T(h[0]), value: h[2][p.k]}))); });
+    if (vis.px) { const ps = ch.addLineSeries({color: 'rgba(160,170,185,.55)', lineWidth: 1, priceLineVisible: false, lastValueVisible: false, priceScaleId: 'left'}); ps.setData(H.filter(h => h[3] > 0).map(h => ({time: T(h[0]), value: h[3]}))); S.px = ps; }
+    ch.timeScale().fitContent();
+    const info = card.querySelector('.binfo'), idx = new Map(H.map((h, i) => [T(h[0]), i]));
+    const show = i => { const h = H[i]; if (!h) return; info.innerHTML = `<b>${fD(h[0])}</b> · Barometer <b style="color:${col(h[1])}">${h[1]}</b>` + P.map(p => { const x = h[2] && h[2][p.k]; return ` · <span style="color:${PC[p.k] || '#9aa3af'}">${E(p.sl || p.k)}</span> ${x == null ? '–' : x}`; }).join('') + (h[3] > 0 ? ` · ${E(B.pname || 'Kurs')} ${h[3].toLocaleString('de-DE', {maximumFractionDigits: 0})}` : ''); };
+    show(H.length - 1); ch.subscribeCrosshairMove(p => { if (!p || p.time == null) { show(H.length - 1); return; } const i = idx.get(p.time); if (i != null) show(i); });
+  }
+  document.addEventListener('toggle', e => { const d = e.target; if (!d.classList || !d.classList.contains('bdet') || !d.open) return; const card = d.closest('.baro'); if (card && card._B) baroChart(card, card._B); }, true);
+  document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('[data-bv]'); if (!b) return; const v = BV(); v[b.dataset.bv] = v[b.dataset.bv] ? 0 : 1; if (b.dataset.bv === 's') v.s = 1; try { localStorage.setItem('baro_vis', JSON.stringify(v)); } catch (x) {} const card = b.closest('.baro'); if (card && card._B) baroChart(card, card._B); });
+  // nach dem Einfügen aufrufen: verbindet die Karte mit ihren Daten (für den Chart beim Aufklappen)
+  window.baroMount = function(host, B, title){ if (!host) return; host.innerHTML = baroHtml(B, title); const c = host.querySelector('.baro'); if (c) c._B = B; };
+  const SKIP = '.binfo,button,a,input,select,textarea,svg,canvas,option,script,style,.iipop,.toast,.tv-lightweight-charts,.plb,.sgb,.pill,.mytip,.tbox';
   let pend = 0;
   function scan(){ pend = 0; const els = document.body.querySelectorAll('th,td,b,span,small,label,dt,dd,h2,h3,h4,div,p,summary');
     for (const el of els) { const n = el.childElementCount; if (n > 1) continue; if (n === 1 && !el.firstElementChild.classList.contains('ii')) continue;
       const t = el.textContent; if (!t || t.length > 48) continue; const nt = norm(t); let k = M[nt];
       // v30: auch „KGV heute“, „Gewinn je Aktie (12 Monate)“ usw. – Begriff am Anfang, danach Leerzeichen oder Klammer
       if (!k) for (const a of PRE) if (nt.length > a.length && nt.startsWith(a) && /[\s(,:·]/.test(nt[a.length])) { k = M[a]; break; }
+      // v31: unverwechselbare Begriffe auch mitten im Text (z. B. „Bewertung: Shiller-KGV“)
+      if (!k && nt.length <= 90) for (const a of MID) { const ix = nt.indexOf(a); if (ix >= 0 && (ix === 0 || /[\s(:,·÷]/.test(nt[ix - 1])) && (ix + a.length === nt.length || /[\s(),:·÷-]/.test(nt[ix + a.length]))) { k = M[a]; break; } }
       if (!k) continue; if (el.closest(SKIP)) continue;
       if (el.querySelector('.ii')) continue; const i = document.createElement('i'); i.className = 'ii'; i.dataset.ii = k; i.setAttribute('aria-label', 'Erklärung: ' + k); el.appendChild(i); } }
   const kick = () => { if (!pend) pend = setTimeout(scan, 250); };
@@ -2619,13 +2747,13 @@ document.addEventListener('click', e => { const h = e.target.closest('[data-fs]'
   if (f) { FS[f.dataset.ff] = FS[f.dataset.ff] ? 0 : 1; f.classList.toggle('on', !!FS[f.dataset.ff]); filtRender(); } });
 document.addEventListener('toggle', e => { if (e.target.id === 'fbox') FS.open = e.target.open; }, true);
 // v30: Crash-Risiko-Barometer (US-Gesamtmarkt) aus dem täglichen Lauf
-let BARO = null; (async () => { try { BARO = await (await fetch('data/baro.json?v=' + encodeURIComponent(D.updated))).json(); const el = $('baro'); if (el && window.baroHtml) el.innerHTML = baroHtml(BARO, 'Crash-Risiko-Barometer'); } catch (e) {} })();
+let BARO = null; (async () => { try { BARO = await (await fetch('data/baro.json?v=' + encodeURIComponent(D.updated))).json(); const el = $('baro'); if (el && window.baroMount) baroMount(el, BARO, 'Crash-Risiko-Barometer'); } catch (e) {} })();
 function homeHtml(){ const zoneN = D.rows.filter(r => r.art === 'A' && inZone(r)).length;
   setTimeout(() => { const q = $('hq'); if (q) q.oninput = e => { const v = e.target.value.trim().toLowerCase(), L = v ? D.rows.filter(r => [r.n, r.isin, r.wkn, r.sym].some(x => String(x || '').toLowerCase().includes(v))).slice(0, 10) : []; $('hqr').innerHTML = v ? (L.length ? `<div class="card" style="padding:4px 12px">${L.map(rowHtml).join('')}</div>` : '<p class="note">Nichts gefunden.</p>') : ''; }; }, 0);
   return `<input class="search" id="hq" type="search" placeholder="Aktie oder ETF suchen: Name, ISIN, WKN oder Kürzel" autocomplete="off" style="margin-top:12px"><div id="hqr"></div>${mcardsHtml()}
     ${favHtml()}
     <h2>Marktlage</h2>${mktList()}
-    <div id="baro">${BARO ? baroHtml(BARO, 'Crash-Risiko-Barometer') : ''}</div>
+    <div id="baro"></div>${(setTimeout(() => { if (BARO && window.baroMount) baroMount($('baro'), BARO, 'Crash-Risiko-Barometer'); }, 0), '')}
     ${filtHtml()}
     <p class="note">${zoneN ? `${zoneN} Aktien sind gerade in ihrer Kaufzone. ` : ''}Die Strategien und ihr Vergleich stehen unter „Strategien“.</p>`; }
 async function homeChart(){ await strLoad(); const R = rowsA(); if (!R.length) return; const sh = R.slice(0, moreOpen ? R.length : 5).map((r, i) => [r.k, SCOL[i % SCOL.length], PS[r.k]]).filter(([k]) => !hidden.has(k));
@@ -3063,7 +3191,7 @@ function depotHtml(){ const ids = Object.keys(POSA).filter(k => POSA[k] && POSA[
   return `<h2>Depot</h2><div class="card">${head('Gesamtdepotwert', V, GT, C, 'big')}
       ${RT ? `<p class="note" style="margin:4px 0 0">Gewinn inkl. ${eurP(RT)} realisiert aus Verkäufen.</p>` : ''}
       ${multi ? `<div class="dleg" style="margin-top:8px">${order.map(p => `<span><button class="vdot${VIS['p:' + p] !== 0 ? ' on' : ''}" data-advis="p:${esc(p)}" style="--c:${apvCol(p)}"></button>${esc(p)}</span>`).join('')}</div>` : ''}
-      <div class="ctl" style="margin-top:10px"><span class="seg" id="dmseg"><button data-dm="eur" class="${DM() === 'eur' ? 'on' : ''}">€</button><button data-dm="pct" class="${DM() === 'pct' ? 'on' : ''}">%</button></span><small class="mut">${DM() === 'pct' ? 'Gewinn in % des eingesetzten Geldes' : 'Wert in Euro'}</small></div>
+      <div class="ctl" style="margin-top:10px"><span style="display:flex;gap:6px;flex-wrap:wrap"><span class="seg" id="dpseg">${DPERS.map(([k, l]) => `<button data-dper="${k}" class="${DPER() === k ? 'on' : ''}">${l}</button>`).join('')}</span><span class="seg" id="dmseg"><button data-dm="eur" class="${DM() === 'eur' ? 'on' : ''}">€</button><button data-dm="pct" class="${DM() === 'pct' ? 'on' : ''}">%</button></span></span><small class="mut">${DM() === 'pct' ? 'Gewinn in % des eingesetzten Geldes' : 'Wert in Euro'}</small></div>
       <div class="chart" id="dc" style="height:240px;margin-top:6px"></div><div id="dcs"></div><div class="dleg" id="dleg"><span class="mut">Verlauf wird berechnet …</span></div><div id="dsum"></div>
       ${undated ? `<p class="note">${undated} Kauf/Käufe ohne Datum fehlen im Verlauf – Datum beim Wert nachtragen.</p>` : ''}
       ${oldImp ? `<p class="note">Deine Scalable-Käufe sind noch ohne Verkäufe gespeichert. Für einen genauen Verlauf: unter „Mehr → Meine Daten“ auf „Einlesen zurücksetzen“ tippen und die Datei noch einmal einlesen.</p>` : ''}</div>
@@ -3085,6 +3213,10 @@ const BMID = () => ['IUSQ_DE', 'VWCE_DE', 'EUNL_DE'].find(id => D.rows.some(r =>
 const pxCache = {};
 async function pxOf(id){ if (pxCache[id]) return pxCache[id]; try { const j = await (await fetch('data/' + id + '.json')).json(); pxCache[id] = j; return j; } catch (e) { return null; } }
 function ffill(j, start, N){ const o = new Float64Array(N).fill(NaN); if (!j) return o; let k = 0, last = NaN; for (let d = 0; d < N; d++) { while (k < j.t.length && j.t[k] <= start + d) { const v = j.c[k]; if (v != null && isFinite(v) && v > 0) last = v; k++; }   /* v29: Lücken/Nullen im Kursverlauf überspringen */ o[d] = last; } return o; }
+// v31: Zeitraum für den Depot-Chart (wie bei den anderen Charts)
+const DPERS = [['1m', '1M', 31], ['6m', '6M', 183], ['1j', '1J', 366], ['5j', '5J', 1827], ['max', 'Max', 0]], DPER = () => store('dper') || 'max';
+function dperApply(ch){ if (!ch) return; const p = DPERS.find(x => x[0] === DPER()); if (!p || !p[2]) return; const end = Math.floor(Date.now() / 864e5); try { ch.timeScale().setVisibleRange({from: (end - p[2]) * 86400, to: end * 86400}); } catch (e) {} }
+document.addEventListener('click', e => { const b = e.target.closest('[data-dper]'); if (!b) return; store('dper', b.dataset.dper); render(); });
 async function depotChart(){ const el = $('dc'); if (!el) return; const {ev} = depotEvents(), ids = Object.keys(ev).filter(id => ev[id].length); if (!ids.length) { $('dleg').innerHTML = '<span class="mut">Für den Verlauf brauchen die Käufe ein Datum.</span>'; return; }
   const end = Math.floor(Date.now() / 864e5), start = Math.min(...ids.map(id => ev[id][0][0])), N = end - start + 1; if (N < 2) return;
   const bid = BMID(), [bj, ...J] = await Promise.all([pxOf(bid), ...ids.map(pxOf)]); if (tab !== 'dep' || !$('dc')) return;
@@ -3105,8 +3237,8 @@ async function depotChart(){ const el = $('dc'); if (!el) return; const {ev} = d
   const cs = getComputedStyle(document.documentElement), A = cs.getPropertyValue('--acc').trim(), G = '#9aa3af', Y = '#f59e0b', VS = dvis();
   const nm = (D.rows.find(r => r.id === bid) || {}).n || 'All-World', v1 = val[N - 1], e1 = etf[N - 1], i1 = inv[N - 1], c1 = cashD;
   if (DM() === 'pct') { const pS = a => { const o = []; for (let d = 0; d < N; d++) if (inv[d] > 0) o.push([start + d, Math.round((a[d] / inv[d] - 1) * 1000) / 10]); return o; };
-    const AV = advis(), L = [VS.d && {col: A, nm: 'Gesamtdepotwert', d: pS(val), w: 2.2}, VS.e && {col: G, nm: 'All-World', d: pS(etf), w: 1.6}].concat(PVL.length > 1 ? PVL.filter(p => AV['p:' + p] !== 0).map(p => ({col: apvCol(p), nm: p, d: pSP(PH[p]), w: 1.5})) : []).filter(Boolean); if (L.length) lineChart(el, L, {strip: $('dcs'), fmt: v => v.toLocaleString('de-DE', {maximumFractionDigits: 1}) + ' %', unit: '%'}); }
-  else { const AV = advis(), L = [VS.d && {col: A, nm: 'Gesamtdepotwert', d: toS(val), w: 2.2}, VS.e && {col: G, nm: 'All-World', d: toS(etf), w: 1.6}, VS.i && {col: Y, nm: 'Eingesetzt', d: toS(inv), w: 1.3, dash: 1}].concat(PVL.length > 1 ? PVL.filter(p => AV['p:' + p] !== 0).map(p => ({col: apvCol(p), nm: p, d: toS(PH[p].v).slice(PH[p].d0), w: 1.5})) : []).filter(Boolean); if (L.length) lineChart(el, L, {strip: $('dcs'), hideAx: INC, priv: INC}); }
+    const AV = advis(), L = [VS.d && {col: A, nm: 'Gesamtdepotwert', d: pS(val), w: 2.2}, VS.e && {col: G, nm: 'All-World', d: pS(etf), w: 1.6}].concat(PVL.length > 1 ? PVL.filter(p => AV['p:' + p] !== 0).map(p => ({col: apvCol(p), nm: p, d: pSP(PH[p]), w: 1.5})) : []).filter(Boolean); if (L.length) dperApply(lineChart(el, L, {strip: $('dcs'), fmt: v => v.toLocaleString('de-DE', {maximumFractionDigits: 1}) + ' %', unit: '%'})); }
+  else { const AV = advis(), L = [VS.d && {col: A, nm: 'Gesamtdepotwert', d: toS(val), w: 2.2}, VS.e && {col: G, nm: 'All-World', d: toS(etf), w: 1.6}, VS.i && {col: Y, nm: 'Eingesetzt', d: toS(inv), w: 1.3, dash: 1}].concat(PVL.length > 1 ? PVL.filter(p => AV['p:' + p] !== 0).map(p => ({col: apvCol(p), nm: p, d: toS(PH[p].v).slice(PH[p].d0), w: 1.5})) : []).filter(Boolean); if (L.length) dperApply(lineChart(el, L, {strip: $('dcs'), hideAx: INC, priv: INC})); }
   const it = (k, c, t) => `<span><button class="vdot${VS[k] ? ' on' : ''}" data-dvis="${k}" style="--c:${c}" aria-label="Linie ein/aus"></button>${t}</span>`;
   $('dleg').innerHTML = it('d', A, 'Gesamtdepotwert') + it('e', G, 'Gleiches Geld in ' + esc(nm)) + (DM() === 'pct' ? '' : it('i', Y, 'Eingesetzt (neues Geld)'));
   const vor = v1 - e1 >= 0;
