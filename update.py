@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 29 – 11.12.2026 00:03
-APP_VERSION = "29 (11.12.2026 00:03)"
+# Aktien-Dashboard – Version 30 – 11.12.2026 01:04
+APP_VERSION = "30 (11.12.2026 01:04)"
 import os, sys, json, time, math, re, datetime as dt
 import numpy as np
 import pandas as pd
@@ -1429,6 +1429,8 @@ def shiller():
         out.append((pd.Timestamp(y, m, 1), p, float(dv) if pd.notna(dv) and str(dv).strip() not in ("", "NA") else np.nan,
                     float(cp) if pd.notna(cp) and str(cp).strip() not in ("", "NA") else np.nan, float(row.iloc[6]) if pd.notna(row.iloc[6]) else np.nan))
     d = pd.DataFrame(out, columns=["date", "p", "d", "cape", "gs10"]).set_index("date")
+    global SHDF
+    SHDF = d
     return d
 
 
@@ -1472,6 +1474,122 @@ def benner_next():
     return {"kauf": next((x for x in BENNER_BUY if x > y), None), "verkauf": next((x for x in BENNER_SELL if x >= y), None), "jetzt": "investiert" if benner_in(y) else "draußen"}
 
 
+SHDF = None
+
+
+def crash_baro():
+    """v30: Crash-Risiko-Barometer für den US-Gesamtmarkt (S&P 500).
+    Überhitzung 0–100 aus Vorab-Signalen: Shiller-KGV, Zinskurve (10 J. minus 3 Mon.), Angst-Sprung beim VIX.
+    Getrennt davon der Trendbruch (S&P 500 unter seiner 10-Monats-Linie). Dazu ein ehrlicher Rückblick."""
+    lin = lambda x, a, b: None if x is None or not np.isfinite(x) else float(np.clip((x - a) / (b - a) * 100, 0, 100))
+    src, M = [], {}
+    # Monatsreihen (Monatsende-Tag als Index in Tagen seit 1970)
+    import io
+    def monthly(s):
+        s = s.dropna(); s.index = pd.to_datetime(s.index)
+        try:
+            return s.resample("ME").last().dropna()
+        except Exception:
+            return s.resample("M").last().dropna()
+    cape = None
+    if SHDF is not None and "cape" in SHDF:
+        cape = monthly(SHDF["cape"]); src.append("Shiller (Yale)")
+    spx = None
+    try:
+        if OFFLINE:
+            raise RuntimeError("offline")
+        spx, _, _ = yahoo("^GSPC"); src.append("Yahoo")
+    except Exception:
+        if SHDF is not None:
+            spx = SHDF["p"].dropna()
+    vix = None
+    try:
+        if OFFLINE:
+            raise RuntimeError("offline")
+        vix, _, _ = yahoo("^VIX")
+    except Exception as e:
+        log(f"Barometer VIX: {e}")
+    curve = None
+    try:
+        if OFFLINE:
+            raise RuntimeError("offline")
+        t = get("https://fred.stlouisfed.org/graph/fredgraph.csv", {"id": "T10Y3M"}, text=True, timeout=40)
+        df = pd.read_csv(io.StringIO(t)); df.columns = ["d", "v"]; df["v"] = pd.to_numeric(df["v"], errors="coerce")
+        curve = pd.Series(df["v"].values, index=pd.to_datetime(df["d"])).dropna(); src.append("FRED")
+    except Exception as e:
+        log(f"Barometer Zinskurve: {e}")
+    if OFFLINE:
+        idx = pd.date_range("1990-01-01", periods=440, freq="MS"); rng = np.random.default_rng(5)
+        vix = pd.Series(np.abs(18 + np.cumsum(rng.normal(0, 1.5, len(idx)))) + 9, index=idx)
+        curve = pd.Series(1.5 * np.sin(np.arange(len(idx)) / 30), index=idx)
+    # Teil-Scores als Monatsreihen
+    S = {}
+    if cape is not None and len(cape):
+        S["cape"] = cape.apply(lambda x: lin(x, 15, 35))
+    if curve is not None and len(curve):
+        cm = monthly(curve)
+        inv24 = (cm < 0).astype(float).rolling(24, min_periods=1).max()      # in den letzten 2 Jahren invertiert?
+        sc = cm.apply(lambda x: lin(-x, -1.5, 0.5))
+        S["curve"] = pd.concat([sc, inv24 * 60], axis=1).max(axis=1)          # nach einer Inversion bleibt das Signal mindestens bei 60
+    if vix is not None and len(vix):
+        vd = vix.dropna(); vd.index = pd.to_datetime(vd.index)
+        ratio = vd.rolling(20, min_periods=5).mean() / vd.rolling(250, min_periods=60).median()
+        S["vix"] = monthly(ratio).apply(lambda x: lin(x, 1.0, 1.8))
+    if not S:
+        return None
+    allm = pd.concat(S, axis=1).sort_index()
+    allm = allm[allm.index >= pd.Timestamp("1960-01-01")]
+    score = allm.mean(axis=1, skipna=True).dropna()
+    def last(key):
+        x = S.get(key); return None if x is None or not len(x.dropna()) else float(x.dropna().iloc[-1])
+    parts = []
+    if cape is not None and len(cape):
+        c0 = float(cape.iloc[-1]); med = float(cape[cape.index >= pd.Timestamp("1950-01-01")].median())
+        parts.append({"k": "cape", "l": "Bewertung: Shiller-KGV", "s": round(last("cape")), "t": f"{c0:.1f} (Mittel seit 1950: {med:.1f}) · Stand {cape.index[-1].strftime('%m/%Y')}".replace(".", ",")})
+    if curve is not None and len(curve):
+        c0 = float(curve.iloc[-1]); inv = bool((curve[curve.index >= curve.index[-1] - pd.Timedelta(days=730)] < 0).any())
+        parts.append({"k": "curve", "l": "Zinskurve (10 Jahre minus 3 Monate)", "s": round(last("curve")),
+                      "t": f"{c0:+.2f}".replace(".", ",") + " Prozentpunkte" + (" · invertiert" if c0 < 0 else " · in den letzten 2 Jahren invertiert – danach kam oft die Rezession" if inv else " · normal")})
+    if vix is not None and len(vix):
+        v0 = float(vix.dropna().iloc[-1]); m0 = float(vix.dropna().iloc[-250:].median())
+        parts.append({"k": "vix", "l": "Angst am Markt: VIX-Sprung", "s": round(last("vix")), "t": f"VIX {v0:.1f} (Median 1 Jahr: {m0:.1f})".replace(".", ",")})
+    now = round(float(np.mean([p["s"] for p in parts]))) if parts else None
+    trend = {"on": None, "t": "keine Kursdaten"}
+    if spx is not None and len(spx) > 300:
+        sm = monthly(spx); ma = sm.rolling(10).mean(); px0 = float(spx.dropna().iloc[-1]); m10 = float(ma.iloc[-1])
+        on = px0 < m10
+        trend = {"on": bool(on), "t": f"S&P 500 {'unter' if on else 'über'} seiner 10-Monats-Linie ({px0:,.0f} gegen {m10:,.0f})".replace(",", ".")}
+    # Rückblick: Wert am Hoch vor großen Rückgängen, Rückgang danach (S&P-Monatskurse)
+    ev = []
+    pm = monthly(spx) if spx is not None else None
+    for lab_, d in (("Okt. 1987", "1987-08-31"), ("März 2000", "2000-03-31"), ("Okt. 2007", "2007-10-31"), ("Feb. 2020", "2020-02-29"), ("Jan. 2022", "2022-01-31")):
+        ts = pd.Timestamp(d); sv = score[score.index <= ts]
+        val = round(float(sv.iloc[-1])) if len(sv) and (ts - sv.index[-1]).days < 70 else None
+        dd = None
+        if pm is not None:
+            w = pm[(pm.index >= ts - pd.Timedelta(days=62)) & (pm.index <= ts + pd.Timedelta(days=760))]
+            if len(w) > 3:
+                hi = w[w.index <= ts + pd.Timedelta(days=31)].max(); dd = float((1 - w[w.index >= ts].min() / hi) * 100)
+        ev.append([lab_, int(ts.value // 86400_000_000_000), val, dd])
+    # Fehlalarme: Monate über 70, nach denen innerhalb von 12 Monaten kein Rückgang von 20 % kam
+    fa = ""
+    if pm is not None and len(score) > 24:
+        hit = miss = 0
+        for ts, v in score.items():
+            if v < 70 or ts > score.index[-1] - pd.Timedelta(days=365):
+                continue
+            w = pm[(pm.index >= ts) & (pm.index <= ts + pd.Timedelta(days=365))]
+            if len(w) < 6:
+                continue
+            if (1 - w.min() / w.iloc[0]) >= 0.2: hit += 1
+            else: miss += 1
+        if hit + miss:
+            fa = f"Seit {score.index[0].year}: In {hit + miss} Monaten stand das Barometer über 70. Nur in {hit} davon ({round(hit / (hit + miss) * 100)} %) fiel der S&P 500 im folgenden Jahr um 20 % oder mehr – der Rest waren Fehlalarme."
+    hs = score[score.index >= pd.Timestamp("1985-01-01")]
+    return {"score": now, "parts": parts, "trend": trend, "ev": ev, "fa": fa, "base": "US-Gesamtmarkt (S&P 500)",
+            "hist": [[int(t.value // 86400_000_000_000), round(float(v))] for t, v in hs.items()], "at": str(dt.date.today()), "src": ", ".join(dict.fromkeys(src)) or "–"}
+
+
 def longterm():
     out = {"french": None, "shiller": None, "err": []}
     if OFFLINE:
@@ -1482,6 +1600,8 @@ def longterm():
         mo = pd.DataFrame({"Hi PRIOR": rng.normal(.012, .06, len(idx))}, index=idx)
         sidx = pd.date_range("1871-01-01", "2026-09-01", freq="MS"); p = 4 * np.exp(np.cumsum(rng.normal(.004, .04, len(sidx))))
         sh = pd.DataFrame({"p": p, "d": p * .04, "cape": 10 + 10 * np.abs(np.sin(np.arange(len(sidx)) / 80)), "gs10": 4.0}, index=sidx)
+        global SHDF
+        SHDF = sh
     else:
         ff = be = lt = mo = sh = None
         for nm, fn in (("ff", "F-F_Research_Data_Factors_CSV.zip"), ("be", "Portfolios_Formed_on_BE-ME_CSV.zip"), ("lt", "10_Portfolios_Prior_60_13_CSV.zip"), ("mo", "10_Portfolios_Prior_12_2_CSV.zip")):
@@ -1831,6 +1951,14 @@ def main():
                 LT[k] = old[k]; LT["err"].append(f"{k}: Daten aus dem letzten Lauf")
     for e in LT.get("err", []):
         log(e)
+    try:   # v30: Crash-Risiko-Barometer
+        BARO = crash_baro()
+        if BARO:
+            with open("site/data/baro.json", "w") as f:
+                json.dump(BARO, f, separators=(",", ":"), default=jdef)
+            log(f"Barometer: {BARO['score']} · Trendbruch {BARO['trend'].get('on')}")
+    except Exception as e:
+        log(f"Barometer: {str(e)[:150]}")
     if not MF.get("factors") and LT.get("shiller"):
         MF["use"] = [k for k in LT["shiller"].get("use", []) if k != "cape" or MF.get("cape")]
     strat_out = {}
@@ -2146,24 +2274,97 @@ P.removeItem=function(k){if(this===LS&&isV(k)){if(!unl)return;r.call(SS,'d:'+k);
     'Drawdown': 'Größter Rückgang vom Höchststand bis zum folgenden Tiefpunkt, in Prozent.',
     'Vorsprung': 'Wie viel besser (oder schlechter) die Strategie lief als einfaches Kaufen und Halten.',
     'Tranchen': 'Strategie, die in mehreren Teilkäufen investiert statt alles auf einmal.',
+    'Bruttomarge': 'Umsatz minus direkte Herstellungskosten, im Verhältnis zum Umsatz. Hoch heißt: Die Firma hat Preismacht.',
+    'Nettomarge': 'Gewinn nach allen Kosten, Zinsen und Steuern im Verhältnis zum Umsatz.',
+    'Eigenkapitalrendite': 'Gewinn im Verhältnis zum Eigenkapital der Aktionäre. Über 15 % gilt als stark.',
+    'Gewinn je Aktie': 'Der Jahresgewinn der Firma geteilt durch die Zahl der Aktien (englisch EPS).',
+    'Umsatzwachstum': 'Wie stark der Umsatz pro Jahr gewachsen ist, in Prozent.',
+    'Schulden ÷ Bilanzsumme': 'Welcher Teil des Firmenvermögens mit Schulden finanziert ist. Je niedriger, desto robuster.',
+    'Schulden ÷ Eigenkapital': 'Schulden im Verhältnis zum Eigenkapital. Über 2 heißt: deutlich mehr Fremd- als Eigengeld.',
+    'Freier Cashflow': 'Geld, das nach laufenden Kosten und Investitionen wirklich in der Kasse bleibt.',
+    'Cashflow-Marge': 'Freier Cashflow im Verhältnis zum Umsatz.',
+    'Cashflow-Rendite': 'Freier Cashflow im Verhältnis zum Börsenwert – wie eine „Rendite“ aus dem Geschäft.',
+    'KBV': 'Kurs-Buchwert-Verhältnis: Börsenwert geteilt durch das Eigenkapital laut Bilanz.',
+    'KCV': 'Kurs-Cashflow-Verhältnis: Börsenwert geteilt durch den freien Cashflow.',
+    'Ausschüttungsquote': 'Welcher Teil des Gewinns als Dividende ausgezahlt wird.',
+    'Aktienzahl zum Vorjahr': 'Ändert sich die Zahl der Aktien? Minus heißt Aktienrückkäufe (gut für Aktionäre), Plus heißt neue Aktien (verwässert).',
+    'Börsenwert': 'Aktienkurs mal Zahl aller Aktien – so viel ist die ganze Firma an der Börse wert.',
+    'Qualitäts-Note': 'Note von 0 bis 100 aus Gewinn, Margen, Schulden und Wachstum der Firma. Ab etwa 70 gilt sie als solide.',
+    'Fairer Wert': 'Gewinn je Aktie mal dem üblichen KGV der letzten Jahre – grobe Schätzung, was die Aktie „normal“ kosten würde.',
+    'Shiller-KGV': 'KGV des US-Marktes mit dem Durchschnittsgewinn der letzten 10 Jahre (inflationsbereinigt). Glättet Gewinnschwankungen; sehr hohe Werte gab es vor 1929 und 2000.',
+    'Zinskurve': 'Abstand zwischen langen und kurzen Zinsen. Liegen kurze über langen (invertiert), folgte bisher oft eine Rezession.',
+    'Volatilität': 'Wie stark der Kurs schwankt. Steigt sie plötzlich stark, ist Angst im Markt.',
+    'VIX': 'Angstbarometer der US-Börse: erwartete Schwankung des S&P 500 für die nächsten 30 Tage.',
+    'Fear & Greed': 'Stimmungsindex für Krypto von 0 (extreme Angst) bis 100 (extreme Gier).',
+    'Funding': 'Gebühr zwischen Long- und Short-Händlern bei Futures. Hoch und positiv heißt: viele wetten mit Hebel auf steigende Kurse.',
+    'MVRV': 'Bitcoin-Kurs geteilt durch den Realized Price. Über 3 war Bitcoin bisher stark überhitzt.',
+    'Teilfreistellung': 'Bei Aktien-ETFs sind 30 % des Gewinns steuerfrei – deshalb ist die Steuer dort niedriger.',
+    'Nachlauf-Stop': 'Verkauft automatisch, wenn der Kurs um einen festen Prozentsatz unter sein bisheriges Hoch fällt.',
+    'Crash-Schutz': 'Regel, die bei einem Trendbruch (Kurs unter der 10-Monats-Linie) aussteigt und erst nach Erholung wieder einsteigt.',
+    'All-World': 'Weltweiter Aktien-ETF mit rund 3.000 Firmen – unsere Messlatte, ob sich eine Strategie lohnt.',
+    'Sparplan': 'Regelmäßiger automatischer Kauf mit festem Betrag, z. B. monatlich.',
+    'Überhitzung': 'Wie viele Warnsignale gerade gleichzeitig anschlagen, die vor früheren Crashs oft auftraten. Keine Prognose, nur ein Risiko-Hinweis.',
+    'Trendbruch': 'Der Kurs ist unter seine langfristige Durchschnittslinie gefallen. Bei großen Crashs kam der Großteil des Verlusts oft erst danach.',
     'Trendfolge': 'Strategie: investiert, solange der Kurs im Aufwärtstrend ist, und steigt im Abwärtstrend aus.'
   };
   const A = {'qualitäts-note': 'Note', 'kauf-hürden': 'Hürden', 'nettomarge': 'Marge', 'netto-marge': 'Marge', 'op. marge': 'Operative Marge', 'operative marge': 'Operative Marge', 'fcf-m': 'FCF-Marge', 'fcf marge': 'FCF-Marge', 'free cashflow': 'FCF-Marge',
     'div.-rendite': 'Dividendenrendite', '200t': '200-Tage-Linie', '200 tage': '200-Tage-Linie', '200-tage': '200-Tage-Linie', '10-monats-linie': '10-Monats-Linie', 'hauptscore': 'Score', 'realized price': 'RP',
-    'liquidationspreis': 'Liquidation', 'max. drawdown': 'Drawdown', 'max drawdown': 'Drawdown', 'realisiert': 'Realisiert', 'teuer ab': 'Verkaufszone', 'kaufzone bis': 'Kaufzone'};
+    'liquidationspreis': 'Liquidation', 'max. drawdown': 'Drawdown', 'max drawdown': 'Drawdown', 'realisiert': 'Realisiert', 'teuer ab': 'Verkaufszone', 'kaufzone bis': 'Kaufzone', 'kurs-gewinn (kgv)': 'KGV', 'kurs-umsatz (kuv)': 'KUV', 'kurs-buchwert (kbv)': 'KBV', 'kurs-cashflow (kcv)': 'KCV', 'freier cashflow (12 m.)': 'Freier Cashflow', 'gewinn je aktie, 3 jahre': 'Gewinn je Aktie', 'umsatz, 3 jahre': 'Umsatzwachstum', 'eps': 'Gewinn je Aktie', 'cape': 'Shiller-KGV', 'funding-rate': 'Funding', 'fear & greed index': 'Fear & Greed', 'zinsdeckung': 'Zinsdeckung', 'kurs ÷ realized price': 'MVRV'};
   const M = {}; Object.keys(G).forEach(k => M[k.toLowerCase()] = k); Object.entries(A).forEach(([a, k]) => M[a] = k);
+  const PRE = Object.keys(M).filter(a => a.length >= 3).sort((a, b) => b.length - a.length);
   const norm = t => t.replace(/[▲▼↑↓]/g, '').replace(/[:·]+\s*$/, '').replace(/\s+/g, ' ').trim().toLowerCase();
   const css = document.createElement('style');
   css.textContent = `.ii{display:inline-grid;place-items:center;width:15px;height:15px;margin-left:5px;border-radius:50%;border:1px solid currentColor;font:italic 700 10px/1 Georgia,serif;opacity:.5;cursor:help;vertical-align:1px;font-style:italic;text-transform:none;letter-spacing:0}
 .ii::before{content:'i'}.ii:hover,.ii.on{opacity:1}
 .iipop{position:fixed;z-index:200;max-width:290px;padding:10px 12px;border-radius:12px;background:#1f2430;color:#e8ebf1;border:1px solid rgba(255,255,255,.14);box-shadow:0 10px 30px rgba(0,0,0,.45);font:500 13px/1.45 system-ui,-apple-system,sans-serif;text-align:left;white-space:normal;pointer-events:none}
-.iipop b{display:block;margin-bottom:3px;font-size:13.5px}`;
+.iipop b{display:block;margin-bottom:3px;font-size:13.5px}
+/* v30: Umschalter in allen drei Apps gleich – gut lesbar, Auswahl klar hervorgehoben */
+.seg.seg,.pseg.pseg{display:inline-flex;flex-wrap:wrap;gap:2px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.1);border-radius:12px;padding:3px}
+.seg.seg button,.pseg.pseg button{border:0;background:transparent;color:#aeb5c1;font-family:inherit;font-weight:650;font-size:13px;line-height:1.2;padding:6px 12px;border-radius:9px;cursor:pointer;box-shadow:none}
+.seg.seg button:hover,.pseg.pseg button:hover{color:#e8ebf1}
+.seg.seg button.on,.pseg.pseg button.on{background:#e8ebf1;color:#0b0d12}
+/* v30: Crash-Risiko-Barometer – gleich in Aktien und Krypto */
+.baro{margin-top:12px}.baro .bh{display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.baro .bv{font-size:30px;font-weight:800;line-height:1}.baro .bl{font-weight:700}
+.baro .bg{position:relative;height:10px;border-radius:6px;margin:10px 0 4px;background:linear-gradient(90deg,#22c55e,#eab308 50%,#f97316 70%,#ef4444)}
+.baro .bg i{position:absolute;top:-4px;width:4px;height:18px;margin-left:-2px;border-radius:2px;background:#fff;box-shadow:0 0 0 2px rgba(0,0,0,.5)}
+.baro .bs{display:flex;justify-content:space-between;font-size:11.5px;opacity:.6}
+.baro .bp{display:grid;grid-template-columns:1fr auto;gap:2px 12px;align-items:center;padding:8px 0;border-top:1px solid rgba(255,255,255,.07);font-size:13.5px}
+.baro .bp small{grid-column:1/-1;opacity:.65;font-size:12px}.baro .bp .mb{grid-column:1/-1;height:5px;border-radius:3px;background:rgba(255,255,255,.08);overflow:hidden}.baro .bp .mbf{display:block;height:100%;border-radius:3px}
+.baro .tb{margin-top:10px;padding:9px 11px;border-radius:10px;font-size:13.5px;background:rgba(255,255,255,.05)}.baro .tb.on{background:rgba(239,68,68,.14);color:#fecaca}
+.baro details{margin-top:10px}.baro summary{cursor:pointer;font-weight:650;font-size:13.5px}.baro svg{width:100%;height:110px;display:block;margin-top:8px}
+.baro table{width:100%;border-collapse:collapse;font-size:13px;margin-top:8px}.baro td,.baro th{padding:6px 4px;border-bottom:1px solid rgba(255,255,255,.07);text-align:left}.baro td.r,.baro th.r{text-align:right}
+.baro .note{font-size:12.5px;opacity:.7;margin:8px 0 0}`;
   document.head.appendChild(css);
-  const SKIP = 'button,a,input,select,textarea,svg,canvas,option,script,style,.iipop,.toast,.tv-lightweight-charts';
+  // v30: Crash-Risiko-Barometer (gleich in Aktien und Krypto). B kommt aus dem täglichen Lauf.
+  const col = v => v == null ? '#6b7280' : v < 35 ? '#22c55e' : v < 55 ? '#eab308' : v < 70 ? '#f97316' : '#ef4444';
+  const lab = v => v == null ? 'keine Daten' : v < 35 ? 'niedrig' : v < 55 ? 'mittel' : v < 70 ? 'erhöht' : 'hoch';
+  const E = x => String(x == null ? '' : x).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'})[c]);
+  window.baroHtml = function(B, title){ if (!B || !B.parts) return ''; const v = B.score, H = B.hist || [];
+    let svg = ''; if (H.length > 3) { const t0 = H[0][0], t1 = H[H.length - 1][0], X = t => (t - t0) / (t1 - t0 || 1) * 300, Y = s => 100 - s;
+      svg = `<svg viewBox="0 0 300 100" preserveAspectRatio="none"><rect x="0" y="0" width="300" height="30" fill="rgba(239,68,68,.08)"/><line x1="0" x2="300" y1="30" y2="30" stroke="rgba(239,68,68,.4)" stroke-dasharray="3 3" vector-effect="non-scaling-stroke"/>
+        <polyline fill="none" stroke="#e8ebf1" stroke-width="1.4" vector-effect="non-scaling-stroke" points="${H.map(p => X(p[0]).toFixed(1) + ',' + Y(p[1]).toFixed(1)).join(' ')}"/>
+        ${(B.ev || []).filter(e => e[1] >= t0).map(e => `<line x1="${X(e[1]).toFixed(1)}" x2="${X(e[1]).toFixed(1)}" y1="0" y2="100" stroke="#ef4444" stroke-width="1" vector-effect="non-scaling-stroke" opacity=".7"/>`).join('')}</svg>
+        <div class="bs"><span>${new Date(t0 * 864e5).getFullYear()}</span><span>heute</span></div><p class="note" style="margin-top:4px">Rote Linien = frühere Hochs vor einem Crash · rote Fläche = Barometer über 70.</p>`; }
+    const tr = B.trend || {};
+    return `<div class="card baro"><div class="bh"><b>${E(title || 'Crash-Risiko')} <span>Überhitzung</span></b><small style="opacity:.6">${E(B.base || '')}</small></div>
+      <div class="bh" style="margin-top:8px"><span class="bv" style="color:${col(v)}">${v == null ? '–' : v}</span><span class="bl" style="color:${col(v)}">${lab(v)}</span></div>
+      <div class="bg">${v == null ? '' : `<i style="left:${Math.max(0, Math.min(100, v))}%"></i>`}</div><div class="bs"><span>0 ruhig</span><span>100 stark überhitzt</span></div>
+      ${B.parts.map(p => `<div class="bp"><span>${E(p.l)}</span><b style="color:${col(p.s)}">${p.s == null ? '–' : p.s}</b><div class="mb"><span class="mbf" style="width:${p.s == null ? 0 : p.s}%;background:${col(p.s)}"></span></div><small>${E(p.t)}</small></div>`).join('')}
+      <div class="tb${tr.on ? ' on' : ''}"><b>Trendbruch: ${tr.on == null ? 'unbekannt' : tr.on ? 'ja' : 'nein'}</b> – ${E(tr.t || '')}</div>
+      <details><summary>Rückblick: Wie stand das Barometer vor früheren Crashs?</summary>${svg}
+        ${(B.ev || []).length ? `<table><tr><th>Hoch vor dem Crash</th><th class="r">Barometer</th><th class="r">Rückgang danach</th></tr>${B.ev.map(e => `<tr><td>${E(e[0])}</td><td class="r" style="color:${col(e[2])}">${e[2] == null ? 'keine Daten' : e[2]}</td><td class="r" style="color:#f87171">${e[3] == null ? '–' : '−' + Math.round(e[3]) + ' %'}</td></tr>`).join('')}</table>` : ''}
+        <p class="note">${E(B.fa || '')}</p>
+        <p class="note">Ehrlich: Kein Indikator sagt Crashs zuverlässig voraus. Das Barometer zeigt nur, wie viele Warnsignale gleichzeitig anschlagen. Hohe Werte können lange anhalten, während die Kurse weiter steigen.</p></details>
+      <p class="note">Stand ${E(B.at || '')} · Quellen: ${E(B.src || '')}</p></div>`; };
+  const SKIP = 'button,a,input,select,textarea,svg,canvas,option,script,style,.iipop,.toast,.tv-lightweight-charts,.plb,.sgb,.pill,.mytip,.tbox';
   let pend = 0;
   function scan(){ pend = 0; const els = document.body.querySelectorAll('th,td,b,span,small,label,dt,dd,h2,h3,h4,div,p,summary');
     for (const el of els) { const n = el.childElementCount; if (n > 1) continue; if (n === 1 && !el.firstElementChild.classList.contains('ii')) continue;
-      const t = el.textContent; if (!t || t.length > 28) continue; const k = M[norm(t)]; if (!k) continue; if (el.closest(SKIP)) continue;
+      const t = el.textContent; if (!t || t.length > 48) continue; const nt = norm(t); let k = M[nt];
+      // v30: auch „KGV heute“, „Gewinn je Aktie (12 Monate)“ usw. – Begriff am Anfang, danach Leerzeichen oder Klammer
+      if (!k) for (const a of PRE) if (nt.length > a.length && nt.startsWith(a) && /[\s(,:·]/.test(nt[a.length])) { k = M[a]; break; }
+      if (!k) continue; if (el.closest(SKIP)) continue;
       if (el.querySelector('.ii')) continue; const i = document.createElement('i'); i.className = 'ii'; i.dataset.ii = k; i.setAttribute('aria-label', 'Erklärung: ' + k); el.appendChild(i); } }
   const kick = () => { if (!pend) pend = setTimeout(scan, 250); };
   new MutationObserver(kick).observe(document.documentElement, {childList: true, subtree: true});
@@ -2186,7 +2387,8 @@ P.removeItem=function(k){if(this===LS&&isV(k)){if(!unl)return;r.call(SS,'d:'+k);
 .dfields{margin-top:10px}.dfields .kv.wide{grid-column:1/-1}.dfields .kv small.mut{display:block;font-size:11px;margin-top:2px}
 .meas .mko{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;font-weight:600}.meas .mko i{width:8px;height:8px;border-radius:50%;display:inline-block}
 .qpb{display:grid;grid-template-columns:1fr 90px 46px;align-items:center;gap:10px;margin-top:8px;font-size:13px}.qpb i{height:7px;border-radius:4px;background:var(--line);overflow:hidden}.qpb i em{display:block;height:100%;background:var(--acc)}.qpb b{text-align:right}
-.mcards{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}.mcard{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:11px 12px;display:flex;flex-direction:column;gap:2px;cursor:pointer;min-width:0}
+.mcards{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}
+@media (max-width:699px){.mcards{grid-template-columns:1fr}.mcards .msw{width:62%;max-width:none}.mcards .msp{height:64px}}   /* v30: am Handy untereinander, größerer Chart */.mcard{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:11px 12px;display:flex;flex-direction:column;gap:2px;cursor:pointer;min-width:0}
 .mct{display:flex;justify-content:space-between;gap:8px;align-items:stretch}.mct>div{display:flex;flex-direction:column;gap:2px;min-width:0}.msw{position:relative;width:50%;max-width:220px;flex:none;align-self:stretch;display:flex;flex-direction:column;justify-content:center;padding:12px 0 13px;cursor:crosshair}.msp{width:100%;height:52px}.msl,.msh{position:absolute;left:0;right:0;display:flex;justify-content:space-between;font-size:9.5px;color:var(--mut);font-weight:600}.msl{bottom:0}.msh{top:0}.msl i,.msh i{font-style:normal}.mst{position:absolute;top:-2px;right:0;font-size:10.5px;font-weight:700;background:var(--card2);border:1px solid var(--line);border-radius:6px;padding:1px 6px;opacity:0;pointer-events:none;transition:opacity .12s}.mcard b{font-size:17px}.mcard span{font-size:12.5px;font-weight:700}.mcard .mtag{align-self:flex-start;margin-top:5px;font-size:10.5px;font-weight:800;padding:2px 8px;border-radius:999px;background:var(--line)}.mcard .mtag.up{background:color-mix(in srgb,var(--up) 18%,transparent);color:var(--up)}.mcard .mtag.dn{background:color-mix(in srgb,var(--dn) 18%,transparent);color:var(--dn)}
 @media (min-width:1000px){.mcards{grid-template-columns:repeat(3,1fr)}}
 </style><meta name="theme-color" content="#0b0c0f">
@@ -2265,7 +2467,10 @@ a{color:var(--acc)}
 .why{margin:10px 0 0;padding-left:18px;font-size:14px;line-height:1.6}
 .pform{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px}.pform input{width:100%;border:1px solid var(--line2);background:var(--card2);border-radius:12px;padding:10px;font-size:14px;outline:none}.pform input:focus{border-color:var(--acc)}
 .plb{display:inline-block;margin-left:6px;padding:1px 7px;border-radius:7px;font-size:10.5px;font-weight:700;color:#7dd3fc;border:1px solid #38bdf866;background:#38bdf814;vertical-align:1px;white-space:nowrap}.planrow{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:10px}
-.mytip{position:absolute;left:10px;top:8px;z-index:6;max-width:300px;padding:8px 10px;border-radius:10px;background:rgba(18,20,26,.94);border:1px solid var(--line);font-size:12.5px;line-height:1.45;pointer-events:none}.mytip[hidden]{display:none}.mytip b{display:block;margin-bottom:2px}
+.tbox{position:absolute;z-index:7;max-width:min(280px,70%);padding:8px 10px;border-radius:10px;background:rgba(18,20,26,.96);border:1px solid var(--line);box-shadow:0 8px 24px rgba(0,0,0,.45);font-size:12.5px;line-height:1.45;cursor:pointer}.tbox[hidden]{display:none}.tbox b{display:block;margin-bottom:2px}.tbox small{display:block;margin-top:4px;font-size:11px}
+.ql .qsc{flex:0 0 64px;height:6px;margin:0 10px 0 auto;border-radius:3px;position:relative;align-self:center;background:linear-gradient(90deg,#ef4444,#eab308,#22c55e)}.ql .qsc:empty:not(:has(em)){background:rgba(255,255,255,.06)}.ql .qsc em{position:absolute;top:-3px;width:4px;height:12px;margin-left:-2px;border-radius:2px;background:#fff;box-shadow:0 0 0 1.5px rgba(0,0,0,.6)}
+.spr{display:block;font-size:11px;color:#7dd3fc;opacity:.85;margin-top:1px}.planrow .suf{display:inline-flex;align-items:center;gap:4px}.planrow .suf em{position:static}.planrow .inp{width:90px;padding:7px 9px;border-radius:9px;border:1px solid var(--line2);background:var(--card2);color:var(--txt);font:inherit}
+.limh{padding:9px 11px;border-radius:10px;background:rgba(125,211,252,.08);border:1px solid rgba(125,211,252,.25);font-size:13.5px;line-height:1.5;margin-bottom:10px}.limh small{display:block;margin-top:3px;font-size:11.5px}
 .toast.terr{display:flex;align-items:flex-start;gap:12px;max-width:min(560px,calc(100vw - 24px));width:max-content;background:#3a1219;color:#fde2e6;border:1px solid #f43f5e;text-align:left;font-weight:600;line-height:1.4;z-index:300}.toast.terr button{border:0;background:none;color:inherit;font-size:22px;line-height:1;cursor:pointer;padding:0 2px;margin:-2px -4px 0 0}
 .toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);z-index:50;background:var(--txt);color:var(--bg);padding:10px 16px;border-radius:12px;font-size:14px;font-weight:600}
 .pk{display:grid;grid-template-columns:44px 1fr;gap:12px;align-items:center;padding:12px 0;border-top:1px solid var(--line);cursor:pointer}.pk:first-of-type{border-top:0}.pk .n{width:44px;height:44px;border-radius:14px;background:var(--acc2);color:var(--acc);display:flex;align-items:center;justify-content:center;font-weight:800;font-size:18px}.pk b{display:block}.pk small{color:var(--mut);font-size:12.5px}
@@ -2278,6 +2483,7 @@ nav#nav button{font-size:10.5px;padding:3px 4px;flex:1;min-width:0}nav#nav butto
 .atab td{padding:9px 6px;border-bottom:1px solid var(--line);text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.atab td.c-n{text-align:left;white-space:normal}.atab tr[data-id]{cursor:pointer}.atab tr[data-id]:hover td{background:color-mix(in srgb,var(--card2) 60%,transparent)}
 .acn{display:flex;align-items:center;gap:10px}.acn b{display:block;font-size:14px}.acn small{color:var(--mut);font-size:11.5px}.alg{flex:none;width:32px;height:32px;border-radius:10px;display:grid;place-items:center;font-size:12px;font-weight:800;position:relative;overflow:hidden}.alg-i{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#3a404c;padding:3px;box-sizing:border-box}.lgi{width:18px;height:18px;border-radius:5px;object-fit:contain;background:#3a404c;padding:1px;vertical-align:-4px;margin-right:7px;box-sizing:border-box}
 @media (max-width:699px){.atab .c-q,.atab .c-a{display:none}.atab td,.atab th{padding:8px 4px}}
+.mgp{display:none}@media (max-width:699px){.atab .c-q,.atab .c-a,.atab .c-gp,.atab .c-t,.atab .c-ga,.atab .c-k{display:none!important}.atab th.c-n{width:auto!important}.atab th.c-v,.atab th.c-g{width:28%!important}.atab td,.atab th{font-size:13.5px!important}.mgp{display:block;font-size:12px}.atab .c-n small{font-size:11.5px}}   /* v30: am Handy nur Name, Wert, Gewinn (€ und %) – Rest beim Antippen */
 .pstrip{position:absolute;top:0;right:0;width:58px;bottom:26px;z-index:5;cursor:ns-resize;border-left:1px dashed transparent;touch-action:none}.pstrip:hover{background:color-mix(in srgb,var(--card2) 50%,transparent);border-left-color:var(--line)}.pstrip.on{border-left-color:var(--acc)}
 /* v24: Depot wie bei Krypto – Beschriftungen, Block je Anbieter, gleiche Spaltenbreiten, „Verkauft“ einklappbar */
 .dvl{display:flex;gap:28px;flex-wrap:wrap;align-items:flex-end}.dvl .big{font-size:30px;font-weight:800}.dvl small.mut{font-size:11.5px}
@@ -2412,11 +2618,14 @@ document.addEventListener('click', e => { const h = e.target.closest('[data-fs]'
   if (h) { const k = h.dataset.fs; if (FS.k === k) FS.d = -FS.d; else { FS.k = k; FS.d = k === 'n' || k === 'pe' || k === 'ps' || k === 'pct' ? 1 : -1; } filtRender(); }
   if (f) { FS[f.dataset.ff] = FS[f.dataset.ff] ? 0 : 1; f.classList.toggle('on', !!FS[f.dataset.ff]); filtRender(); } });
 document.addEventListener('toggle', e => { if (e.target.id === 'fbox') FS.open = e.target.open; }, true);
+// v30: Crash-Risiko-Barometer (US-Gesamtmarkt) aus dem täglichen Lauf
+let BARO = null; (async () => { try { BARO = await (await fetch('data/baro.json?v=' + encodeURIComponent(D.updated))).json(); const el = $('baro'); if (el && window.baroHtml) el.innerHTML = baroHtml(BARO, 'Crash-Risiko-Barometer'); } catch (e) {} })();
 function homeHtml(){ const zoneN = D.rows.filter(r => r.art === 'A' && inZone(r)).length;
   setTimeout(() => { const q = $('hq'); if (q) q.oninput = e => { const v = e.target.value.trim().toLowerCase(), L = v ? D.rows.filter(r => [r.n, r.isin, r.wkn, r.sym].some(x => String(x || '').toLowerCase().includes(v))).slice(0, 10) : []; $('hqr').innerHTML = v ? (L.length ? `<div class="card" style="padding:4px 12px">${L.map(rowHtml).join('')}</div>` : '<p class="note">Nichts gefunden.</p>') : ''; }; }, 0);
   return `<input class="search" id="hq" type="search" placeholder="Aktie oder ETF suchen: Name, ISIN, WKN oder Kürzel" autocomplete="off" style="margin-top:12px"><div id="hqr"></div>${mcardsHtml()}
     ${favHtml()}
     <h2>Marktlage</h2>${mktList()}
+    <div id="baro">${BARO ? baroHtml(BARO, 'Crash-Risiko-Barometer') : ''}</div>
     ${filtHtml()}
     <p class="note">${zoneN ? `${zoneN} Aktien sind gerade in ihrer Kaufzone. ` : ''}Die Strategien und ihr Vergleich stehen unter „Strategien“.</p>`; }
 async function homeChart(){ await strLoad(); const R = rowsA(); if (!R.length) return; const sh = R.slice(0, moreOpen ? R.length : 5).map((r, i) => [r.k, SCOL[i % SCOL.length], PS[r.k]]).filter(([k]) => !hidden.has(k));
@@ -2654,7 +2863,7 @@ function fundHtml(r){ const f = r.f; if (!f) return `<div class="card note">Für
     <h2>Qualitäts-Check</h2><div class="card"><div class="ql"><span>Gewinn der letzten 12 Monate positiv</span>${ok(f.ni == null ? null : f.ni > 0)}</div>
       <div class="ql"><span>Umsatz nicht geschrumpft${f.rg != null ? ` <small class="mut">(${pc1(f.rg)} zum Vorjahr)</small>` : ''}</span>${ok(f.rg == null ? null : f.rg >= -3)}</div>
       <div class="ql"><span>Schulden höchstens 90 % der Bilanz${f.de != null ? ` <small class="mut">(${f.de} %)</small>` : ''}</span>${ok(f.de == null ? null : f.de <= 90)}</div>
-      <div class="ql"><span>Gewinn je Aktie (12 Monate)</span><b>${f.eps == null ? '–' : f.eps.toLocaleString('de-DE', {maximumFractionDigits: 2}) + ' ' + esc(cur)}</b></div><div class="ql"><span>Gewinn (12 Monate)</span><b>${big(f.ni)} ${esc(cur)}</b></div>
+      <div class="ql"><span>Gewinn je Aktie (12 Monate)</span><b class="${f.eps == null ? '' : f.eps > 0 && !(f.hd && f.hd.eu === false) ? 'up' : 'dn'}">${f.eps == null ? '–' : f.eps.toLocaleString('de-DE', {maximumFractionDigits: 2}) + ' ' + esc(cur)}${f.eps > 0 && f.hd && f.hd.eu === false ? ' <small>gefallen</small>' : ''}</b></div><div class="ql"><span>Gewinn (12 Monate)</span><b class="${f.ni == null ? '' : f.ni > 0 ? 'up' : 'dn'}">${big(f.ni)} ${esc(cur)}</b></div>
       <p class="note">Gesamt: ${f.q == null ? 'unbekannt' : f.q ? '<b class="up">bestanden</b>' : '<b class="dn">nicht bestanden</b>'}. Banken und Versicherungen haben naturgemäß hohe Verbindlichkeiten.</p></div>` + kennHtml(f, cur, big); }
 // v23: Kauf-Hürden – alle drei müssen erfüllt sein, sonst kein „Kaufen“; dazu der Rückblick alte gegen neue Regel
 function hurdHtml(f, r){ const h = f.hd; if (!h) return ''; const ok2 = b => b ? '<b class="up">✓</b>' : '<b class="dn">✗</b>', n3 = +h.q + +h.g + +h.s;
@@ -2683,7 +2892,12 @@ function kennHtml(f, cur, big){ const m = f.m; if (!m) return ''; const P = f.qp
   const R = k => `<span class="mut" style="font-weight:500;font-size:12.5px">${why[k] || 'nicht gemeldet'}</span>`;
   const kgv = f.pe > 0 ? f.pe : null, kuv = f.ps > 0 ? f.ps : f.pe > 0 && m.nm > 0 ? f.pe * m.nm / 100 : m.fcfy > 0 && m.fcfm > 0 ? m.fcfm / m.fcfy : null;
   const v = (x, u, d, k) => x == null ? R(k) : x.toLocaleString('de-DE', {maximumFractionDigits: d ?? 1}) + (u || ''), cl = (x, good, bad) => x == null ? '' : x >= good ? 'up' : x <= bad ? 'dn' : '';
-  const row = (l, x, info) => `<div class="ql"><span>${l}${info ? ` <small class="mut">${info}</small>` : ''}</span><b>${x}</b></div>`;
+  // v30: kleine Skala von Rot (schwach) bis Grün (stark) je Kennzahl – Maßstäbe wie in der Qualitäts-Note
+  const SC = {'Bruttomarge': [m.gm, 10, 50], 'Operative Marge': [m.om, 0, 25], 'Nettomarge': [m.nm, 0, 20], 'Eigenkapitalrendite': [m.roe, 0, 25], 'Umsatz, 3 Jahre': [m.rg3, -5, 15], 'Gewinn je Aktie, 3 Jahre': [m.eg3, -5, 20],
+    'Schulden ÷ Bilanzsumme': [m.la, 90, 30], 'Schulden ÷ Eigenkapital': [m.de, 3, 0.3], 'Zinsdeckung': [m.ic, 1, 15], 'Cashflow-Marge': [m.fcfm, 0, 20], 'Cashflow-Rendite': [m.fcfy, 0, 6], 'Kurs-Gewinn (KGV)': [kgv, 40, 10],
+    'Kurs-Umsatz (KUV)': [kuv, 10, 1], 'Kurs-Buchwert (KBV)': [m.pb, 8, 1], 'Kurs-Cashflow (KCV)': [m.pcf, 35, 8], 'PEG': [m.peg, 3, 0.8], 'Aktienzahl zum Vorjahr': [m.bb, 3, -3]};
+  const scb = l => { const z = SC[l]; if (!z || z[0] == null || !isFinite(z[0])) return '<i class="qsc"></i>'; const q = Math.max(0, Math.min(1, (z[0] - z[1]) / (z[2] - z[1]))); return `<i class="qsc" title="${Math.round(q * 100)} von 100"><em style="left:${(q * 100).toFixed(0)}%"></em></i>`; };
+  const row = (l, x, info) => `<div class="ql"><span>${l}${info ? ` <small class="mut">${info}</small>` : ''}</span>${scb(l)}<b>${x}</b></div>`;
   const pil = (k, l) => `<div class="qpb"><span>${l}</span><i><em style="width:${P[k] == null ? 0 : P[k] * 4}%"></em></i><b>${P[k] == null ? '–' : P[k] + '/25'}</b></div>`;
   return `<h2>Qualitäts-Note</h2><div class="card"><div class="ctl"><span class="big ${q == null ? '' : q >= 65 ? 'up' : q < 40 ? 'dn' : ''}" style="font-size:30px">${q == null ? '–' : q}</span><small class="mut">von 100 · ${q == null ? 'zu wenig Zahlen' : q >= 75 ? 'Top-Qualität' : q >= 50 ? 'solide' : q >= 35 ? 'mittelmäßig' : 'schwach'}</small></div>
       ${pil('p', 'Profitabilität')}${pil('g', 'Wachstum')}${pil('h', 'Finanzielle Gesundheit')}${pil('c', 'Cashflow')}
@@ -2697,11 +2911,16 @@ function kennHtml(f, cur, big){ const m = f.m; if (!m) return ''; const P = f.qp
       <small class="mut" style="display:block;margin-top:10px">Für Aktionäre</small>${row('Dividendenrendite', v(m.dy > 0 ? m.dy : null, ' %', 2, 'dy'))}${row('Ausschüttungsquote', v(m.dy > 0 ? m.po : null, ' %', 0, 'po'))}${row('Aktienzahl zum Vorjahr', m.bb == null ? R() : `<span class="${m.bb < 0 ? 'up' : m.bb > 2 ? 'dn' : ''}">${pc1(m.bb)}</span>`, 'minus = Rückkäufe')}
       <p class="note">Quelle wie oben, letzte 12 Monate. „nicht gemeldet“ heißt: die kostenlose Quelle liefert die Zahl nicht. Bei Firmen außerhalb der USA fehlt öfter etwas.</p></div>`; }
 let VCL = [];
-// v29: kleine Info zu deinen Käufen/Verkäufen, wenn die Maus (oder der Finger) im Chart auf einer Markierung steht
-function myTip(el, chh){ if (!el || !chh || !chh.subscribeCrosshairMove) return; let tp = el.querySelector('.mytip'); if (!tp) { tp = document.createElement('div'); tp.className = 'mytip'; el.appendChild(tp); }
-  chh.subscribeCrosshairMove(p => { const d = p && p.time != null ? Math.round((typeof p.time === 'number' ? p.time : Date.UTC(p.time.year, p.time.month - 1, p.time.day) / 1000) / 86400) : null, c = d == null ? null : VCL.find(x => d >= x.t0 - 1 && d <= x.t1 + 1);
-    if (!c) { tp.hidden = true; return; } const sum = c.L.reduce((a, e) => a + Math.abs(e.n * e.p), 0);
-    tp.innerHTML = `<b class="${c.b ? 'up' : 'dn'}">${c.L.length > 1 ? c.L.length + ' ' : ''}${c.b ? (c.L.length > 1 ? 'Käufe' : 'Kauf') : (c.L.length > 1 ? 'Verkäufe' : 'Verkauf')}</b>` + c.L.slice(0, 6).map(e => `<div>${dde(e.d)} · ${INC ? eur(e.p) : `${Math.abs(e.n).toLocaleString('de-DE', {maximumFractionDigits: 4})} Stk zu ${eur(e.p)} = ${eur(Math.abs(e.n * e.p))}`}</div>`).join('') + (c.L.length > 6 ? `<div class="mut">… und ${c.L.length - 6} weitere</div>` : '') + (c.L.length > 1 && !INC ? `<div class="mut">zusammen ${eur(sum)}</div>` : ''); tp.hidden = false; }); }
+// v30: Tipp (Handy) oder Klick (PC) auf einen K/V-Pfeil öffnet ein kleines Schild direkt daneben – immer ganz im Chart; Antippen des Schilds schließt es
+function myTip(el, chh, ser){ if (!el || !chh || !chh.subscribeClick) return; const box = () => { let b = el.querySelector('.tbox'); if (!b) { b = document.createElement('div'); b.className = 'tbox'; b.hidden = true; b.onclick = e => { e.stopPropagation(); b.hidden = true; }; el.appendChild(b); } return b; };
+  chh.subscribeClick(p => { const b = box(); if (!p || p.time == null || !p.point) { b.hidden = true; return; } const ts = chh.timeScale(), vr = ts.getVisibleRange && ts.getVisibleRange();
+    const d = Math.round((typeof p.time === 'number' ? p.time : Date.UTC(p.time.year, p.time.month - 1, p.time.day) / 1000) / 86400), span = vr ? (vr.to - vr.from) / 86400 : 365, tol = Math.max(2, span / 45);
+    const c = VCL.map(x => ({x, dist: d < x.t0 ? x.t0 - d : d > x.t1 ? d - x.t1 : 0})).filter(z => z.dist <= tol).sort((a, z) => a.dist - z.dist)[0]; if (!c) { b.hidden = true; return; } const k = c.x, sum = k.L.reduce((a, e) => a + Math.abs(e.n * e.p), 0);
+    b.innerHTML = `<b class="${k.b ? 'up' : 'dn'}">${k.L.length > 1 ? k.L.length + ' ' : ''}${k.b ? (k.L.length > 1 ? 'Käufe' : 'Kauf') : (k.L.length > 1 ? 'Verkäufe' : 'Verkauf')}</b>` + k.L.slice(0, 8).map(e => `<div>${dde(e.d)} · ${INC ? eur(e.p) : `${Math.abs(e.n).toLocaleString('de-DE', {maximumFractionDigits: 4})} Stk zu ${eur(e.p)} = ${eur(Math.abs(e.n * e.p))}`}</div>`).join('') + (k.L.length > 8 ? `<div class="mut">… und ${k.L.length - 8} weitere</div>` : '') + (k.L.length > 1 && !INC ? `<div class="mut">zusammen ${eur(sum)}</div>` : '') + '<small class="mut">antippen zum Schließen</small>';
+    b.hidden = false; const tm = (k.L.length > 1 ? Math.round((k.t0 + k.t1) / 2) : k.t0) * 86400, x = ts.timeToCoordinate(tm) ?? p.point.x, W = el.clientWidth - 70, Hh = el.clientHeight - 34, bw = b.offsetWidth, bh = b.offsetHeight;
+    let y = p.point.y; try { const s0 = ser || chh._main; if (s0 && p.seriesData) { const v = p.seriesData.get(s0); const pv = v && (v.value ?? v.close); const yy = pv != null ? s0.priceToCoordinate(pv) : null; if (yy != null) y = yy; } } catch (e) {}
+    let L = x + 16; if (L + bw > W) L = x - 16 - bw; L = Math.max(4, Math.min(W - bw, L)); let T = k.b ? y + 18 : y - 18 - bh; if (T < 4) T = y + 18; if (T + bh > Hh) T = y - 18 - bh; T = Math.max(4, Math.min(Hh - bh, T));
+    b.style.left = L + 'px'; b.style.top = T + 'px'; }); }
 async function openVal(id){ const r = D.rows.find(x => x.id === id); if (!r) return; const ov = $('ov'); ov.classList.add('open'); document.body.style.overflow = 'hidden'; ov.dataset.k = 'v:' + id;
   if (!VAL || VAL.id !== id) { ov.innerHTML = `<div class="otop"><button class="ibtn" data-close="1">‹</button><div class="t"><b>${esc(r.n)}</b><small>lädt …</small></div></div>`; const d = await (await fetch('data/' + id + '.json?v=' + encodeURIComponent(D.updated))).json(); await bmLoad(); VAL = Object.assign({id}, d); }
   clearCharts(); const t = VAL.t, c = VAL.c, n = t.length, days = VPER.find(x => x[0] === vper)[2], i0 = Math.max(0, t.findIndex(x => x >= t[n - 1] - days)), ch = (c[n - 1] / c[i0] - 1) * 100;
@@ -2771,12 +2990,33 @@ function posCalc(r){ const L = (POSA[r.id] || []).map((e, i) => [e, i]).sort((a,
     return {e, i, k, cost, val, g, tax, tip}; });
   const S = T.reduce((a, x) => ({n: a.n + x.e.n, c: a.c + x.cost, v: a.v + x.val, t: a.t + x.tax}), {n: 0, c: 0, v: 0, t: 0}); return {T, S}; }
 const planOf = id => { const L = POSA[id] || []; const t = L.find(x => x.plan); return t ? t.plan : ''; };
-const planBadge = id => { const v = planOf(id); return v === 'sp' ? '<span class="plb">Sparplan</span>' : v === 'spsb' ? '<span class="plb">Sparplan + Saveback</span>' : ''; };
+// v30: Sparrate und Rhythmus – von Hand eingetragen oder aus deinen bisherigen Käufen geschätzt (kleine Saveback-Käufe zählen nicht mit)
+const FRQ = [['w', 'wöchentlich', 7], ['2w', 'alle 2 Wochen', 14], ['m', 'monatlich', 30], ['q', 'vierteljährlich', 91]];
+function spRate(id){ const L = (POSA[id] || []).filter(t => t.d && t.n > 0).sort((a, b) => a.d.localeCompare(b.d)), man = (L.find(t => t.spr) || {}).spr, last = L.length ? L[L.length - 1].d : null;
+  if (man && man.a > 0) return {a: +man.a, f: man.f || 'm', last, man: true}; if (L.length < 2) return null;
+  const A = L.map(t => t.n * t.p).sort((a, b) => a - b), med = A[A.length >> 1], big = L.filter(t => t.n * t.p >= med * 0.5), ds = [...new Set(big.map(t => t.d))].map(d => Date.parse(d) / 864e5);
+  const gaps = ds.slice(1).map((d, i) => d - ds[i]).sort((a, b) => a - b), g = gaps.length ? gaps[gaps.length >> 1] : 30, am = big.map(t => t.n * t.p).sort((a, b) => a - b);
+  return {a: Math.round(am[am.length >> 1]), f: g <= 10 ? 'w' : g <= 21 ? '2w' : g <= 50 ? 'm' : 'q', last, man: false}; }
+const frqL = f => (FRQ.find(x => x[0] === f) || FRQ[2])[1];
+const planBadge = id => { const v = planOf(id); if (v !== 'sp' && v !== 'spsb') return ''; const r = spRate(id); return `<span class="plb">${v === 'sp' ? 'Sparplan' : 'Sparplan + Saveback'}</span>${r ? `<small class="spr">${INC ? '' : (r.man ? '' : 'ca. ') + Math.round(r.a).toLocaleString('de-DE') + ' € '}${frqL(r.f)}</small>` : ''}`; };
 // v29: Schild in „Meine Position“ von Hand setzen: kein Sparplan · Sparplan · Sparplan + Saveback
 document.addEventListener('click', e => { const b = e.target.closest('[data-plan]'); if (!b) return; const id = b.dataset.pid, v = b.dataset.plan; (POSA[id] || []).forEach(t => t.plan = v || 'x'); posSave(); render(); });
-function planCtl(id){ const v = planOf(id); return `<div class="planrow"><small class="mut">Sparplan</small><span class="pseg">${[['x', 'nein'], ['sp', 'Sparplan'], ['spsb', 'Sparplan + Saveback']].map(([k, l]) => `<button data-plan="${k}" data-pid="${id}" class="${(v || 'x') === k ? 'on' : ''}">${l}</button>`).join('')}</span></div>`; }
+function planCtl(id){ const v = planOf(id), r = (v === 'sp' || v === 'spsb') ? spRate(id) : null, man = (POSA[id] || []).find(t => t.spr);
+  return `<div class="planrow"><small class="mut">Sparplan</small><span class="pseg">${[['x', 'nein'], ['sp', 'Sparplan'], ['spsb', 'Sparplan + Saveback']].map(([k, l]) => `<button data-plan="${k}" data-pid="${id}" class="${(v || 'x') === k ? 'on' : ''}">${l}</button>`).join('')}</span></div>
+    ${r ? `<div class="planrow"><small class="mut">Sparrate</small><span class="suf" style="max-width:130px"><input class="inp" id="sprA" type="number" inputmode="decimal" min="0" step="any" value="${man ? man.spr.a : ''}" placeholder="${r.man ? '' : r.a}"><em>€</em></span>
+      <span class="pseg">${FRQ.map(([k, l]) => `<button data-sprf="${k}" data-pid="${id}" class="${r.f === k ? 'on' : ''}">${l}</button>`).join('')}</span></div>
+      <p class="note" style="margin:6px 0 0">${r.man ? 'Von dir eingetragen' : 'Geschätzt aus deinen bisherigen Käufen'}: ${INC ? '' : Math.round(r.a).toLocaleString('de-DE') + ' € '}${frqL(r.f)}${r.last ? ', zuletzt am ' + dde(r.last) : ''}.${r.man ? '' : ' Stimmt es nicht? Trag die Rate oben ein.'}</p>` : ''}`; }
+// Sparrate speichern (an allen Teilkäufen dieser Position, damit sie beim Abgleich mitkommt)
+document.addEventListener('change', e => { if (e.target.id !== 'sprA') return; const id = (document.querySelector('[data-sprf]') || {}).dataset?.pid; if (!id) return; const a = parseFloat(String(e.target.value).replace(',', '.')), f = (spRate(id) || {}).f || 'm';
+  (POSA[id] || []).forEach(t => { if (a > 0) t.spr = {a, f}; else delete t.spr; }); posSave(); render(); });
+document.addEventListener('click', e => { const b = e.target.closest('[data-sprf]'); if (!b) return; const id = b.dataset.pid, r = spRate(id) || {a: 0}; (POSA[id] || []).forEach(t => t.spr = {a: r.a, f: b.dataset.sprf}); posSave(); render(); });
+// v30: „Meine Regeln“ aus der Finanzen-App (Grenze je Einzelaktie und je Sektor, gerechnet vom Vermögen ohne Notreserve)
+function limHtml(r, have){ let L = null; try { L = JSON.parse(localStorage.getItem('hub_lim') || 'null'); } catch (e) {} if (!L || !(L.B > 0) || r.art !== 'A') return '';
+  const o = []; if (L.stk > 0) { const mx = L.B * L.stk / 100, room = mx - have; o.push(have > mx ? `<span class="dn">Über deiner Grenze:</span> ${INC ? '' : eur(have) + ' = '}${(have / L.B * 100).toLocaleString('de-DE', {maximumFractionDigits: 1})} % – Regel: höchstens ${L.stk} %${INC ? '' : ' (' + eur(mx) + ')'}.` : `Regel Einzelaktie höchstens ${L.stk} %${INC ? '' : ' = ' + eur(mx)}. ${have > 0 ? 'Du hast ' + (have / L.B * 100).toLocaleString('de-DE', {maximumFractionDigits: 1}) + ' %. ' : ''}${INC ? '' : `Kaufen kannst du noch bis <b>${eur(room)}</b>.`}`); }
+  if (L.sec > 0 && r.sec && L.secv) { const sv = L.secv[r.sec] || 0, mx = L.B * L.sec / 100, nm = (D.sectn && D.sectn[r.sec]) || r.sec; o.push(`Sektor ${esc(nm)}: ${(sv / L.B * 100).toLocaleString('de-DE', {maximumFractionDigits: 1})} % von höchstens ${L.sec} %${sv > mx ? ' – <span class="dn">über der Grenze</span>' : INC ? '' : ', noch ' + eur(mx - sv) + ' Platz'}.`); }
+  return o.length ? `<div class="limh">${o.map(x => `<div>${x}</div>`).join('')}<small class="mut">Meine Regeln aus der Finanzen-App · Stand ${esc(L.at || '')}</small></div>` : ''; }
 function posHtml(r){ const {T, S} = posCalc(r), g = S.v - S.c;
-  return `<h2>Meine Position</h2><div class="card">${T.length ? `<div class="grid"><div class="kv"><small>Positionswert</small><b>${eurP(S.v)}</b></div><div class="kv"><small>Gewinn</small><b class="${cls(g)}">${eurP(g)} <small>${pc1(S.c ? g / S.c * 100 : null)}</small></b></div>
+  return `<h2>Meine Position</h2><div class="card">${limHtml(r, S.v)}${T.length ? `<div class="grid"><div class="kv"><small>Positionswert</small><b>${eurP(S.v)}</b></div><div class="kv"><small>Gewinn</small><b class="${cls(g)}">${eurP(g)} <small>${pc1(S.c ? g / S.c * 100 : null)}</small></b></div>
       <div class="kv"><small>Ø Kaufkurs · Stück</small><b>${eurP(S.c / S.n)} · ${S.n.toLocaleString('de-DE')}</b></div><div class="kv"><small>Steuer bei Verkauf ca.</small><b>${eurP(S.t)}</b></div></div>${r.art === 'E' || planOf(r.id) ? planCtl(r.id) : ''}
     <div class="tw" style="margin-top:10px"><table><tr><th>#</th><th>Kauf</th><th class="v">Stück</th><th class="v">Gewinn</th><th class="v">Steuer</th><th>Einschätzung</th><th></th></tr>${T.map(x => `<tr><td>${x.k + 1}</td><td>${eurP(x.e.p)}<br><small class="mut">${x.e.d ? dde(x.e.d) : 'ohne Datum'}</small></td><td class="v">${x.e.n.toLocaleString('de-DE')}</td><td class="v ${cls(x.g)}">${eurP(x.g)}<br><small>${pc1(x.g / x.cost * 100)}</small></td><td class="v">${eurP(x.tax)}</td><td style="white-space:normal;min-width:120px" class="${/verkaufen/.test(x.tip) ? 'dn' : ''}">${esc(x.tip)}</td><td style="white-space:nowrap"><button class="chip" data-pedit="${x.i}" style="padding:4px 8px" aria-label="bearbeiten">✎</button><button class="chip" data-pdel="${x.i}" style="padding:4px 9px">×</button></td></tr>`).join('')}</table></div>
     <p class="note">Reihenfolge nach Kaufdatum: zuerst gekauft = zuerst verkauft (so rechnet auch das Finanzamt). Steuer grob mit 26,375 %${r.art === 'E' ? ' auf 70 % des Gewinns (Teilfreistellung)' : ''}, ohne Pauschbetrag und Verlusttöpfe.</p>` : '<p class="note" style="margin-top:0">Trag deine Käufe ein – Ausführungspreis und Stückzahl, das Datum ist freiwillig. Gespeichert wird nur auf diesem Gerät.</p>'}
@@ -2801,7 +3041,7 @@ function depTab(L){ const val = (x, k) => k === 'n' ? x.r.n : k === 'k' ? x.k ||
   const R = L.slice().sort((a, b) => { const A = val(a, ASORT.k), B = val(b, ASORT.k); return (typeof A === 'string' ? A.localeCompare(B) : A - B) * ASORT.d; });
   return `<div class="tw"><table class="atab"><thead><tr>${ACOLS.map(([k, l]) => `<th data-as="${k}" class="c-${k}${ASORT.k === k ? ' on' : ''}">${l}${ASORT.k === k ? (ASORT.d > 0 ? ' ▲' : ' ▼') : ''}</th>`).join('')}</tr></thead><tbody>
     ${R.map(x => { const gp = x.c ? x.g / x.c * 100 : null; return `<tr data-id="${x.r.id}"><td class="c-n"><span class="acn"><span class="alg" style="background:hsl(${hueOf(x.r.n)} 45% 22%);color:hsl(${hueOf(x.r.n)} 80% 75%)">${esc(ini(x.r.n))}${logoImg(x.r, 'alg-i')}</span><span><b>${esc(x.r.n)}</b>${planBadge(x.r.id)}<small>${esc(x.r.sym)}${x.r.sig ? ' ' + sgBadge(x.r.sig.a) : ''}</small></span></span></td>
-      <td class="c-q">${INC ? '••' : x.n.toLocaleString('de-DE', {maximumFractionDigits: 4})}</td><td class="c-a">${eurP(x.n ? x.c / x.n : null)}</td><td class="c-v"><b>${eurP(x.v)}</b></td><td class="c-g ${cls(x.g)}">${eurP(x.g)}</td><td class="c-gp ${cls(x.g)}">${pc1(gp)}</td><td class="c-t">${x.tx > 0.5 ? eurP(x.tx) : '<small class="mut">–</small>'}</td><td class="c-ga ${cls(x.g - (x.tx || 0))}">${eurP(x.g - (x.tx || 0))}</td><td class="c-k">${x.k || 0}</td></tr>`; }).join('')}</tbody></table></div>`; }
+      <td class="c-q">${INC ? '••' : x.n.toLocaleString('de-DE', {maximumFractionDigits: 4})}</td><td class="c-a">${eurP(x.n ? x.c / x.n : null)}</td><td class="c-v"><b>${eurP(x.v)}</b></td><td class="c-g ${cls(x.g)}">${eurP(x.g)}<small class="mgp">${pc1(gp)}</small></td><td class="c-gp ${cls(x.g)}">${pc1(gp)}</td><td class="c-t">${x.tx > 0.5 ? eurP(x.tx) : '<small class="mut">–</small>'}</td><td class="c-ga ${cls(x.g - (x.tx || 0))}">${eurP(x.g - (x.tx || 0))}</td><td class="c-k">${x.k || 0}</td></tr>`; }).join('')}</tbody></table></div>`; }
 document.addEventListener('click', e => { const h = e.target.closest('[data-as]'); if (!h) return; e.stopPropagation(); const k = h.dataset.as; ASORT = ASORT.k === k ? {k, d: -ASORT.d} : {k, d: k === 'n' ? 1 : -1}; store('dsort', JSON.stringify(ASORT)); render(); }, true);
 // v27: Anbieter-Symbol von der eigenen Website des Anbieters (DuckDuckGo-Symboldienst, Google als Ersatz) – sonst der Anfangsbuchstabe
 const PVDOM = {Scalable: 'de.scalable.capital', 'Trade Republic': 'traderepublic.com', Bitvavo: 'bitvavo.com', Bitget: 'bitget.com'};
@@ -2853,17 +3093,20 @@ async function depotChart(){ const el = $('dc'); if (!el) return; const {ev} = d
     for (let d = 0; d < N; d++) { while (k < L.length && L[k][0] <= start + d) { const [, n, p] = L[k]; const n2 = n < 0 ? -Math.min(q, -n) : n; q = Math.max(0, q + n2); flows.push([d, n2 * p]); ph.f.push([d, n2 * p]); k++; } if (k > 0 && L[k - 1][2] > 0) lp = L[k - 1][2];
       // v29: fehlt der Tageskurs (z. B. bei Sparplan-ETFs von Trade Republic), zählt der letzte Kaufkurs und am Ende der aktuelle Kurs – nie 0 €
       const pr = px[d] > 0 ? px[d] : d === N - 1 && rp > 0 ? rp : lp > 0 ? lp : rp > 0 ? rp : 0; hold[d] += q * pr; ph.h[d] += q * pr; } });
-  const PVL = Object.keys(PH); PVL.forEach(pv => { const o = PH[pv]; o.f.sort((a, b) => a[0] - b[0] || a[1] - b[1]); let c = 0, j = 0; o.v = new Float64Array(N); for (let d = 0; d < N; d++) { while (j < o.f.length && o.f[j][0] === d) { const a = o.f[j][1]; if (a < 0) c += -a; else c -= Math.min(c, a); j++; } o.v[d] = o.h[d] + c; } });   // v24: Linie je Anbieter inkl. Realisiertem
+  const PVL = Object.keys(PH); PVL.forEach(pv => { const o = PH[pv]; o.f.sort((a, b) => a[0] - b[0] || a[1] - b[1]); let c = 0, j = 0, ni = 0; o.v = new Float64Array(N); o.i = new Float64Array(N); o.d0 = o.f.length ? o.f[0][0] : N;
+    for (let d = 0; d < N; d++) { while (j < o.f.length && o.f[j][0] === d) { const a = o.f[j][1]; if (a < 0) c += -a; else { const fc = Math.min(c, a); c -= fc; ni += a - fc; } j++; } o.v[d] = o.h[d] + c; o.i[d] = ni; } });   // v30: je Anbieter eigenes eingesetztes Geld   // v24: Linie je Anbieter inkl. Realisiertem
   flows.sort((a, b) => a[0] - b[0] || a[1] - b[1]); let f = 0;
   for (let d = 0; d < N; d++) { while (f < flows.length && flows[f][0] === d) { const amt = flows[f][1], b = bp[d] > 0 ? bp[d] : NaN;
       if (amt < 0) cashD += -amt; else { const fc = Math.min(cashD, amt), nm = amt - fc; cashD -= fc; newIn += nm; if (b > 0) etfSh += nm / b; } f++; }
     val[d] = hold[d] + cashD; inv[d] = newIn; etf[d] = bp[d] > 0 ? etfSh * bp[d] : (d ? etf[d - 1] : 0); }
   const toS = a => Array.from(a, (v, d) => [start + d, Math.round(v * 100) / 100]);
+  // v30: Anbieter-Linie in % gegen das Geld, das du bei diesem Anbieter eingesetzt hast (vorher: gegen das ganze Depot – dadurch lag Trade Republic bei fast −100 %)
+  const pSP = o => { const r = []; for (let d = o.d0; d < N; d++) if (o.i[d] > 0) r.push([start + d, Math.round((o.v[d] / o.i[d] - 1) * 1000) / 10]); return r; };
   const cs = getComputedStyle(document.documentElement), A = cs.getPropertyValue('--acc').trim(), G = '#9aa3af', Y = '#f59e0b', VS = dvis();
   const nm = (D.rows.find(r => r.id === bid) || {}).n || 'All-World', v1 = val[N - 1], e1 = etf[N - 1], i1 = inv[N - 1], c1 = cashD;
   if (DM() === 'pct') { const pS = a => { const o = []; for (let d = 0; d < N; d++) if (inv[d] > 0) o.push([start + d, Math.round((a[d] / inv[d] - 1) * 1000) / 10]); return o; };
-    const AV = advis(), L = [VS.d && {col: A, nm: 'Gesamtdepotwert', d: pS(val), w: 2.2}, VS.e && {col: G, nm: 'All-World', d: pS(etf), w: 1.6}].concat(PVL.length > 1 ? PVL.filter(p => AV['p:' + p] !== 0).map(p => ({col: apvCol(p), nm: p, d: pS(PH[p].v), w: 1.5})) : []).filter(Boolean); if (L.length) lineChart(el, L, {strip: $('dcs'), fmt: v => v.toLocaleString('de-DE', {maximumFractionDigits: 1}) + ' %', unit: '%'}); }
-  else { const AV = advis(), L = [VS.d && {col: A, nm: 'Gesamtdepotwert', d: toS(val), w: 2.2}, VS.e && {col: G, nm: 'All-World', d: toS(etf), w: 1.6}, VS.i && {col: Y, nm: 'Eingesetzt', d: toS(inv), w: 1.3, dash: 1}].concat(PVL.length > 1 ? PVL.filter(p => AV['p:' + p] !== 0).map(p => ({col: apvCol(p), nm: p, d: toS(PH[p].v), w: 1.5})) : []).filter(Boolean); if (L.length) lineChart(el, L, {strip: $('dcs'), hideAx: INC, priv: INC}); }
+    const AV = advis(), L = [VS.d && {col: A, nm: 'Gesamtdepotwert', d: pS(val), w: 2.2}, VS.e && {col: G, nm: 'All-World', d: pS(etf), w: 1.6}].concat(PVL.length > 1 ? PVL.filter(p => AV['p:' + p] !== 0).map(p => ({col: apvCol(p), nm: p, d: pSP(PH[p]), w: 1.5})) : []).filter(Boolean); if (L.length) lineChart(el, L, {strip: $('dcs'), fmt: v => v.toLocaleString('de-DE', {maximumFractionDigits: 1}) + ' %', unit: '%'}); }
+  else { const AV = advis(), L = [VS.d && {col: A, nm: 'Gesamtdepotwert', d: toS(val), w: 2.2}, VS.e && {col: G, nm: 'All-World', d: toS(etf), w: 1.6}, VS.i && {col: Y, nm: 'Eingesetzt', d: toS(inv), w: 1.3, dash: 1}].concat(PVL.length > 1 ? PVL.filter(p => AV['p:' + p] !== 0).map(p => ({col: apvCol(p), nm: p, d: toS(PH[p].v).slice(PH[p].d0), w: 1.5})) : []).filter(Boolean); if (L.length) lineChart(el, L, {strip: $('dcs'), hideAx: INC, priv: INC}); }
   const it = (k, c, t) => `<span><button class="vdot${VS[k] ? ' on' : ''}" data-dvis="${k}" style="--c:${c}" aria-label="Linie ein/aus"></button>${t}</span>`;
   $('dleg').innerHTML = it('d', A, 'Gesamtdepotwert') + it('e', G, 'Gleiches Geld in ' + esc(nm)) + (DM() === 'pct' ? '' : it('i', Y, 'Eingesetzt (neues Geld)'));
   const vor = v1 - e1 >= 0;
