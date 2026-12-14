@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 31 – 11.12.2026 01:57
-APP_VERSION = "31 (11.12.2026 01:57)"
+# Aktien-Dashboard – Version 32 – 14.12.2026 15:40
+APP_VERSION = "32 (14.12.2026 15:40)"
 import os, sys, json, time, math, re, datetime as dt
 import numpy as np
 import pandas as pd
@@ -1042,7 +1042,17 @@ def sec_fund(cikmap, sym):
                             first[e] = (float(x["val"]), f)
                 v = sorted((f, val, e) for e, (val, f) in first.items())
             if len(v) >= (4 if key in ("eps", "ni", "rev", "liab", "assets") else 1):
-                res[key] = v; break
+                # v32: nicht beim ersten passenden Begriff aufhören – Firmen wechseln den Begriff (Apple: „Revenues“ bis 2018,
+                # danach „RevenueFromContract…“). Den aktuellsten nehmen und ältere Werte der anderen Begriffe ergänzen.
+                if key not in res:
+                    res[key] = v
+                    if key not in ("rev", "gp", "op"):   # nur beim Umsatz und den Gewinnstufen weitersuchen (spart Abrufe)
+                        break
+                else:
+                    old = res[key]
+                    new, oth = (v, old) if v[-1][2] > old[-1][2] else (old, v)
+                    have = [x[2] for x in new]
+                    res[key] = sorted(new + [x for x in oth if all(abs(x[2] - h) > 20 for h in have)])
     return res if "eps" in res else None
 
 
@@ -1485,6 +1495,46 @@ def yahoo_long(sym, start=-1325635200):
     return s[~s.index.duplicated(keep="last")]
 
 
+def fred_api(ids):
+    """v32: offizieller FRED-Zugang mit kostenlosem Schlüssel (Secret FRED_KEY). Eine Reihe je Abruf."""
+    key = os.environ.get("FRED_KEY", "").strip()
+    if not key:
+        raise RuntimeError("kein FRED_KEY")
+    out, err = {}, []
+    for sid in ids:
+        for k in range(3):
+            try:
+                r = requests.get("https://api.stlouisfed.org/fred/series/observations", params={"series_id": sid, "api_key": key, "file_type": "json"}, timeout=45, headers=UA)
+                r.raise_for_status()
+                obs = r.json().get("observations", [])
+                out[sid] = pd.Series([float(o["value"]) if o["value"] not in (".", "") else np.nan for o in obs], index=pd.to_datetime([o["date"] for o in obs]))
+                break
+            except Exception as e:
+                if k == 2: err.append(f"{sid}: {str(e).replace(key, '***')[:80]}")
+                time.sleep(3 * (k + 1))
+    if not out:
+        raise RuntimeError("FRED-API: " + "; ".join(err)[:200])
+    if err:
+        log("Barometer FRED-API teilweise: " + "; ".join(err)[:200])
+    return pd.DataFrame(out)
+
+
+def bls_unrate():
+    """v32: Arbeitslosenquote direkt von der US-Arbeitsbehörde (BLS), Ersatz falls FRED ausfällt. Je Abruf höchstens 10 Jahre."""
+    parts = []
+    y1 = dt.date.today().year
+    for a in range(1948, y1 + 1, 10):
+        r = requests.post("https://api.bls.gov/publicAPI/v1/timeseries/data/", json={"seriesid": ["LNS14000000"], "startyear": str(a), "endyear": str(min(a + 9, y1))}, timeout=45, headers=UA)
+        r.raise_for_status()
+        for d in (r.json().get("Results", {}).get("series") or [{}])[0].get("data", []):
+            if d.get("period", "").startswith("M") and d["period"] != "M13":
+                parts.append((pd.Timestamp(int(d["year"]), int(d["period"][1:]), 1), float(d["value"])))
+        time.sleep(1)
+    if len(parts) < 100:
+        raise RuntimeError("BLS: zu wenige Werte")
+    return pd.Series(dict(parts)).sort_index()
+
+
 def fred_multi(ids):
     """Mehrere FRED-Reihen in einem Abruf (monatlich/vierteljährlich). Bei Zeitüberschreitung bis zu 3 Versuche."""
     import io
@@ -1529,7 +1579,11 @@ def crash_baro():
     ids = ["GS10", "TB3MS", "BAA", "AAA", "UNRATE", "NCBEILQ027S", "GDP"]
     if not OFFLINE:
         try:
-            F = fred_multi(ids); src.append("FRED")
+            try:
+                F = fred_api(ids); src.append("FRED")
+            except Exception as e0:
+                log(f"Barometer {str(e0)[:150]} – versuche FRED ohne Schlüssel")
+                F = fred_multi(ids); src.append("FRED")
             try:
                 with open("site/data/baro_src.json", "w") as f:
                     json.dump({"d": [str(x.date()) for x in F.index], **{k: [None if not np.isfinite(v) else float(v) for v in F[k].values] for k in F.columns}}, f, separators=(",", ":"))
@@ -1546,6 +1600,22 @@ def crash_baro():
         F = pd.DataFrame({"GS10": 4 + np.sin(np.arange(n) / 50), "TB3MS": 3.5 + 1.6 * np.sin(np.arange(n) / 37), "BAA": 6 + np.abs(np.sin(np.arange(n) / 23)), "AAA": 5.2,
                           "UNRATE": 5 + 2 * np.sin(np.arange(n) / 70), "NCBEILQ027S": np.exp(np.arange(n) / 150) * 1e5, "GDP": np.exp(np.arange(n) / 170) * 300}, index=idx)
     col = lambda k: None if F is None or k not in F or not F[k].notna().any() else F[k].dropna()
+    # v32: Ersatz, wenn FRED einzelne Reihen nicht liefert
+    if col("UNRATE") is None and not OFFLINE:
+        try:
+            u = bls_unrate(); F = F.drop(columns=["UNRATE"], errors="ignore").join(u.rename("UNRATE"), how="outer") if F is not None else pd.DataFrame({"UNRATE": u}); src.append("BLS")
+        except Exception as e:
+            log(f"Barometer BLS: {str(e)[:120]}")
+    buf_alt = None
+    if (col("NCBEILQ027S") is None or col("GDP") is None) and not OFFLINE:
+        try:   # Buffett-Indikator: Wilshire 5000 (Punkte ≈ Mrd. $) geteilt durch das US-BIP der Weltbank
+            w5 = yahoo_long("^W5000", 0)
+            j = requests.get("https://api.worldbank.org/v2/country/USA/indicator/NY.GDP.MKTP.CD", params={"format": "json", "per_page": 100}, timeout=45, headers=UA).json()
+            g = pd.Series({pd.Timestamp(int(x["date"]), 7, 1): x["value"] / 1e9 for x in j[1] if x.get("value")}).sort_index()
+            g = g.resample("D").interpolate().reindex(pd.date_range(g.index[0], w5.index[-1], freq="D")).ffill()
+            buf_alt = (w5 / g.reindex(w5.index).ffill()).dropna(); src.append("Wilshire/Weltbank")
+        except Exception as e:
+            log(f"Barometer Buffett-Ersatz: {str(e)[:120]}")
     S, raw = {}, {}
     # --- Bewertung: Shiller-KGV (Yale; danach mit dem S&P 500 fortgeschrieben) + Buffett-Indikator
     cape = None
@@ -1559,18 +1629,37 @@ def crash_baro():
             log(f"Barometer multpl: {str(e)[:100]}")
     if cape is None and SHDF is not None and "cape" in SHDF:
         cape = SHDF["cape"].dropna(); src.append("Shiller (Yale)")
+    guru = None
+    if not OFFLINE:
+        try:   # v32: aktueller Wert von GuruFocus (alle 10 Minuten aktualisiert)
+            t = requests.get("https://www.gurufocus.com/shiller-PE.php", timeout=40, headers=UA).text
+            mg = re.search(r"Shiller PE\s*:\s*([\d.]+)", t)
+            if mg and 5 < float(mg.group(1)) < 80:
+                guru = float(mg.group(1)); src.append("GuruFocus")
+        except Exception as e:
+            log(f"Barometer GuruFocus: {str(e)[:100]}")
     if cape is not None and len(cape):
         cape = ME(cape)
-        if pm is not None and len(pm) and pm.index[-1] > cape.index[-1] + pd.Timedelta(days=40):   # fortschreiben: Kurs geändert, Gewinne gleich
-            base = pm[pm.index <= cape.index[-1]]
-            if len(base):
-                ext = pm[pm.index > cape.index[-1]] / base.iloc[-1] * cape.iloc[-1]
-                notes.append(f"Shiller-KGV ab {cape.index[-1].strftime('%m/%Y')} mit dem S&P 500 fortgeschrieben")
-                cape = pd.concat([cape, ext])
-        raw["cape"] = cape; S["cape"] = lin(cape, 15, 35)
+        if pm is not None and len(pm) and pm.index[-1] > cape.index[-1] + pd.Timedelta(days=40):
+            # v32: fortschreiben mit Kurs UND Gewinnwachstum: der 10-Jahres-Gewinn (Kurs ÷ Shiller-KGV) wächst im bisherigen Tempo der letzten 5 Jahre weiter
+            base = pm.reindex(cape.index, method="ffill"); e10 = (base / cape).dropna()
+            g5 = (e10.iloc[-1] / e10[e10.index <= e10.index[-1] - pd.Timedelta(days=1826)].iloc[-1]) ** (1 / 5) - 1 if len(e10[e10.index <= e10.index[-1] - pd.Timedelta(days=1826)]) else 0.05
+            fut = pm[pm.index > cape.index[-1]]; yrs = np.array([(d - cape.index[-1]).days / 365.25 for d in fut.index])
+            ext = fut / (e10.iloc[-1] * (1 + g5) ** yrs)
+            if guru:   # an den aktuellen GuruFocus-Wert anlehnen (Rest gleichmäßig verteilt)
+                k = guru / float(ext.iloc[-1]); ext = ext * (1 + (k - 1) * np.linspace(0, 1, len(ext)))
+                notes.append(f"Shiller-KGV ab {cape.index[-1].strftime('%m/%Y')} geschätzt (Kurs und Gewinnwachstum), heute von GuruFocus: {f'{guru:.1f}'.replace('.', ',')}")
+            else:
+                notes.append(f"Shiller-KGV ab {cape.index[-1].strftime('%m/%Y')} geschätzt: Kurs und Gewinnwachstum ({f'{g5 * 100:.1f}'.replace('.', ',')} % pro Jahr) fortgeschrieben")
+            cape = pd.concat([cape, ext])
+        raw["cape"] = cape; S["cape"] = lin(cape, 15, 45)   # v32: bis 45 (Rekord 2000), damit 37 und 50 nicht gleich aussehen
     eq, gdp = col("NCBEILQ027S"), col("GDP")
+    q = None
     if eq is not None and gdp is not None:
         q = (eq / (gdp.reindex(eq.index, method="ffill") * 1000)).dropna()
+    elif buf_alt is not None:
+        q = buf_alt
+    if q is not None:
         if len(q) > 20:
             bm = ME(q.resample("D").ffill()) if len(q) else q
             raw["buf"] = bm * 100; S["buf"] = (bm.expanding(min_periods=40).rank(pct=True) * 100)
@@ -2427,14 +2516,16 @@ P.removeItem=function(k){if(this===LS&&isV(k)){if(!unl)return;r.call(SS,'d:'+k);
 .baro .bg i{position:absolute;top:-4px;width:4px;height:18px;margin-left:-2px;border-radius:2px;background:#fff;box-shadow:0 0 0 2px rgba(0,0,0,.5)}
 .baro .bs{display:flex;justify-content:space-between;font-size:11.5px;opacity:.6}
 .baro .bp{display:grid;grid-template-columns:1fr auto;gap:2px 12px;align-items:center;padding:8px 0;border-top:1px solid rgba(255,255,255,.07);font-size:13.5px}
-.baro .bp small{grid-column:1/-1;opacity:.65;font-size:12px}.baro .bp .mb{grid-column:1/-1;height:5px;border-radius:3px;background:rgba(255,255,255,.08);overflow:hidden}.baro .bp .mbf{display:block;height:100%;border-radius:3px}
+.baro .bp small{grid-column:1/-1;opacity:.65;font-size:12px}.baro .bp .bpm{grid-column:1/-1;height:6px!important;padding:0!important;border:0!important;border-radius:3px;background:rgba(255,255,255,.08)!important;overflow:hidden;display:block}.baro .bp .bpf{display:block;height:6px;border-radius:3px}
 .baro .tb{margin-top:10px;padding:9px 11px;border-radius:10px;font-size:13.5px;background:rgba(255,255,255,.05)}.baro .tb.on{background:rgba(239,68,68,.14);color:#fecaca}
 .baro details{margin-top:10px}.baro summary{cursor:pointer;font-weight:650;font-size:13.5px}.baro svg{width:100%;height:110px;display:block;margin-top:8px}
 .baro table{width:100%;border-collapse:collapse;font-size:13px;margin-top:8px}.baro td,.baro th{padding:6px 4px;border-bottom:1px solid rgba(255,255,255,.07);text-align:left}.baro td.r,.baro th.r{text-align:right}
 .baro .note{font-size:12.5px;opacity:.7;margin:8px 0 0}
 .baro .btg{margin:10px 0 6px}.baro .btg button i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;vertical-align:1px}.baro .btg button:not(.on) i{opacity:.35}
 .baro .binfo{font-size:12.5px;min-height:2.8em;line-height:1.4;opacity:.9}.baro .bch{height:260px;margin-top:4px}
-.baro .btw{overflow-x:auto}.baro .btw table{min-width:520px}.baro td.nd{opacity:.4}`;
+.baro .btw{overflow-x:auto}.baro .btw table{min-width:520px}.baro td.nd{opacity:.4}.baro .nsig{display:block;font-size:10.5px;opacity:.65;white-space:nowrap}
+/* v32: in breiten Tabellen bleibt die erste Spalte beim seitlichen Wischen stehen – in allen drei Apps */
+.baro .btw tr>:first-child,.tw table tr>:first-child,.atab tr>:first-child,.ftab tr>:first-child,.dtab tr>:first-child,.rtab tr>:first-child,.rank tr>:first-child,.mem tr>:first-child,.stab tr>:first-child{position:sticky;left:0;z-index:2;background:var(--card,#15171c);box-shadow:6px 0 6px -6px rgba(0,0,0,.6)}`;
   document.head.appendChild(css);
   // v30: Crash-Risiko-Barometer (gleich in Aktien und Krypto). B kommt aus dem täglichen Lauf.
   const col = v => v == null ? '#6b7280' : v < 35 ? '#22c55e' : v < 55 ? '#eab308' : v < 70 ? '#f97316' : '#ef4444';
@@ -2447,7 +2538,7 @@ P.removeItem=function(k){if(this===LS&&isV(k)){if(!unl)return;r.call(SS,'d:'+k);
     return `<div class="card baro"><div class="bh"><b>${E(title || 'Crash-Risiko')} <span>Überhitzung</span></b><small style="opacity:.6">${E(B.base || '')}</small></div>
       <div class="bh" style="margin-top:8px"><span class="bv" style="color:${col(v)}">${v == null ? '–' : v}</span><span class="bl" style="color:${col(v)}">${lab(v)}</span></div>
       <div class="bg">${v == null ? '' : `<i style="left:${Math.max(0, Math.min(100, v))}%"></i>`}</div><div class="bs"><span>0 ruhig</span><span>100 stark überhitzt</span></div>
-      ${P.map(p => `<div class="bp"><span>${E(p.l)}</span><b style="color:${col(p.s)}">${p.s == null ? '–' : p.s}</b><div class="mb"><span class="mbf" style="width:${p.s == null ? 0 : p.s}%;background:${col(p.s)}"></span></div><small>${E(p.t)}</small></div>`).join('')}
+      ${P.map(p => `<div class="bp"><span>${E(p.l)}</span><b style="color:${col(p.s)}">${p.s == null ? '–' : p.s}</b><div class="bpm"><span class="bpf" style="width:${p.s == null ? 0 : p.s}%;background:${col(p.s)}"></span></div><small>${E(p.t)}</small></div>`).join('')}
       <div class="tb${tr.on ? ' on' : ''}"><b>Trendbruch: ${tr.on == null ? 'unbekannt' : tr.on ? 'ja' : 'nein'}</b> – ${E(tr.t || '')}</div>
       ${(B.notes || []).map(n => `<p class="note">Hinweis: ${E(n)}</p>`).join('')}
       <details class="bdet"><summary>Rückblick: Wie stand das Barometer vor früheren Crashs?</summary>
@@ -2455,7 +2546,7 @@ P.removeItem=function(k){if(this===LS&&isV(k)){if(!unl)return;r.call(SS,'d:'+k);
         <div class="binfo">Fahre mit der Maus über den Chart oder tippe hinein.</div><div class="bch"></div>
         <p class="note">Rote Markierungen = Hochs vor früheren Crashs · gestrichelt = 70. Ziehen = verschieben, Mausrad oder zwei Finger = zoomen. ${E(B.pname || 'Kurs')} auf der linken Skala (logarithmisch).</p>
         ${ev.length ? `<div class="btw"><table><tr><th>Hoch vor dem Crash</th>${P.map(p => `<th class="r">${E(p.sl || p.k)}</th>`).join('')}<th class="r">Barometer</th><th class="r">Rückgang danach</th></tr>
-          ${ev.map(e => `<tr><td>${E(e[0])}</td>${P.map(p => cell((e[4] || {})[p.k])).join('')}${cell(e[2])}<td class="r" style="color:#f87171">${e[3] == null ? '–' : '−' + Math.round(e[3]) + ' %'}</td></tr>`).join('')}</table></div><p class="note">– = für diesen Zeitpunkt gab es das Signal noch nicht (keine Daten).</p>` : ''}
+          ${ev.map(e => `<tr><td>${E(e[0])}</td>${P.map(p => cell((e[4] || {})[p.k])).join('')}${(() => { const nn = P.filter(p => (e[4] || {})[p.k] != null).length; return e[2] == null ? cell(null) : `<td class="r" style="color:${col(e[2])}">${e[2]}${nn < P.length ? `<small class="nsig">${nn} von ${P.length}</small>` : ''}</td>`; })()}<td class="r" style="color:#f87171">${e[3] == null ? '–' : '−' + Math.round(e[3]) + ' %'}</td></tr>`).join('')}</table></div><p class="note">– = für diesen Zeitpunkt gab es das Signal noch nicht (keine Daten). „1 von 4“ = das Barometer beruht damals nur auf so vielen Signalen und ist entsprechend unsicher.</p>` : ''}
         <p class="note">${E(B.fa || '')}</p>
         <p class="note">Ehrlich: Kein Indikator sagt Crashs zuverlässig voraus. Das Barometer zeigt nur, wie viele Warnsignale gleichzeitig anschlagen. Hohe Werte können lange anhalten, während die Kurse weiter steigen.</p></details>
       <p class="note">Stand ${E(B.at || '')} · Quellen: ${E(B.src || '')}</p></div>`; };
@@ -2468,15 +2559,17 @@ P.removeItem=function(k){if(this===LS&&isV(k)){if(!unl)return;r.call(SS,'d:'+k);
       rightPriceScale: {visible: true, borderVisible: false, scaleMargins: {top: .05, bottom: .05}}, leftPriceScale: {visible: !!vis.px, borderVisible: false, mode: 1}, timeScale: {borderVisible: false}, crosshair: {mode: 0},
       handleScroll: {vertTouchDrag: false}, localization: {locale: 'de-DE', dateFormat: 'MM.yyyy'}});
     el._ch = ch; const fix = () => ({priceRange: {minValue: 0, maxValue: 100}}), S = {};
-    const add = (k, c, w, data) => { const s = ch.addLineSeries({color: c, lineWidth: w, priceLineVisible: false, lastValueVisible: k === 's', crosshairMarkerVisible: true, autoscaleInfoProvider: fix, priceScaleId: 'right'}); s.setData(data); S[k] = s; return s; };
+    const PF = {type: 'custom', minMove: 1, formatter: v => Math.round(v).toLocaleString('de-DE')};
+    const add = (k, c, w, data) => { const s = ch.addLineSeries({color: c, lineWidth: w, priceLineVisible: false, lastValueVisible: k === 's', crosshairMarkerVisible: true, autoscaleInfoProvider: fix, priceScaleId: 'right', priceFormat: PF}); s.setData(data); S[k] = s; return s; };
     const main = add('s', '#e8ebf1', 2, H.map(h => ({time: T(h[0]), value: h[1]})));
     main.createPriceLine({price: 70, color: 'rgba(239,68,68,.7)', lineWidth: 1, lineStyle: 2, axisLabelVisible: false, title: ''});
-    try { main.setMarkers((B.ev || []).filter(e => e[1] >= H[0][0]).map(e => { let h = H.find(x => x[0] >= e[1]) || H[H.length - 1]; return {time: T(h[0]), position: 'aboveBar', color: '#ef4444', shape: 'arrowDown', text: e[0]}; })); } catch (e) {}
+    try { main.setMarkers((B.ev || []).filter(e => e[1] >= H[0][0]).map(e => { let h = H.find(x => x[0] >= e[1]) || H[H.length - 1]; return {time: T(h[0]), position: 'aboveBar', color: '#ef4444', shape: 'arrowDown', text: String(e[0]).slice(-4)}; })); } catch (e) {}
     P.forEach(p => { if (vis[p.k]) add(p.k, PC[p.k] || '#9aa3af', 1.3, H.filter(h => h[2] && h[2][p.k] != null).map(h => ({time: T(h[0]), value: h[2][p.k]}))); });
-    if (vis.px) { const ps = ch.addLineSeries({color: 'rgba(160,170,185,.55)', lineWidth: 1, priceLineVisible: false, lastValueVisible: false, priceScaleId: 'left'}); ps.setData(H.filter(h => h[3] > 0).map(h => ({time: T(h[0]), value: h[3]}))); S.px = ps; }
+    if (vis.px) { const ps = ch.addLineSeries({color: 'rgba(160,170,185,.55)', lineWidth: 1, priceLineVisible: false, lastValueVisible: false, priceScaleId: 'left', priceFormat: PF}); ps.setData(H.filter(h => h[3] > 0).map(h => ({time: T(h[0]), value: h[3]}))); S.px = ps; }
     ch.timeScale().fitContent();
     const info = card.querySelector('.binfo'), idx = new Map(H.map((h, i) => [T(h[0]), i]));
-    const show = i => { const h = H[i]; if (!h) return; info.innerHTML = `<b>${fD(h[0])}</b> · Barometer <b style="color:${col(h[1])}">${h[1]}</b>` + P.map(p => { const x = h[2] && h[2][p.k]; return ` · <span style="color:${PC[p.k] || '#9aa3af'}">${E(p.sl || p.k)}</span> ${x == null ? '–' : x}`; }).join('') + (h[3] > 0 ? ` · ${E(B.pname || 'Kurs')} ${h[3].toLocaleString('de-DE', {maximumFractionDigits: 0})}` : ''); };
+    const EVD = (B.ev || []).map(e => [e[1], e[0]]), near = d => { const e = EVD.find(x => Math.abs(x[0] - d) <= 45); return e ? `<b style="color:#f87171">Hoch vor dem Crash ${E(e[1])}</b> · ` : ''; };
+    const show = i => { const h = H[i]; if (!h) return; const nn = P.filter(p => h[2] && h[2][p.k] != null).length; info.innerHTML = near(h[0]) + `<b>${fD(h[0])}</b> · Barometer <b style="color:${col(h[1])}">${h[1]}</b>` + P.map(p => { const x = h[2] && h[2][p.k]; return ` · <span style="color:${PC[p.k] || '#9aa3af'}">${E(p.sl || p.k)}</span> ${x == null ? '–' : x}`; }).join('') + (h[3] > 0 ? ` · ${E(B.pname || 'Kurs')} ${h[3].toLocaleString('de-DE', {maximumFractionDigits: 0})}` : '') + (nn < P.length ? ` <span style="opacity:.6">(nur ${nn} von ${P.length} Signalen)</span>` : ''); };
     show(H.length - 1); ch.subscribeCrosshairMove(p => { if (!p || p.time == null) { show(H.length - 1); return; } const i = idx.get(p.time); if (i != null) show(i); });
   }
   document.addEventListener('toggle', e => { const d = e.target; if (!d.classList || !d.classList.contains('bdet') || !d.open) return; const card = d.closest('.baro'); if (card && card._B) baroChart(card, card._B); }, true);
@@ -2599,6 +2692,7 @@ a{color:var(--acc)}
 .ql .qsc{flex:0 0 64px;height:6px;margin:0 10px 0 auto;border-radius:3px;position:relative;align-self:center;background:linear-gradient(90deg,#ef4444,#eab308,#22c55e)}.ql .qsc:empty:not(:has(em)){background:rgba(255,255,255,.06)}.ql .qsc em{position:absolute;top:-3px;width:4px;height:12px;margin-left:-2px;border-radius:2px;background:#fff;box-shadow:0 0 0 1.5px rgba(0,0,0,.6)}
 .spr{display:block;font-size:11px;color:#7dd3fc;opacity:.85;margin-top:1px}.planrow .suf{display:inline-flex;align-items:center;gap:4px}.planrow .suf em{position:static}.planrow .inp{width:90px;padding:7px 9px;border-radius:9px;border:1px solid var(--line2);background:var(--card2);color:var(--txt);font:inherit}
 .limh{padding:9px 11px;border-radius:10px;background:rgba(125,211,252,.08);border:1px solid rgba(125,211,252,.25);font-size:13.5px;line-height:1.5;margin-bottom:10px}.limh small{display:block;margin-top:3px;font-size:11.5px}
+.ql .qsc.qmid{background:linear-gradient(90deg,#eab308 0%,#22c55e 25%,#22c55e 50%,#eab308 66%,#ef4444 85%,#ef4444 100%)}
 .toast.terr{display:flex;align-items:flex-start;gap:12px;max-width:min(560px,calc(100vw - 24px));width:max-content;background:#3a1219;color:#fde2e6;border:1px solid #f43f5e;text-align:left;font-weight:600;line-height:1.4;z-index:300}.toast.terr button{border:0;background:none;color:inherit;font-size:22px;line-height:1;cursor:pointer;padding:0 2px;margin:-2px -4px 0 0}
 .toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);z-index:50;background:var(--txt);color:var(--bg);padding:10px 16px;border-radius:12px;font-size:14px;font-weight:600}
 .pk{display:grid;grid-template-columns:44px 1fr;gap:12px;align-items:center;padding:12px 0;border-top:1px solid var(--line);cursor:pointer}.pk:first-of-type{border-top:0}.pk .n{width:44px;height:44px;border-radius:14px;background:var(--acc2);color:var(--acc);display:flex;align-items:center;justify-content:center;font-weight:800;font-size:18px}.pk b{display:block}.pk small{color:var(--mut);font-size:12.5px}
@@ -3024,7 +3118,8 @@ function kennHtml(f, cur, big){ const m = f.m; if (!m) return ''; const P = f.qp
   const SC = {'Bruttomarge': [m.gm, 10, 50], 'Operative Marge': [m.om, 0, 25], 'Nettomarge': [m.nm, 0, 20], 'Eigenkapitalrendite': [m.roe, 0, 25], 'Umsatz, 3 Jahre': [m.rg3, -5, 15], 'Gewinn je Aktie, 3 Jahre': [m.eg3, -5, 20],
     'Schulden ÷ Bilanzsumme': [m.la, 90, 30], 'Schulden ÷ Eigenkapital': [m.de, 3, 0.3], 'Zinsdeckung': [m.ic, 1, 15], 'Cashflow-Marge': [m.fcfm, 0, 20], 'Cashflow-Rendite': [m.fcfy, 0, 6], 'Kurs-Gewinn (KGV)': [kgv, 40, 10],
     'Kurs-Umsatz (KUV)': [kuv, 10, 1], 'Kurs-Buchwert (KBV)': [m.pb, 8, 1], 'Kurs-Cashflow (KCV)': [m.pcf, 35, 8], 'PEG': [m.peg, 3, 0.8], 'Aktienzahl zum Vorjahr': [m.bb, 3, -3]};
-  const scb = l => { const z = SC[l]; if (!z || z[0] == null || !isFinite(z[0])) return '<i class="qsc"></i>'; const q = Math.max(0, Math.min(1, (z[0] - z[1]) / (z[2] - z[1]))); return `<i class="qsc" title="${Math.round(q * 100)} von 100"><em style="left:${(q * 100).toFixed(0)}%"></em></i>`; };
+  const scb = l => { if (l === 'Ausschüttungsquote') { const v = m.dy > 0 ? m.po : null; if (v == null || !isFinite(v)) return '<i class="qsc"></i>'; const q = Math.max(0, Math.min(1, v / 120)); return `<i class="qsc qmid" title="30–60 % gilt als gesund, über 80 % riskant"><em style="left:${(q * 100).toFixed(0)}%"></em></i>`; }
+    const z = SC[l]; if (!z) return ''; if (z[0] == null || !isFinite(z[0])) return '<i class="qsc"></i>';   /* v32: Zeilen ohne sinnvolle Skala (Dividende, freier Cashflow in €) bekommen gar keinen Balken */ const q = Math.max(0, Math.min(1, (z[0] - z[1]) / (z[2] - z[1]))); return `<i class="qsc" title="${Math.round(q * 100)} von 100"><em style="left:${(q * 100).toFixed(0)}%"></em></i>`; };
   const row = (l, x, info) => `<div class="ql"><span>${l}${info ? ` <small class="mut">${info}</small>` : ''}</span>${scb(l)}<b>${x}</b></div>`;
   const pil = (k, l) => `<div class="qpb"><span>${l}</span><i><em style="width:${P[k] == null ? 0 : P[k] * 4}%"></em></i><b>${P[k] == null ? '–' : P[k] + '/25'}</b></div>`;
   return `<h2>Qualitäts-Note</h2><div class="card"><div class="ctl"><span class="big ${q == null ? '' : q >= 65 ? 'up' : q < 40 ? 'dn' : ''}" style="font-size:30px">${q == null ? '–' : q}</span><small class="mut">von 100 · ${q == null ? 'zu wenig Zahlen' : q >= 75 ? 'Top-Qualität' : q >= 50 ? 'solide' : q >= 35 ? 'mittelmäßig' : 'schwach'}</small></div>
@@ -3191,7 +3286,7 @@ function depotHtml(){ const ids = Object.keys(POSA).filter(k => POSA[k] && POSA[
   return `<h2>Depot</h2><div class="card">${head('Gesamtdepotwert', V, GT, C, 'big')}
       ${RT ? `<p class="note" style="margin:4px 0 0">Gewinn inkl. ${eurP(RT)} realisiert aus Verkäufen.</p>` : ''}
       ${multi ? `<div class="dleg" style="margin-top:8px">${order.map(p => `<span><button class="vdot${VIS['p:' + p] !== 0 ? ' on' : ''}" data-advis="p:${esc(p)}" style="--c:${apvCol(p)}"></button>${esc(p)}</span>`).join('')}</div>` : ''}
-      <div class="ctl" style="margin-top:10px"><span style="display:flex;gap:6px;flex-wrap:wrap"><span class="seg" id="dpseg">${DPERS.map(([k, l]) => `<button data-dper="${k}" class="${DPER() === k ? 'on' : ''}">${l}</button>`).join('')}</span><span class="seg" id="dmseg"><button data-dm="eur" class="${DM() === 'eur' ? 'on' : ''}">€</button><button data-dm="pct" class="${DM() === 'pct' ? 'on' : ''}">%</button></span></span><small class="mut">${DM() === 'pct' ? 'Gewinn in % des eingesetzten Geldes' : 'Wert in Euro'}</small></div>
+      <div class="ctl" style="margin-top:10px"><span style="display:flex;gap:6px;flex-wrap:wrap"><span class="seg" id="dpseg">${DPERS.map(([k, l]) => `<button data-dper="${k}" class="${DPER() === k ? 'on' : ''}">${l}</button>`).join('')}</span>${DPER() === 'max' ? '' : '<small class="mut" style="align-self:center;font-size:12px">Unter dem Chart wischen = Zeitraum verschieben</small>'}<span class="seg" id="dmseg"><button data-dm="eur" class="${DM() === 'eur' ? 'on' : ''}">€</button><button data-dm="pct" class="${DM() === 'pct' ? 'on' : ''}">%</button></span></span><small class="mut">${DM() === 'pct' ? 'Gewinn in % des eingesetzten Geldes' : 'Wert in Euro'}</small></div>
       <div class="chart" id="dc" style="height:240px;margin-top:6px"></div><div id="dcs"></div><div class="dleg" id="dleg"><span class="mut">Verlauf wird berechnet …</span></div><div id="dsum"></div>
       ${undated ? `<p class="note">${undated} Kauf/Käufe ohne Datum fehlen im Verlauf – Datum beim Wert nachtragen.</p>` : ''}
       ${oldImp ? `<p class="note">Deine Scalable-Käufe sind noch ohne Verkäufe gespeichert. Für einen genauen Verlauf: unter „Mehr → Meine Daten“ auf „Einlesen zurücksetzen“ tippen und die Datei noch einmal einlesen.</p>` : ''}</div>
