@@ -18,6 +18,9 @@ concurrency:
   group: pages
   cancel-in-progress: false
 
+env:
+  FRED_KEY: ${{ secrets.FRED_KEY }}
+
 jobs:
   build-and-deploy:
     runs-on: ubuntu-latest
@@ -82,7 +85,6 @@ jobs:
         env:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT: ${{ secrets.TELEGRAM_CHAT }}
-          FRED_KEY: ${{ secrets.FRED_KEY }}
           S_BUILD: ${{ steps.build.outcome }}
           S_UPLOAD: ${{ steps.upload.outcome }}
           S_DEPLOY: ${{ steps.deployment.outcome == 'success' && 'success' || steps.deployment2.outcome }}
