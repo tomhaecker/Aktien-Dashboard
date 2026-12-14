@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 32 – 14.12.2026 15:40
-APP_VERSION = "32 (14.12.2026 15:40)"
+# Aktien-Dashboard – Version 33 – 14.12.2026 17:00
+APP_VERSION = "33 (14.12.2026 17:00)"
 import os, sys, json, time, math, re, datetime as dt
 import numpy as np
 import pandas as pd
@@ -1499,7 +1499,7 @@ def fred_api(ids):
     """v32: offizieller FRED-Zugang mit kostenlosem Schlüssel (Secret FRED_KEY). Eine Reihe je Abruf."""
     key = os.environ.get("FRED_KEY", "").strip()
     if not key:
-        raise RuntimeError("kein FRED_KEY")
+        raise RuntimeError("kein FRED_KEY – im Workflow fehlt die Zeile „FRED_KEY: ${{ secrets.FRED_KEY }}“ beim Schritt, der update.py startet")
     out, err = {}, []
     for sid in ids:
         for k in range(3):
@@ -1528,7 +1528,10 @@ def bls_unrate():
         r.raise_for_status()
         for d in (r.json().get("Results", {}).get("series") or [{}])[0].get("data", []):
             if d.get("period", "").startswith("M") and d["period"] != "M13":
-                parts.append((pd.Timestamp(int(d["year"]), int(d["period"][1:]), 1), float(d["value"])))
+                try:   # v33: fehlende Monate stehen bei der BLS als „-“
+                    parts.append((pd.Timestamp(int(d["year"]), int(d["period"][1:]), 1), float(d["value"])))
+                except (TypeError, ValueError):
+                    pass
         time.sleep(1)
     if len(parts) < 100:
         raise RuntimeError("BLS: zu wenige Werte")
@@ -1635,7 +1638,9 @@ def crash_baro():
             t = requests.get("https://www.gurufocus.com/shiller-PE.php", timeout=40, headers=UA).text
             mg = re.search(r"Shiller PE\s*:\s*([\d.]+)", t)
             if mg and 5 < float(mg.group(1)) < 80:
-                guru = float(mg.group(1)); src.append("GuruFocus")
+                guru = float(mg.group(1)); src.append("GuruFocus"); log(f"Barometer GuruFocus: Shiller-KGV {guru}")
+            else:
+                log(f"Barometer GuruFocus: Wert nicht gefunden (Seite {len(t)} Zeichen)")
         except Exception as e:
             log(f"Barometer GuruFocus: {str(e)[:100]}")
     if cape is not None and len(cape):
@@ -2524,6 +2529,10 @@ P.removeItem=function(k){if(this===LS&&isV(k)){if(!unl)return;r.call(SS,'d:'+k);
 .baro .btg{margin:10px 0 6px}.baro .btg button i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;vertical-align:1px}.baro .btg button:not(.on) i{opacity:.35}
 .baro .binfo{font-size:12.5px;min-height:2.8em;line-height:1.4;opacity:.9}.baro .bch{height:260px;margin-top:4px}
 .baro .btw{overflow-x:auto}.baro .btw table{min-width:520px}.baro td.nd{opacity:.4}.baro .nsig{display:block;font-size:10.5px;opacity:.65;white-space:nowrap}
+/* v33: Zeitleiste unter jedem Chart in allen drei Apps gleich */
+.tstrip.tstrip{margin:2px 0 6px;height:26px;padding:0 8px;border:0;border-radius:9px;background:rgba(255,255,255,.05);color:#8b93a1;font-size:11px;display:flex;align-items:center;justify-content:center;text-align:center;touch-action:none;user-select:none;cursor:ew-resize;overflow:hidden;white-space:nowrap}
+/* v33: am Handy reagiert die Preisskala nicht aufs Wischen (sonst verschiebt man sie beim Scrollen der Seite aus Versehen) */
+@media (pointer:coarse){.pstrip{pointer-events:none!important;touch-action:auto!important}}
 /* v32: in breiten Tabellen bleibt die erste Spalte beim seitlichen Wischen stehen – in allen drei Apps */
 .baro .btw tr>:first-child,.tw table tr>:first-child,.atab tr>:first-child,.ftab tr>:first-child,.dtab tr>:first-child,.rtab tr>:first-child,.rank tr>:first-child,.mem tr>:first-child,.stab tr>:first-child{position:sticky;left:0;z-index:2;background:var(--card,#15171c);box-shadow:6px 0 6px -6px rgba(0,0,0,.6)}`;
   document.head.appendChild(css);
@@ -2943,7 +2952,9 @@ function attachMeasure(el, ch, data, main, UNIT, PRIV, ALL){ if (!data || data.l
   let md = null, moved = false; el.addEventListener('mousedown', e => { if (e.target.closest('.pstrip')) return; md = e.clientX; moved = false; e.preventDefault(); }); el.addEventListener('mousemove', e => { if (md != null && Math.abs(e.clientX - md) > 6) { moved = true; two(md, e.clientX); } });
   window.addEventListener('mouseup', e => { if (md == null) return; const x = md; md = null; if (!moved) one(x); hide(); });
   ch.subscribeCrosshairMove(p => { if (!p || p.time == null || box.style.display === 'block') { inf.textContent = ''; return; } const d = Math.round(p.time / 86400), v = at(ch.timeScale().timeToCoordinate(p.time)); if (v) inf.textContent = dstr(d) + (UNIT === '%' ? ' · ' + fmtU(v[1]) : PRIV ? '' : ' · ' + fmt(v[1]) + ' €'); }); }
-const ACC = () => getComputedStyle(document.documentElement).getPropertyValue('--acc').trim(), GREY = '#9aa1ad';
+const ACC = () => getComputedStyle(document.documentElement).getPropertyValue('--acc').trim(), GREY = '#9aa1ad', BMCOL = '#eab308';   // v33: Vergleichslinie (All-World/Bitcoin) überall Gold
+// v33: Legende der Einzelansicht – Punkt antippen schaltet die All-World-Linie ein/aus (standardmäßig aus)
+document.addEventListener('click', e => { const b = e.target.closest('[data-vleg]'); if (!b) return; let v = {}; try { v = JSON.parse(store('vleg') || '{}'); } catch (x) {} v[b.dataset.vleg] = v[b.dataset.vleg] === 1 ? 0 : 1; store('vleg', JSON.stringify(v)); reopen(); });
 async function strLoad(){ if (STR) return STR; try { STR = await (await fetch('data/strat.json?v=' + encodeURIComponent(D.updated))).json(); } catch (e) { STR = {}; } return STR; }
 async function bmLoad(){ if (BM) return BM; try { BM = await (await fetch('data/bm.json?v=' + encodeURIComponent(D.updated))).json(); } catch (e) { BM = {t: [], c: []}; } return BM; }
 const curveOf = (k, p) => { const o = STR && STR[k] && STR[k][p]; if (!o) return []; const d0 = o.s; return o.c.map(([d, v]) => [d, v * realF(d0, d)]); };
@@ -3148,10 +3159,10 @@ async function openVal(id){ const r = D.rows.find(x => x.id === id); if (!r) ret
   if (!VAL || VAL.id !== id) { ov.innerHTML = `<div class="otop"><button class="ibtn" data-close="1">‹</button><div class="t"><b>${esc(r.n)}</b><small>lädt …</small></div></div>`; const d = await (await fetch('data/' + id + '.json?v=' + encodeURIComponent(D.updated))).json(); await bmLoad(); VAL = Object.assign({id}, d); }
   clearCharts(); const t = VAL.t, c = VAL.c, n = t.length, days = VPER.find(x => x[0] === vper)[2], i0 = Math.max(0, t.findIndex(x => x >= t[n - 1] - days)), ch = (c[n - 1] / c[i0] - 1) * 100;
   const bm = new Map(BM.t.map((x, i) => [x, BM.c[i]])); let last = null; const ba = t.map(x => { if (bm.has(x)) last = bm.get(x); return last; }), bok = ba[i0] > 0, bch = bok ? (ba[n - 1] / ba[i0] - 1) * 100 : null;
-  const ar = r.arch && r.arch[{m1: '1', m6: '1'}[vper] || vper], hasC = VAL.o && VAL.h && VAL.l, cand = hasC && vmode === 'candle', Z = (VAL.z || []).filter(z => z[0] >= t[i0]);
+  const ar = r.arch && r.arch[{m1: '1', m6: '1'}[vper] || vper], hasC = VAL.o && VAL.h && VAL.l, cand = hasC && vmode === 'candle', Z = (VAL.z || []);
   ov.innerHTML = `<div class="otop"><button class="ibtn" data-close="1">‹</button><div class="t"><b>${esc(r.n)}</b><small>${esc(r.sym)}${r.isin ? ' · ' + esc(r.isin) : ''}${r.wkn ? ' · WKN ' + esc(r.wkn) : ''}${r.sec && D.sectn[r.sec] ? ' · ' + esc(D.sectn[r.sec]) : ''}</small></div><button class="star${favs.has(r.id) ? ' on' : ''}" data-fav="${r.id}" style="font-size:24px">★</button></div><div class="wrap">
     <div class="card"><div class="big">${eur(c[n - 1])}</div><div class="sub"><b class="${cls(ch)}">${pc1(ch)}</b> <span class="mut">${esc(VPER.find(x => x[0] === vper)[1])}</span>${bch != null ? ` · <span class="mut">All-World ${pc1(bch)}</span>` : ''}</div>
-      <div class="chart" id="vc" style="height:260px"></div><div class="tstrip" id="vcs">${HINT()}</div><div class="legend">${cand ? '<span>Kerzen (Tag)</span>' : `<span><i style="background:var(--acc)"></i>${esc(r.n)}</span>${bok ? `<span><i style="background:${GREY}"></i>All-World (gleicher Start)</span>` : ''}`}${Z.length && VOPT().z ? '<span><i style="background:var(--up);opacity:.6"></i>Kaufzone</span><span><i style="background:var(--dn);opacity:.6"></i>Verkaufszone</span><span>▲▼ Eintritte (Ergebnis nach 1 Jahr)</span>' : ''}</div>
+      <div class="chart" id="vc" style="height:260px"></div><div class="tstrip" id="vcs">${HINT()}</div><div class="legend">${cand ? '<span>Kerzen (Tag)</span>' : `<span><i style="background:var(--acc)"></i>${esc(r.n)}</span>${bok ? `<span><button class="vdot${(() => { try { return JSON.parse(store('vleg') || '{}').bm === 1; } catch (e) { return false; } })() ? ' on' : ''}" data-vleg="bm" style="--c:${BMCOL}" aria-label="All-World ein/aus"></button>All-World (gleicher Start)</span>` : ''}`}${Z.length && VOPT().z ? '<span><i style="background:var(--up);opacity:.6"></i>Kaufzone</span><span><i style="background:var(--dn);opacity:.6"></i>Verkaufszone</span><span>▲▼ Eintritte (Ergebnis nach 1 Jahr)</span>' : ''}</div>
       <div class="chips">${VPER.map(([k, l]) => `<button class="chip${vper === k ? ' on' : ''}" data-vper="${k}">${l}</button>`).join('')}</div>
       <div class="chips" style="margin-top:6px"><button class="chip sm${VOPT().s ? ' on' : ''}" data-vopt="s">Vorschläge</button>${Z.length ? `<button class="chip sm${VOPT().z ? ' on' : ''}" data-vopt="z">Kauf-/Verkaufszone</button>` : ''}</div>
       <p class="note" style="margin:6px 0 0"><span style="color:#15803d">▲ Kauf</span> / <span style="color:#b91c1c">▼ Verkauf</span> = was du gemacht hast${VOPT().s ? ' · <span style="color:#86efac">▲ Kaufen?</span> / <span style="color:#fca5a5">▼ Verkaufen?</span> = Vorschlag der Einschätzung – antippen zum Bestätigen' : ''}.</p>
@@ -3163,21 +3174,23 @@ async function openVal(id){ const r = D.rows.find(x => x.id === id); if (!r) ret
     ${ar ? `<details class="card"><summary>Archiv: einfache Regeln für diesen Wert (${esc(VPER.find(x => x[0] === ({m1: '1', m6: '1'}[vper] || vper))[1])}, gegen All-World)</summary><div class="tw"><table><tr><th>Regel</th><th class="v">aus 10.000 €</th><th class="v">gegen All-World</th></tr>${Object.entries(ar.st).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<tr><td>${esc(D.strats[k])}</td><td class="v">${eur(v * 10000)}</td><td class="v ${cls(ar.b ? (v / ar.b - 1) * 100 : null)}">${ar.b ? pc((v / ar.b - 1) * 100) : '–'}</td></tr>`).join('')}</table></div><p class="note">Diese Regeln für einzelne Werte sind in den Tests durchgefallen und bleiben nur zum Nachschauen. Start ${dstr(ar.s)}, nach Steuern.</p></details>` : ''}</div>`;
   try { const W = ov.querySelector('.wrap'); if (W && window.deskGroup) { W.classList.add('vwide'); deskGroup(W); } } catch (e) {}   // v28: Aktienansicht am PC über die ganze Breite, Abschnitte in zwei Spalten
   const F = j => real ? cpiAt(t[i0]) / cpiAt(t[j]) : 1, el = $('vc'), L = window.LightweightCharts;
-  const main = t.slice(i0).map((x, k) => [x, c[i0 + k] * F(i0 + k)]);
-  if (!cand) { const chh = lineChart(el, [{col: ACC(), d: main}].concat(bok ? [{col: GREY, w: 1.5, d: t.slice(i0).map((x, k) => [x, ba[i0 + k] / ba[i0] * c[i0] * F(i0 + k)])}] : []), {pre: zoneSeries, strip: $('vcs')}); if (chh && chh._main) chh._main.setMarkers(evMarks()); myTip(el, chh); sugClick(chh); }
+  // v33: der Zeitraum-Knopf legt nur den Startausschnitt fest – die ganze Historie ist geladen und lässt sich auf der Zeitleiste zurückschieben
+  const main = t.map((x, k) => [x, c[k] * F(k)]), VLG = (() => { try { return JSON.parse(store('vleg') || '{}'); } catch (e) { return {}; } })(), showBM = bok && VLG.bm === 1;
+  const vfit = chh => { try { chh.timeScale().setVisibleRange({from: t[i0] * 86400, to: t[n - 1] * 86400}); } catch (e) {} };
+  if (!cand) { const chh = lineChart(el, [{col: ACC(), d: main}].concat(showBM ? [{col: BMCOL, w: 1.5, d: t.map((x, k) => [x, ba[k] > 0 ? ba[k] / ba[i0] * c[i0] * F(k) : null]).filter(z => z[1] != null)}] : []), {pre: zoneSeries, strip: $('vcs')}); if (chh && chh._main) chh._main.setMarkers(evMarks()); vfit(chh); myTip(el, chh); sugClick(chh); }
   else if (L && el) { const cs = getComputedStyle(document.documentElement), up = cs.getPropertyValue('--up').trim(), dn = cs.getPropertyValue('--dn').trim();
     const chh = L.createChart(el, chartOpts());
     zoneSeries(chh);
     const cs2 = chh.addCandlestickSeries({upColor: up, downColor: dn, borderUpColor: up, borderDownColor: dn, wickUpColor: up, wickDownColor: dn, priceLineVisible: false});
-    let rows = []; for (let j = i0; j < n; j++) { const f = F(j); rows.push({time: t[j] * 86400, open: VAL.o[j] * f, high: VAL.h[j] * f, low: VAL.l[j] * f, close: c[j] * f}); }
-    if (rows.length > 700) { const wk = []; let cur = null; for (const x of rows) { const w = Math.floor((x.time / 86400 + 3) / 7); if (!cur || cur.w !== w) { if (cur) wk.push(cur.k); cur = {w, k: Object.assign({}, x)}; } else { cur.k.high = Math.max(cur.k.high, x.high); cur.k.low = Math.min(cur.k.low, x.low); cur.k.close = x.close; } } if (cur) wk.push(cur.k); rows = wk; }
-    cs2.setData(rows); cs2.setMarkers(evMarks().map(m => { let tt = rows[0].time; for (const x of rows) { if (x.time <= m.time) tt = x.time; else break; } return Object.assign(m, {time: tt}); })); chh.timeScale().fitContent(); charts.push(chh); chh._main = cs2; attachPStrip(el, chh, [{_s: cs2}]); attachMeasure(el, chh, main, cs2); attachStrip($('vcs'), chh); sugClick(chh); myTip(el, chh); }
+    let rows = []; for (let j = 0; j < n; j++) { const f = F(j); rows.push({time: t[j] * 86400, open: VAL.o[j] * f, high: VAL.h[j] * f, low: VAL.l[j] * f, close: c[j] * f}); }
+    if (n - i0 > 700) { const wk = []; let cur = null; for (const x of rows) { const w = Math.floor((x.time / 86400 + 3) / 7); if (!cur || cur.w !== w) { if (cur) wk.push(cur.k); cur = {w, k: Object.assign({}, x)}; } else { cur.k.high = Math.max(cur.k.high, x.high); cur.k.low = Math.min(cur.k.low, x.low); cur.k.close = x.close; } } if (cur) wk.push(cur.k); rows = wk; }
+    cs2.setData(rows); cs2.setMarkers(evMarks().map(m => { let tt = rows[0].time; for (const x of rows) { if (x.time <= m.time) tt = x.time; else break; } return Object.assign(m, {time: tt}); })); chh.timeScale().fitContent(); vfit(chh); charts.push(chh); chh._main = cs2; attachPStrip(el, chh, [{_s: cs2}]); attachMeasure(el, chh, main, cs2); attachStrip($('vcs'), chh); sugClick(chh); myTip(el, chh); }
   function evMarks(){ const cs = getComputedStyle(document.documentElement), up = cs.getPropertyValue('--up').trim(), dn = cs.getPropertyValue('--dn').trim();
-    const snap = d => { let lo = i0, hi = n - 1; if (d <= t[i0]) return t[i0]; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (t[m] <= d) lo = m; else hi = m - 1; } return t[lo]; };
-    const M = (VOPT().s ? (VAL.ev || []) : []).filter(e => e[0] >= t[i0]).map(([d, k, p, r1]) => ({time: snap(d) * 86400, position: k === 'b' ? 'belowBar' : 'aboveBar', shape: k === 'b' ? 'arrowUp' : 'arrowDown', color: k === 'b' ? '#86efac' : '#fca5a5', text: (k === 'b' ? 'Kaufen?' : 'Verkaufen?') + (r1 == null ? '' : ' ' + pc1(r1))}));
+    const snap = d => { let lo = 0, hi = n - 1; if (d <= t[0]) return t[0]; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (t[m] <= d) lo = m; else hi = m - 1; } return t[lo]; };
+    const M = (VOPT().s ? (VAL.ev || []) : []).filter(e => e[0] >= t[0]).map(([d, k, p, r1]) => ({time: snap(d) * 86400, position: k === 'b' ? 'belowBar' : 'aboveBar', shape: k === 'b' ? 'arrowUp' : 'arrowDown', color: k === 'b' ? '#86efac' : '#fca5a5', text: (k === 'b' ? 'Kaufen?' : 'Verkaufen?') + (r1 == null ? '' : ' ' + pc1(r1))}));
     // v29: deine Käufe/Verkäufe immer sichtbar – kurz „K“/„V“; dicht beieinander (z. B. Sparplan) wird zu „3 K“ zusammengefasst. Details beim Drüberfahren/Antippen
     const gap = Math.max(3, Math.round((t[n - 1] - t[i0]) / 60)), CL = [];
-    txList(r).E.filter(e => e.d && Math.floor(Date.parse(e.d + 'T12:00:00Z') / 864e5) >= t[i0]).map(e => ({d: Math.floor(Date.parse(e.d + 'T12:00:00Z') / 864e5), b: e.n > 0, e})).sort((x, y) => x.d - y.d)
+    txList(r).E.filter(e => e.d && Math.floor(Date.parse(e.d + 'T12:00:00Z') / 864e5) >= t[0]).map(e => ({d: Math.floor(Date.parse(e.d + 'T12:00:00Z') / 864e5), b: e.n > 0, e})).sort((x, y) => x.d - y.d)
       .forEach(x => { const c = CL[CL.length - 1]; if (c && c.b === x.b && x.d - c.d1 <= gap) { c.d1 = x.d; c.L.push(x.e); } else CL.push({d0: x.d, d1: x.d, b: x.b, L: [x.e]}); });
     VCL = CL.map(c => Object.assign(c, {t0: snap(c.d0), t1: snap(c.d1)}));
     CL.forEach(c => { const tm = snap(c.L.length > 1 ? Math.round((c.d0 + c.d1) / 2) : c.d0) * 86400, col = c.b ? '#22c55e' : '#f43f5e';
@@ -3269,7 +3282,7 @@ document.addEventListener('click', e => { const h = e.target.closest('[data-as]'
 // v27: Anbieter-Symbol von der eigenen Website des Anbieters (DuckDuckGo-Symboldienst, Google als Ersatz) – sonst der Anfangsbuchstabe
 const PVDOM = {Scalable: 'de.scalable.capital', 'Trade Republic': 'traderepublic.com', Bitvavo: 'bitvavo.com', Bitget: 'bitget.com'};
 const pvIco = p => PVDOM[p] ? `<img class="apli" src="https://icons.duckduckgo.com/ip3/${PVDOM[p]}.ico" data-alt="https://www.google.com/s2/favicons?domain=${PVDOM[p]}&sz=64" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="if(this.dataset.alt){this.src=this.dataset.alt;this.removeAttribute('data-alt')}else this.remove()">` : '';
-const APV = t => t.pv || 'Scalable', APVC = {Scalable: '#22d3ee', 'Trade Republic': '#f472b6', Andere: '#a78bfa'}, apvCol = p => APVC[p] || '#a78bfa';
+const APV = t => t.pv || 'Scalable', APVC = {Scalable: '#3ddc84', 'Trade Republic': '#f2f2f2', Bitvavo: '#3d7bff', Bitget: '#19c7d6', Andere: '#a78bfa'}, apvCol = p => APVC[p] || '#a78bfa';
 let DEPNOW = null;
 function realAll(){ const R = {}; for (const id of Object.keys(TX)) { const r = D.rows.find(x => x.id === id); if (!r) continue; const pvs = [...new Set((TX[id] || []).map(x => x[3] || 'Scalable'))];
     if (pvs.length < 2) { R[pvs[0] || 'Scalable'] = (R[pvs[0] || 'Scalable'] || 0) + txList(r).real; continue; }
@@ -3329,7 +3342,7 @@ async function depotChart(){ const el = $('dc'); if (!el) return; const {ev} = d
   const toS = a => Array.from(a, (v, d) => [start + d, Math.round(v * 100) / 100]);
   // v30: Anbieter-Linie in % gegen das Geld, das du bei diesem Anbieter eingesetzt hast (vorher: gegen das ganze Depot – dadurch lag Trade Republic bei fast −100 %)
   const pSP = o => { const r = []; for (let d = o.d0; d < N; d++) if (o.i[d] > 0) r.push([start + d, Math.round((o.v[d] / o.i[d] - 1) * 1000) / 10]); return r; };
-  const cs = getComputedStyle(document.documentElement), A = cs.getPropertyValue('--acc').trim(), G = '#9aa3af', Y = '#f59e0b', VS = dvis();
+  const cs = getComputedStyle(document.documentElement), A = cs.getPropertyValue('--acc').trim(), G = BMCOL, Y = '#8a93a8', VS = dvis();   // v33: All-World Gold, Eingesetzt grau gestrichelt – wie bei Krypto
   const nm = (D.rows.find(r => r.id === bid) || {}).n || 'All-World', v1 = val[N - 1], e1 = etf[N - 1], i1 = inv[N - 1], c1 = cashD;
   if (DM() === 'pct') { const pS = a => { const o = []; for (let d = 0; d < N; d++) if (inv[d] > 0) o.push([start + d, Math.round((a[d] / inv[d] - 1) * 1000) / 10]); return o; };
     const AV = advis(), L = [VS.d && {col: A, nm: 'Gesamtdepotwert', d: pS(val), w: 2.2}, VS.e && {col: G, nm: 'All-World', d: pS(etf), w: 1.6}].concat(PVL.length > 1 ? PVL.filter(p => AV['p:' + p] !== 0).map(p => ({col: apvCol(p), nm: p, d: pSP(PH[p]), w: 1.5})) : []).filter(Boolean); if (L.length) dperApply(lineChart(el, L, {strip: $('dcs'), fmt: v => v.toLocaleString('de-DE', {maximumFractionDigits: 1}) + ' %', unit: '%'})); }
