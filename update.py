@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 33 – 14.12.2026 17:00
-APP_VERSION = "33 (14.12.2026 17:00)"
+# Aktien-Dashboard – Version 34 – 14.12.2026 18:25
+APP_VERSION = "34 (14.12.2026 18:25)"
 import os, sys, json, time, math, re, datetime as dt
 import numpy as np
 import pandas as pd
@@ -60,7 +60,7 @@ UNIVERSE = [
  ("Fresenius", "DE0005785604", "578560", "FRE.DE", "A", 1, "eu"), ("Airbus", "NL0000235190", "938914", "AIR.DE", "A", 1, "eu"),
  ("ASML", "NL0010273215", "A1J4U4", "ASML.AS", "A", 1, "eu"), ("Novo Nordisk B", "DK0062498333", "A3EU6F", "NOVO-B.CO", "A", 1, "eu"),
  ("LVMH", "FR0000121014", "853292", "MC.PA", "A", 1, "eu"), ("Nestlé", "CH0038863350", "A0Q4DC", "NESN.SW", "A", 1, "eu"),
- ("Roche GS", "CH0012032048", "855167", "ROG.SW|RO.SW|RHHBY", "A", 1, "eu"), ("TotalEnergies", "FR0000120271", "850727", "TTE.PA", "A", 1, "eu"),
+ ("Roche GS", "CH0012032048", "855167", "ROG.SW|RHO5.DE|RO.SW|RHHBY", "A", 1, "eu"), ("TotalEnergies", "FR0000120271", "850727", "TTE.PA", "A", 1, "eu"),
  # ---- Asien und Schwellenländer
  ("iShares Core MSCI EM IMI", "IE00BKM4GZ66", "A111X9", "IS3N.DE", "E", 0.7, "asia"), ("Xtrackers MSCI Japan", "LU0274209740", "DBX0NH", "DBXJ.DE", "E", 0.7, "asia"),
  ("Xtrackers MSCI China", "LU0514695690", "DBX0NJ", "XCS6.DE", "E", 0.7, "asia"), ("Tracker Fund of Hong Kong (Hang Seng)", "HK2800008867", "", "2800.HK", "E", 0.1, "asia"), ("iShares MSCI India", "IE00BZCQB185", "A2DPAM", "QDV5.DE", "E", 0.7, "asia"),
@@ -201,7 +201,7 @@ UNIVERSE = [
 ]
 
 # Sektor je Aktie (GICS): it Technologie, com Kommunikation, cd Zyklischer Konsum, st Basiskonsum, hc Gesundheit, fin Finanzen, en Energie, ind Industrie, ut Versorger, mat Grundstoffe, re Immobilien
-SECT = {'AAPL': 'it', 'MSFT': 'it', 'NVDA': 'it', 'ADBE': 'it', 'CRM': 'it', 'INTC': 'it', 'AMD': 'it', 'AVGO': 'it', 'ORCL': 'it', 'IBM': 'it', 'CSCO': 'it', 'QCOM': 'it', 'PLTR': 'it', 'SAP.DE': 'it', 'IFX.DE': 'it', 'ASML.AS': 'it', 'TSM': 'it', '1810.HK': 'it', 'GOOGL': 'com', 'META': 'com', 'DIS': 'com', 'NFLX': 'com', 'DTE.DE': 'com', '0700.HK': 'com', 'AMZN': 'cd', 'TSLA': 'cd', 'HD': 'cd', 'NKE': 'cd', 'MCD': 'cd', 'MBG.DE': 'cd', 'BMW.DE': 'cd', 'VOW3.DE': 'cd', 'ADS.DE': 'cd', 'CON.DE': 'cd', 'ZAL.DE': 'cd', 'MC.PA': 'cd', 'BABA': 'cd', 'TM': 'cd', 'SONY': 'cd', 'BRK-B': 'fin', 'JPM': 'fin', 'V': 'fin', 'MA': 'fin', 'ALV.DE': 'fin', 'MUV2.DE': 'fin', 'DBK.DE': 'fin', 'DB1.DE': 'fin', 'HNR1.DE': 'fin', 'CBK.DE': 'fin', 'BAC': 'fin', 'PAH3.DE': 'fin', 'JNJ': 'hc', 'UNH': 'hc', 'LLY': 'hc', 'ABBV': 'hc', 'PFE': 'hc', 'MRK': 'hc', 'BAYN.DE': 'hc', 'SHL.DE': 'hc', 'MRK.DE': 'hc', 'FRE.DE': 'hc', 'NOVO-B.CO': 'hc', 'ROG.SW': 'hc', 'RO.SW': 'hc', 'RHHBY': 'hc', 'PG': 'st', 'KO': 'st', 'PEP': 'st', 'WMT': 'st', 'COST': 'st', 'HEN3.DE': 'st', 'BEI.DE': 'st', 'NESN.SW': 'st', 'XOM': 'en', 'CVX': 'en', 'TTE.PA': 'en', 'BA': 'ind', 'SIE.DE': 'ind', 'DHL.DE': 'ind', 'ENR.DE': 'ind', 'MTX.DE': 'ind', 'RHM.DE': 'ind', 'DTG.DE': 'ind', 'AIR.DE': 'ind', 'BNR.DE': 'ind', 'RWE.DE': 'ut', 'EOAN.DE': 'ut', 'BAS.DE': 'mat', 'HEI.DE': 'mat', 'SY1.DE': 'mat', 'VNA.DE': 're', 'COP': 'en', 'SLB': 'en', 'EOG': 'en', 'OXY': 'en', 'PSX': 'en', 'MPC': 'en', 'SHEL.L': 'en', 'BP.L': 'en', 'ENI.MI': 'en', 'EQNR.OL': 'en', 'NEE': 'ut', 'DUK': 'ut', 'SO': 'ut', 'AEP': 'ut', 'D': 'ut', 'IBE.MC': 'ut', 'ENEL.MI': 'ut', 'ENGI.PA': 'ut', 'NG.L': 'ut', 'PLD': 're', 'AMT': 're', 'EQIX': 're', 'O': 're', 'SPG': 're', 'PSA': 're', 'WELL': 're', 'LEG.DE': 're', 'LIN': 'mat', 'SHW': 'mat', 'APD': 'mat', 'FCX': 'mat', 'NEM': 'mat', 'ECL': 'mat', 'AI.PA': 'mat', 'RIO.L': 'mat', 'HOLN.SW': 'mat', 'MO': 'st', 'PM': 'st', 'MDLZ': 'st', 'CL': 'st', 'KMB': 'st', 'GIS': 'st', 'ULVR.L': 'st', 'DGE.L': 'st', 'OR.PA': 'st', 'ABI.BR': 'st', 'BN.PA': 'st', 'CAT': 'ind', 'HON': 'ind', 'GE': 'ind', 'UNP': 'ind', 'UPS': 'ind', 'LMT': 'ind', 'RTX': 'ind', 'DE': 'ind', 'MMM': 'ind', 'SU.PA': 'ind', 'DG.PA': 'ind', 'SAF.PA': 'ind', 'ABBN.SW': 'ind', 'LOW': 'cd', 'SBUX': 'cd', 'BKNG': 'cd', 'TJX': 'cd', 'GM': 'cd', 'F': 'cd', 'RACE.MI': 'cd', 'RMS.PA': 'cd', 'ITX.MC': 'cd', 'PUM.DE': 'cd', 'WFC': 'fin', 'GS': 'fin', 'MS': 'fin', 'C': 'fin', 'AXP': 'fin', 'BLK': 'fin', 'SCHW': 'fin', 'HSBA.L': 'fin', 'BNP.PA': 'fin', 'SAN.MC': 'fin', 'CS.PA': 'fin', 'UBSG.SW': 'fin', 'INGA.AS': 'fin', 'TMO': 'hc', 'ABT': 'hc', 'MDT': 'hc', 'AMGN': 'hc', 'BMY': 'hc', 'GILD': 'hc', 'ISRG': 'hc', 'DHR': 'hc', 'CVS': 'hc', 'AZN.L': 'hc', 'NOVN.SW': 'hc', 'SAN.PA': 'hc', 'SRT3.DE': 'hc', 'TXN': 'it', 'MU': 'it', 'ACN': 'it', 'NOW': 'it', 'INTU': 'it', 'AMAT': 'it', 'LRCX': 'it', 'DSY.PA': 'it', 'STMPA.PA': 'it', 'T': 'com', 'VZ': 'com', 'CMCSA': 'com', 'TMUS': 'com', 'VOD.L': 'com', 'ORA.PA': 'com', 'INFY': 'it', 'HDB': 'fin', '1211.HK': 'cd'}
+SECT = {'AAPL': 'it', 'MSFT': 'it', 'NVDA': 'it', 'ADBE': 'it', 'CRM': 'it', 'INTC': 'it', 'AMD': 'it', 'AVGO': 'it', 'ORCL': 'it', 'IBM': 'it', 'CSCO': 'it', 'QCOM': 'it', 'PLTR': 'it', 'SAP.DE': 'it', 'IFX.DE': 'it', 'ASML.AS': 'it', 'TSM': 'it', '1810.HK': 'it', 'GOOGL': 'com', 'META': 'com', 'DIS': 'com', 'NFLX': 'com', 'DTE.DE': 'com', '0700.HK': 'com', 'AMZN': 'cd', 'TSLA': 'cd', 'HD': 'cd', 'NKE': 'cd', 'MCD': 'cd', 'MBG.DE': 'cd', 'BMW.DE': 'cd', 'VOW3.DE': 'cd', 'ADS.DE': 'cd', 'CON.DE': 'cd', 'ZAL.DE': 'cd', 'MC.PA': 'cd', 'BABA': 'cd', 'TM': 'cd', 'SONY': 'cd', 'BRK-B': 'fin', 'JPM': 'fin', 'V': 'fin', 'MA': 'fin', 'ALV.DE': 'fin', 'MUV2.DE': 'fin', 'DBK.DE': 'fin', 'DB1.DE': 'fin', 'HNR1.DE': 'fin', 'CBK.DE': 'fin', 'BAC': 'fin', 'PAH3.DE': 'fin', 'JNJ': 'hc', 'UNH': 'hc', 'LLY': 'hc', 'ABBV': 'hc', 'PFE': 'hc', 'MRK': 'hc', 'BAYN.DE': 'hc', 'SHL.DE': 'hc', 'MRK.DE': 'hc', 'FRE.DE': 'hc', 'NOVO-B.CO': 'hc', 'ROG.SW': 'hc', 'RHO5.DE': 'hc', 'RO.SW': 'hc', 'RHHBY': 'hc', 'PG': 'st', 'KO': 'st', 'PEP': 'st', 'WMT': 'st', 'COST': 'st', 'HEN3.DE': 'st', 'BEI.DE': 'st', 'NESN.SW': 'st', 'XOM': 'en', 'CVX': 'en', 'TTE.PA': 'en', 'BA': 'ind', 'SIE.DE': 'ind', 'DHL.DE': 'ind', 'ENR.DE': 'ind', 'MTX.DE': 'ind', 'RHM.DE': 'ind', 'DTG.DE': 'ind', 'AIR.DE': 'ind', 'BNR.DE': 'ind', 'RWE.DE': 'ut', 'EOAN.DE': 'ut', 'BAS.DE': 'mat', 'HEI.DE': 'mat', 'SY1.DE': 'mat', 'VNA.DE': 're', 'COP': 'en', 'SLB': 'en', 'EOG': 'en', 'OXY': 'en', 'PSX': 'en', 'MPC': 'en', 'SHEL.L': 'en', 'BP.L': 'en', 'ENI.MI': 'en', 'EQNR.OL': 'en', 'NEE': 'ut', 'DUK': 'ut', 'SO': 'ut', 'AEP': 'ut', 'D': 'ut', 'IBE.MC': 'ut', 'ENEL.MI': 'ut', 'ENGI.PA': 'ut', 'NG.L': 'ut', 'PLD': 're', 'AMT': 're', 'EQIX': 're', 'O': 're', 'SPG': 're', 'PSA': 're', 'WELL': 're', 'LEG.DE': 're', 'LIN': 'mat', 'SHW': 'mat', 'APD': 'mat', 'FCX': 'mat', 'NEM': 'mat', 'ECL': 'mat', 'AI.PA': 'mat', 'RIO.L': 'mat', 'HOLN.SW': 'mat', 'MO': 'st', 'PM': 'st', 'MDLZ': 'st', 'CL': 'st', 'KMB': 'st', 'GIS': 'st', 'ULVR.L': 'st', 'DGE.L': 'st', 'OR.PA': 'st', 'ABI.BR': 'st', 'BN.PA': 'st', 'CAT': 'ind', 'HON': 'ind', 'GE': 'ind', 'UNP': 'ind', 'UPS': 'ind', 'LMT': 'ind', 'RTX': 'ind', 'DE': 'ind', 'MMM': 'ind', 'SU.PA': 'ind', 'DG.PA': 'ind', 'SAF.PA': 'ind', 'ABBN.SW': 'ind', 'LOW': 'cd', 'SBUX': 'cd', 'BKNG': 'cd', 'TJX': 'cd', 'GM': 'cd', 'F': 'cd', 'RACE.MI': 'cd', 'RMS.PA': 'cd', 'ITX.MC': 'cd', 'PUM.DE': 'cd', 'WFC': 'fin', 'GS': 'fin', 'MS': 'fin', 'C': 'fin', 'AXP': 'fin', 'BLK': 'fin', 'SCHW': 'fin', 'HSBA.L': 'fin', 'BNP.PA': 'fin', 'SAN.MC': 'fin', 'CS.PA': 'fin', 'UBSG.SW': 'fin', 'INGA.AS': 'fin', 'TMO': 'hc', 'ABT': 'hc', 'MDT': 'hc', 'AMGN': 'hc', 'BMY': 'hc', 'GILD': 'hc', 'ISRG': 'hc', 'DHR': 'hc', 'CVS': 'hc', 'AZN.L': 'hc', 'NOVN.SW': 'hc', 'SAN.PA': 'hc', 'SRT3.DE': 'hc', 'TXN': 'it', 'MU': 'it', 'ACN': 'it', 'NOW': 'it', 'INTU': 'it', 'AMAT': 'it', 'LRCX': 'it', 'DSY.PA': 'it', 'STMPA.PA': 'it', 'T': 'com', 'VZ': 'com', 'CMCSA': 'com', 'TMUS': 'com', 'VOD.L': 'com', 'ORA.PA': 'com', 'INFY': 'it', 'HDB': 'fin', '1211.HK': 'cd'}
 SECT_N = {"it": "Technologie", "com": "Kommunikation", "cd": "Zyklischer Konsum", "st": "Basiskonsum", "hc": "Gesundheit", "fin": "Finanzen", "en": "Energie",
           "ind": "Industrie", "ut": "Versorger", "mat": "Grundstoffe", "re": "Immobilien"}
 SECT_ETF = {"XDWT.DE": "it", "XDWH.DE": "hc", "XDWF.DE": "fin", "XDW0.DE": "en", "XDWI.DE": "ind", "XDWS.DE": "st", "XDWC.DE": "cd", "XDWU.DE": "ut", "XDWM.DE": "mat", "XWTS.DE": "com", "IQQ6.DE": "re"}
@@ -303,6 +303,8 @@ def prices(sym):
     try:
         return yahoo(sym)
     except Exception as e:
+        if not (sym.endswith(".DE") or ("." not in sym and "=" not in sym)):
+            raise   # v34: keine Ersatzquelle – die nächste Schreibweise (z. B. RHO5.DE) wird still versucht
         log(f"  {sym}: Yahoo fehlgeschlagen ({str(e)[:80]}) – versuche Stooq")
         return stooq(sym)
 
@@ -1624,7 +1626,7 @@ def crash_baro():
     cape = None
     if not OFFLINE:
         try:   # multpl.com führt das Shiller-KGV monatlich fort
-            t = requests.get("https://www.multpl.com/shiller-pe/table/by-month", timeout=40, headers=UA).text
+            t = requests.get("https://www.multpl.com/shiller-pe/table/by-month", timeout=(10, 60), headers={"User-Agent": UA["User-Agent"], "Accept": "text/html,*/*"}).text
             rows = re.findall(r"<td>\s*([A-Z][a-z]{2} \d{1,2}, \d{4})\s*</td>\s*<td>\s*(?:&#x2002;|&#8194;|\s)*([\d.]+)", t)
             if len(rows) > 500:
                 cape = pd.Series([float(v) for _, v in rows], index=pd.to_datetime([d for d, _ in rows], format="%b %d, %Y")).sort_index(); src.append("multpl.com")
@@ -1632,17 +1634,29 @@ def crash_baro():
             log(f"Barometer multpl: {str(e)[:100]}")
     if cape is None and SHDF is not None and "cape" in SHDF:
         cape = SHDF["cape"].dropna(); src.append("Shiller (Yale)")
-    guru = None
+    guru = None; guru_src = ""
     if not OFFLINE:
-        try:   # v32: aktueller Wert von GuruFocus (alle 10 Minuten aktualisiert)
-            t = requests.get("https://www.gurufocus.com/shiller-PE.php", timeout=40, headers=UA).text
-            mg = re.search(r"Shiller PE\s*:\s*([\d.]+)", t)
-            if mg and 5 < float(mg.group(1)) < 80:
-                guru = float(mg.group(1)); src.append("GuruFocus"); log(f"Barometer GuruFocus: Shiller-KGV {guru}")
-            else:
-                log(f"Barometer GuruFocus: Wert nicht gefunden (Seite {len(t)} Zeichen)")
-        except Exception as e:
-            log(f"Barometer GuruFocus: {str(e)[:100]}")
+        # v34: mehrere Quellen für den aktuellen Wert, die erste mit plausibler Zahl gilt
+        HH = {"User-Agent": UA["User-Agent"], "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8", "Accept-Language": "en-US,en;q=0.9,de;q=0.8"}
+        for nm_, url_, rx_ in (("multpl", "https://www.multpl.com/shiller-pe", r"Current Shiller PE Ratio[^0-9]{0,200}?(\d{1,2}\.\d{1,2})"),
+                               ("GuruFocus", "https://www.gurufocus.com/shiller-PE.php", r"Shiller PE\s*:\s*([\d.]+)"),
+                               ("YCharts", "https://ycharts.com/indicators/cyclically_adjusted_pe_ratio", r"(?:CAPE|PE) Ratio is at (?:a current level of )?([\d.]+)"),
+                               ("worldperatio", "https://worldperatio.com/sp-500-cape-ratio/", r"CAPE Ratio[^0-9]{0,120}?(\d{1,2}\.\d{1,2})")):
+            try:
+                t = ""
+                for _try in range(2):
+                    try:
+                        t = requests.get(url_, timeout=(10, 40), headers=HH).text; break
+                    except Exception as e:
+                        if _try: raise
+                        time.sleep(3)
+                mg = re.search(rx_, t)
+                if mg and 5 < float(mg.group(1)) < 80:
+                    guru = float(mg.group(1)); src.append(nm_); log(f"Barometer {nm_}: Shiller-KGV {guru}"); guru_src = nm_; break
+                tt = re.search(r"<title>(.*?)</title>", t, re.S)
+                log(f"Barometer {nm_}: Wert nicht gefunden (Seite {len(t)} Zeichen, Titel „{(tt.group(1).strip()[:50] if tt else '–')}“)")
+            except Exception as e:
+                log(f"Barometer {nm_}: {str(e)[:100]}")
     if cape is not None and len(cape):
         cape = ME(cape)
         if pm is not None and len(pm) and pm.index[-1] > cape.index[-1] + pd.Timedelta(days=40):
@@ -1653,7 +1667,7 @@ def crash_baro():
             ext = fut / (e10.iloc[-1] * (1 + g5) ** yrs)
             if guru:   # an den aktuellen GuruFocus-Wert anlehnen (Rest gleichmäßig verteilt)
                 k = guru / float(ext.iloc[-1]); ext = ext * (1 + (k - 1) * np.linspace(0, 1, len(ext)))
-                notes.append(f"Shiller-KGV ab {cape.index[-1].strftime('%m/%Y')} geschätzt (Kurs und Gewinnwachstum), heute von GuruFocus: {f'{guru:.1f}'.replace('.', ',')}")
+                notes.append(f"Shiller-KGV ab {cape.index[-1].strftime('%m/%Y')} geschätzt (Kurs und Gewinnwachstum), heute von {guru_src}: {f'{guru:.1f}'.replace('.', ',')}")
             else:
                 notes.append(f"Shiller-KGV ab {cape.index[-1].strftime('%m/%Y')} geschätzt: Kurs und Gewinnwachstum ({f'{g5 * 100:.1f}'.replace('.', ',')} % pro Jahr) fortgeschrieben")
             cape = pd.concat([cape, ext])
@@ -1726,7 +1740,9 @@ def crash_baro():
             return " · ".join(o)
         if g == "curve": return f"{f1(raw['curve'].iloc[-1], 2)} Prozentpunkte" + (" · invertiert" if raw["curve"].iloc[-1] < 0 else " · in den letzten 2 Jahren invertiert – danach kam oft die Rezession" if (raw["curve"].iloc[-24:] < 0).any() else " · normal")
         if g == "credit": return f"Aufschlag {f1(raw['credit'].iloc[-1], 2)} Prozentpunkte, Anstieg in 6 Monaten {f1(raw['credit'].iloc[-1] - raw['credit'].iloc[-7:].min(), 2)}"
-        if g == "sahm": return f"{f1(raw['sahm'].iloc[-1], 2)} Prozentpunkte über dem Tief (ab 0,5 begann bisher fast immer eine Rezession)"
+        if g == "sahm":
+            v_ = float(raw['sahm'].iloc[-1])
+            return ("auf dem Tief der letzten 12 Monate" if v_ <= 0.005 else f"{f1(v_, 2)} Prozentpunkte über dem Tief der letzten 12 Monate") + " (ab 0,5 begann bisher fast immer eine Rezession)"
         if g == "fear": return (f"VIX {f1(vix.iloc[-1])} (Median 1 Jahr: {f1(vix.iloc[-250:].median())})" if vix is not None and len(vix) else f"Schwankung {f1(raw['fear'].iloc[-1], 2)} × üblich")
     parts = []
     for g in G.columns:
@@ -2050,6 +2066,8 @@ def main():
                     last = e
             else:
                 sym = alts[0]; raise last
+            if sym != alts[0]:
+                log(f"  {alts[0]}: bei Yahoo nicht verfügbar – {sym} verwendet")
             s = to_eur(s, cur)
             if len(s) < 120:
                 raise RuntimeError("zu wenige Kurse")
@@ -2611,6 +2629,83 @@ P.removeItem=function(k){if(this===LS&&isV(k)){if(!unl)return;r.call(SS,'d:'+k);
   document.addEventListener('mouseout', e => { if (sticky) return; const i = e.target.closest && e.target.closest('.ii'); if (i && pop) hide(); });
   addEventListener('scroll', () => { if (pop) hide(); }, true);
 })();
+</script>
+<script>
+/* v34/v107/v25: Charts in allen drei Apps gleich – Leiste oben (Zeitraum · Intervall · Ansicht), darunter eine feste Infozeile.
+   In der Infozeile stehen Wert und Messergebnis, damit nichts den Chart verdeckt. */
+(function(){
+  const css = document.createElement('style');
+  css.textContent = `.cinf{height:56px;overflow:hidden;padding:4px 2px 2px;font-size:12.5px;line-height:17px;font-variant-numeric:tabular-nums;color:var(--txt,#e6e9ef)}
+.cinf .cih{display:flex;justify-content:space-between;align-items:baseline;gap:8px;white-space:nowrap}.cinf .cih b{font-weight:750}.cinf .cih small{color:var(--mut,#8b919c);font-size:11px;overflow:hidden;text-overflow:ellipsis}
+.cinf .cis{display:flex;flex-wrap:wrap;column-gap:12px;margin-top:2px}.cinf .cis span{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}.cinf .cis i{width:8px;height:8px;border-radius:50%;display:inline-block;flex:none}.cinf .cis small{color:var(--mut,#8b919c)}
+.cinf .up{color:var(--up,#22c55e)}.cinf .dn{color:var(--dn,#ef4444)}
+.gband{position:absolute;top:0;bottom:26px;z-index:2;pointer-events:none;display:none;border-left:1px dashed #8b919c;border-right:1px dashed #8b919c}
+.cbar{display:flex;align-items:center;gap:6px;padding:6px 0;z-index:8;flex-wrap:nowrap}.cbar .seg.seg,.cbar .pseg.pseg{flex-wrap:nowrap;display:inline-flex}.cbar .seg.seg button,.cbar .pseg.pseg button{padding:5px 7px;font-size:12.5px;min-width:0;white-space:nowrap}
+.cbar .cbr{margin-left:auto;display:flex;gap:6px;align-items:center}
+.cbar.stk{position:sticky;background:var(--bg,#0b0e14);margin:0 -16px;padding:6px 16px}
+.vwrap{position:relative;display:inline-block}
+.vbtn{border:1px solid rgba(255,255,255,.1);background:rgba(255,255,255,.06);color:var(--txt,#e6e9ef);font-weight:650;font-size:12.5px;padding:6px 9px;border-radius:11px;cursor:pointer;white-space:nowrap;font-family:inherit}
+.vbtn[aria-expanded=true]{background:color-mix(in srgb,var(--acc,#60a5fa) 24%,transparent)}
+.vpan{position:absolute;right:0;top:calc(100% + 6px);z-index:40;min-width:240px;max-width:86vw;background:var(--card2,#1c1f26);border:1px solid rgba(255,255,255,.12);border-radius:14px;padding:6px;box-shadow:0 12px 30px rgba(0,0,0,.5);text-align:left}
+.vpan .vrow{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:9px 8px;font-size:13.5px;border-radius:9px;color:var(--txt,#e6e9ef)}
+.vpan .vrow+.vrow{border-top:1px solid rgba(255,255,255,.06)}.vpan .vrow.tg{cursor:pointer}.vpan .vrow small{display:block;color:var(--mut,#8b919c);font-size:11.5px}
+.vsw{width:36px;height:21px;border-radius:11px;background:rgba(255,255,255,.16);position:relative;flex:none;display:inline-block}.vsw::after{content:'';position:absolute;top:2px;left:2px;width:17px;height:17px;border-radius:50%;background:#fff;transition:left .15s}
+.vsw.on{background:var(--acc,#60a5fa)}.vsw.on::after{left:17px}
+.vpan .vopt{display:block;width:100%;text-align:left;border:0;background:none;color:var(--txt,#e6e9ef);padding:9px 10px;border-radius:9px;font-size:13.5px;cursor:pointer;font-family:inherit}.vpan .vopt.on{background:color-mix(in srgb,var(--acc,#60a5fa) 22%,transparent);font-weight:700}`;
+  document.head.appendChild(css);
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
+  const FINE = () => matchMedia('(pointer:fine)').matches;
+  // Text auf der Zeitleiste unter dem Chart – überall gleich und kurz
+  window.STRIPTXT = () => FINE() ? '◂ ziehen = verschieben · Mausrad = zoomen ▸' : '◂ ziehen = verschieben · zwei Finger = zoomen ▸';
+  // Leiste über dem Chart: links Zeitraum, rechts Intervall und Ansicht
+  window.cbarHtml = (left, right, stk) => `<div class="cbar${stk ? ' stk' : ''}">${left || ''}<span class="cbr">${right || ''}</span></div>`;
+  // Klappfenster („Ansicht ▾“, „Tag ▾“) – bleibt offen, wenn darin umgeschaltet wird
+  window.vwBtn = (key, label, inner) => { const o = window.__VWO === key; return `<span class="vwrap"><button class="vbtn" data-vw="${key}" aria-expanded="${o}">${label} ▾</button><div class="vpan"${o ? '' : ' hidden'}>${inner}</div></span>`; };
+  window.vwTog = (attr, on, label, sub) => `<div class="vrow tg" ${attr}><span>${label}${sub ? `<small>${sub}</small>` : ''}</span><i class="vsw${on ? ' on' : ''}"></i></div>`;
+  window.vwRow = (label, html) => `<div class="vrow"><span>${label}</span>${html}</div>`;
+  document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('[data-vw]');
+    if (b) { const p = b.parentNode.querySelector('.vpan'), op = p.hidden; document.querySelectorAll('.vpan').forEach(x => x.hidden = true); document.querySelectorAll('[data-vw]').forEach(x => x.setAttribute('aria-expanded', 'false')); p.hidden = !op; b.setAttribute('aria-expanded', String(op)); window.__VWO = op ? b.dataset.vw : null; return; }
+    if (!(e.target.closest && e.target.closest('.vpan'))) { document.querySelectorAll('.vpan').forEach(x => x.hidden = true); document.querySelectorAll('[data-vw]').forEach(x => x.setAttribute('aria-expanded', 'false')); window.__VWO = null; } }, true);
+  // Infozeile und Messen. S = [{nm, col, d: [[Tag, Wert], …]}], die erste Linie ist die Hauptlinie
+  window.gMeasure = function(el, ch, o){ if (!el || !ch || !o || !o.S) return null; const S = o.S.filter(x => x && x.d && x.d.length), M = S[0]; if (!M) return null;
+    el.style.position = 'relative'; el.style.touchAction = 'pan-y';
+    let inf = el.previousElementSibling; if (!inf || !inf.classList.contains('cinf')) { inf = document.createElement('div'); inf.className = 'cinf'; el.before(inf); }
+    el.querySelectorAll(':scope > .mk, :scope > .gband').forEach(x => x.remove());
+    const mk = document.createElement('div'); mk.className = 'mk'; const band = document.createElement('div'); band.className = 'gband'; el.append(mk, band);
+    const ts = ch.timeScale(), nf = (v, d) => v.toLocaleString('de-DE', {maximumFractionDigits: d}), cs = getComputedStyle(document.documentElement), UP = cs.getPropertyValue('--up').trim() || '#22c55e', DN = cs.getPropertyValue('--dn').trim() || '#ef4444';
+    const fv = o.fv || (v => o.pct ? nf(v, 1) + ' %' : nf(v, Math.abs(v) >= 1000 ? 0 : 2) + ' €');
+    const at = (d, q) => { if (!d.length || q < d[0][0]) return null; let lo = 0, hi = d.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (d[m][0] <= q) lo = m; else hi = m - 1; } return d[lo]; };
+    const dayX = x => { const t = ts.coordinateToTime(x); if (t == null) return null; return Math.round((typeof t === 'number' ? t : Date.UTC(t.year, t.month - 1, t.day) / 1000) / 86400); };
+    const pick = x => { const d = dayX(x); return d == null ? null : (at(M.d, d) || M.d[0]); };
+    const ds = d => new Date(d * 864e5).toLocaleDateString('de-DE', {day: '2-digit', month: '2-digit', year: 'numeric'});
+    const HINT = FINE() ? 'Klicken: Wert · ziehen: messen' : '1 Finger Wert · 2 Finger messen';
+    const chip = (s, h) => `<span><i style="background:${s.col}"></i>${s.nm ? esc(s.nm) + ' ' : ''}${h}</span>`, hideV = o.priv && !o.pct;
+    const chg = (a, b) => { if (o.pct) { const d = b - a; return `<b class="${d >= 0 ? 'up' : 'dn'}">${d >= 0 ? '+' : '−'}${nf(Math.abs(d), 1)} %-Pkt.</b>`; } const p = a ? (b / a - 1) * 100 : 0;
+      return `<b class="${p >= 0 ? 'up' : 'dn'}">${p >= 0 ? '+' : '−'}${nf(Math.abs(p), 1)} %</b>${hideV ? '' : ` <small>${b - a >= 0 ? '+' : '−'}${fv(Math.abs(b - a))}</small>`}`; };
+    const draw = qs => { const W = el.clientWidth - ((ch.priceScale('right').width && ch.priceScale('right').width()) || 0), H = el.clientHeight - ((ts.height && ts.height()) || 26), MC = M.col;
+      mk.innerHTML = qs.map(q => { const x = ts.timeToCoordinate(q[0] * 86400), y = o.main ? o.main.priceToCoordinate(q[1]) : null; if (x == null) return '';
+        return `<i class="mkv" style="left:${x}px;height:${H}px"></i>` + (y == null ? '' : `<i class="mkh" style="left:${x}px;top:${y}px;width:${Math.max(0, W - x)}px;border-color:${MC}"></i><i class="mkd" style="left:${x}px;top:${y}px;background:${MC}"></i>`); }).join(''); };
+    let state = 0, cur = null;
+    const idle = () => { state = 0; cur = null; const l = M.d[M.d.length - 1]; inf.innerHTML = `<div class="cih"><span>${hideV ? '' : `<b>${fv(l[1])}</b> `}<small>${ds(l[0])}</small></span><small>${HINT}</small></div><div class="cis"></div>`; mk.innerHTML = ''; band.style.display = 'none'; };
+    const one = a => { if (!a) return; state = 1; cur = a[0]; inf.innerHTML = `<div class="cih"><b>${ds(a[0])}</b><small>${HINT}</small></div><div class="cis">${S.map(s => { const v = at(s.d, a[0]); return v ? chip(s, hideV ? '' : `<b>${fv(v[1])}</b>`) : ''; }).join('')}</div>`; draw([a]); band.style.display = 'none'; };
+    const two = (a, b) => { if (!a || !b || a[0] === b[0]) return; if (a[0] > b[0]) [a, b] = [b, a]; state = 2;
+      inf.innerHTML = `<div class="cih"><b>${ds(a[0])} → ${ds(b[0])}</b><small>${b[0] - a[0]} Tage</small></div><div class="cis">${S.map(s => { const va = at(s.d, a[0]), vb = at(s.d, b[0]); return va && vb ? chip(s, chg(va[1], vb[1])) : ''; }).join('')}</div>`; draw([a, b]);
+      const x1 = ts.timeToCoordinate(a[0] * 86400), x2 = ts.timeToCoordinate(b[0] * 86400), up = b[1] >= a[1]; if (x1 != null && x2 != null) { band.style.left = Math.min(x1, x2) + 'px'; band.style.width = Math.abs(x2 - x1) + 'px'; band.style.background = `color-mix(in srgb,${up ? UP : DN} 12%,transparent)`; band.style.display = 'block'; } };
+    const rx = cx => cx - el.getBoundingClientRect().left; let tw = false, tap = null, scrub = null;
+    el.addEventListener('touchstart', e => { if (e.target.closest('.pstrip')) return; if (e.touches.length >= 2) { tw = true; tap = null; scrub = null; two(pick(rx(e.touches[0].clientX)), pick(rx(e.touches[1].clientX))); e.preventDefault(); }
+      else { tap = {x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now()}; scrub = null; } }, {passive: false});
+    el.addEventListener('touchmove', e => { if (tw && e.touches.length >= 2) { two(pick(rx(e.touches[0].clientX)), pick(rx(e.touches[1].clientX))); e.preventDefault(); return; }
+      if (tap && e.touches.length === 1) { const dx = e.touches[0].clientX - tap.x, dy = e.touches[0].clientY - tap.y; if (scrub == null && Math.hypot(dx, dy) > 6) scrub = Math.abs(dx) >= Math.abs(dy);   // waagerecht = Wert mitziehen, senkrecht = Seite scrollen
+        if (scrub) { one(pick(rx(e.touches[0].clientX))); e.preventDefault(); } } }, {passive: false});
+    el.addEventListener('touchend', e => { if (tw) { if (!e.touches.length) tw = false; return; } if (scrub) { scrub = null; tap = null; return; }
+      if (tap && Date.now() - tap.t < 400 && e.changedTouches[0]) { const a = pick(rx(e.changedTouches[0].clientX)); if (a && state === 1 && cur === a[0]) idle(); else one(a); } tap = null; });
+    let md = null, mv = false; el.addEventListener('mousedown', e => { if (e.target.closest('.pstrip') || e.button) return; md = e.clientX; mv = false; e.preventDefault(); });
+    el.addEventListener('mousemove', e => { if (md != null) { if (Math.abs(e.clientX - md) > 6) { mv = true; two(pick(rx(md)), pick(rx(e.clientX))); } } else if (state !== 2) one(pick(rx(e.clientX))); });
+    addEventListener('mouseup', e => { if (md == null) return; const x = md; md = null; if (!mv) { const a = pick(rx(x)); if (state === 2) one(a); else one(a); } });
+    el.addEventListener('mouseleave', () => { if (md == null && state === 1) idle(); });
+    try { ts.subscribeVisibleLogicalRangeChange(() => { if (state === 0) return; mk.innerHTML = ''; band.style.display = 'none'; }); } catch (e) {}
+    idle(); return {idle}; };
+})();
 </script><!--/GLOSS--><style>html.locked body>*:not(#lockov){visibility:hidden!important}
 .dctl{margin:12px 0 0;gap:10px;flex-wrap:wrap}.dfl{display:inline-flex;align-items:center;gap:8px;font-size:13px;font-weight:700;color:var(--mut)}.dfl input{background:var(--card);color:var(--txt);border:1px solid var(--line2);border-radius:10px;padding:7px 10px;font:inherit;font-weight:600;color-scheme:dark}
 .ybars{display:flex;align-items:flex-end;gap:3px;height:66px;margin-top:12px;overflow-x:auto}.yb{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;min-width:18px;flex:1}.yb span{width:70%;border-radius:3px 3px 0 0}.yb span.p{background:var(--up)}.yb span.n{background:var(--dn);opacity:.85}.yb small{font-size:9px;color:var(--mut);margin-top:2px}
@@ -2883,7 +2978,7 @@ function stratListHtml(){ if (!STR) { strLoad().then(() => { if (tab === 'strat'
     <details class="card"><summary>Rangliste: alle Strategien im Detail (${R.length})</summary>${R.map((r, i) => card(r, i, i === 0 ? '<span class="tag">Langfristig vorn</span>' : '')).join('')}</details>
     ${A.length ? `<details class="card"><summary>Archiv: Einzelaktien-Strategien (geschönt, ${A.length})</summary><p class="note">Diese Strategien wählen aus den heute größten Firmen. Firmen, die früher groß waren und abgestürzt sind, fehlen – dadurch sehen sie besser aus, als sie damals gewesen wären. Ein ehrlicher Test mit den damaligen Index-Mitgliedern folgt.</p>${A.map(r => card(r, null, '<span class="tag l">geschönt</span>')).join('')}</details>` : ''}` + ltHtml(); }
 // ---------- Charts
-const HINT = () => DESK ? '◂ Leisten unten und rechts: ziehen = verschieben · Mausrad = zoomen · im Chart klicken = Wert, ziehen = messen ▸' : '◂ ziehen = verschieben · zwei Finger = zoomen · im Chart: ein Finger = Wert, zwei = messen ▸';
+const HINT = () => window.STRIPTXT();
 function clearCharts(){ charts.forEach(c => { try { c.remove(); } catch (e) {} }); charts = []; }
 const eurAx = v => (Math.abs(v) >= 1000 ? Math.round(v).toLocaleString('de-DE') : v.toLocaleString('de-DE', {maximumFractionDigits: 2})) + ' €';
 function chartOpts(){ const cs = getComputedStyle(document.documentElement); return {autoSize: true, layout: {background: {type: 'solid', color: 'transparent'}, textColor: cs.getPropertyValue('--mut').trim(), fontFamily: 'Inter, sans-serif', fontSize: 11},
@@ -2926,32 +3021,9 @@ function attachStrip(st, ch){ if (!st || !ch) return; let g = null; const ts = c
   window.addEventListener('mouseup', () => { md = null; });
   st.addEventListener('wheel', e => { e.preventDefault(); const r = ts.getVisibleLogicalRange(); if (!r) return; const span = r.to - r.from, k = Math.max(10, span * (e.deltaY > 0 ? 1.15 : 0.87)) / span; let a = ts.coordinateToLogical(e.clientX - st.getBoundingClientRect().left); if (a == null || !isFinite(a)) a = (r.from + r.to) / 2; ts.setVisibleLogicalRange({from: a - (a - r.from) * k, to: a + (r.to - a) * k}); }, {passive: false}); }
 // ---------- Messen: ein Finger = Blase mit Kurs und Datum (läuft mit), zwei Finger = Veränderung mit Linien zur Preisskala
-function attachMeasure(el, ch, data, main, UNIT, PRIV, ALL){ if (!data || data.length < 2) return; const mk = document.createElement('div'); mk.className = 'mk'; const MC = (ALL && ALL[0] && ALL[0].col) || ACC();
-  const vAt = (d, q) => { let lo = 0, hi = d.length - 1; if (hi < 0) return null; while (lo < hi) { const m = (lo + hi) >> 1; if (d[m][0] < q) lo = m + 1; else hi = m; } return d[lo] ? d[lo][1] : null; };
-  const drawMk = qs => { const ts = ch.timeScale(), W = el.clientWidth - ((ch.priceScale('right').width && ch.priceScale('right').width()) || 0), H = el.clientHeight - ((ts.height && ts.height()) || 26);
-    mk.innerHTML = qs.map(q => { const x = ts.timeToCoordinate(q[0] * 86400), y = main ? main.priceToCoordinate(q[1]) : null; if (x == null || y == null) return '';
-      return `<i class="mkv" style="left:${x}px;height:${H}px"></i><i class="mkh" style="left:${x}px;top:${y}px;width:${Math.max(0, W - x)}px;border-color:${MC}"></i><i class="mkd" style="left:${x}px;top:${y}px;background:${MC}"></i>`; }).join(''); };
-  const others = (a, b) => (ALL || []).slice(1).filter(x => x.nm && x.d && x.d.length).map(x => { const va = vAt(x.d, a[0]), vb = b ? vAt(x.d, b[0]) : null; if (va == null) return '';
-    return `<br><span class="mko"><i style="background:${x.col}"></i>${esc(x.nm)} ${b ? (vb == null ? '–' : UNIT === '%' ? (vb - va >= 0 ? '+' : '−') + Math.abs(vb - va).toLocaleString('de-DE', {maximumFractionDigits: 1}) + ' %-Pkt.' : pc1((vb / va - 1) * 100)) : (UNIT === '%' ? fmtU(va) : PRIV ? '' : fmt(va) + ' €')}</span>`; }).join(''); const T = data.map(x => x[0]); const fmtU = v => v.toLocaleString('de-DE', {maximumFractionDigits: 1}) + ' %';
-  const box = document.createElement('div'); box.className = 'meas'; const band = document.createElement('div'); band.className = 'mband'; const inf = document.createElement('div'); inf.className = 'chi'; const vl = document.createElement('div'); vl.className = 'vln'; el.append(box, band, inf, vl, mk);
-  const at = x => { const tm = ch.timeScale().coordinateToTime(x); if (tm == null) return null; const d = Math.round(tm / 86400); let lo = 0, hi = T.length - 1; while (lo < hi) { const m = (lo + hi) >> 1; if (T[m] < d) lo = m + 1; else hi = m; } return data[lo]; };
-  const fmt = v => v.toLocaleString('de-DE', {maximumFractionDigits: v >= 1000 ? 0 : 2});
-  let PL = [], tmr = null; const clrPL = () => { if (main) PL.forEach(p => { try { main.removePriceLine(p); } catch (e) {} }); PL = []; };
-  const one = cx => { const r = el.getBoundingClientRect(), a = at(cx - r.left); if (!a) return; clearTimeout(tmr); const x = ch.timeScale().timeToCoordinate(a[0] * 86400);
-    vl.style.display = 'none'; drawMk([a]); box.innerHTML = `${UNIT === '%' ? fmtU(a[1]) : PRIV ? '' : fmt(a[1]) + ' €'}<br><small class="mut" style="font-weight:600">${dstr(a[0])}</small>${others(a)}`; box.style.display = 'block'; band.style.display = 'none'; inf.style.display = 'none'; clrPL(); };
-  const two = (x1, x2) => { const r = el.getBoundingClientRect(); let a = at(x1 - r.left), b = at(x2 - r.left); if (!a || !b) return; if (a[0] > b[0]) [a, b] = [b, a]; clearTimeout(tmr);
-    const p = (b[1] / a[1] - 1) * 100, days = Math.round(b[0] - a[0]), up = p >= 0, c = up ? 'var(--up)' : 'var(--dn)', cc = getComputedStyle(document.documentElement).getPropertyValue(up ? '--up' : '--dn').trim();
-    box.innerHTML = `${UNIT === '%' ? `${fmtU(a[1])} → ${fmtU(b[1])} · <span style="color:${c}">${(b[1] - a[1] >= 0 ? '+' : '−') + fmt(Math.abs(b[1] - a[1]))} %-Pkt.</span>` : `${PRIV ? '' : `${fmt(a[1])} € → ${fmt(b[1])} € · <span style="color:${c}">${(b[1] - a[1] >= 0 ? '+' : '−') + fmt(Math.abs(b[1] - a[1]))} €</span> · `}<span style="color:${c}">${pc1(p)}</span>`} · ${days} Tage<br><small class="mut" style="font-weight:600">${dstr(a[0])} → ${dstr(b[0])}</small>${others(a, b)}`; box.style.display = 'block'; vl.style.display = 'none'; drawMk([a, b]);
-    const l = Math.min(x1, x2) - r.left, w = Math.abs(x2 - x1); band.style.left = l + 'px'; band.style.width = w + 'px'; band.style.display = 'block'; band.style.background = `color-mix(in srgb,${c} 12%,transparent)`; inf.style.display = 'none';
-    if (main) { clrPL(); PL = [a, b].map(q => main.createPriceLine({price: q[1], color: cc, lineWidth: 1, lineStyle: 2, lineVisible: false, axisLabelVisible: true, title: ''})); } };
-  const hide = () => { clearTimeout(tmr); tmr = setTimeout(() => { box.style.display = 'none'; band.style.display = 'none'; vl.style.display = 'none'; inf.style.display = ''; mk.innerHTML = ''; clrPL(); }, 1800); };
-  el.addEventListener('touchstart', e => { e.preventDefault(); if (e.touches.length >= 2) two(e.touches[0].clientX, e.touches[1].clientX); else one(e.touches[0].clientX); }, {passive: false});
-  el.addEventListener('touchmove', e => { e.preventDefault(); if (e.touches.length >= 2) two(e.touches[0].clientX, e.touches[1].clientX); else one(e.touches[0].clientX); }, {passive: false});
-  el.addEventListener('touchend', e => { if (!e.touches.length) hide(); });
-  // v24: PC – Klick = Wert anzeigen, mit gedrückter Maus ziehen = messen; Mausrad im Chart scrollt die Seite (gezoomt wird nur auf den Leisten)
-  let md = null, moved = false; el.addEventListener('mousedown', e => { if (e.target.closest('.pstrip')) return; md = e.clientX; moved = false; e.preventDefault(); }); el.addEventListener('mousemove', e => { if (md != null && Math.abs(e.clientX - md) > 6) { moved = true; two(md, e.clientX); } });
-  window.addEventListener('mouseup', e => { if (md == null) return; const x = md; md = null; if (!moved) one(x); hide(); });
-  ch.subscribeCrosshairMove(p => { if (!p || p.time == null || box.style.display === 'block') { inf.textContent = ''; return; } const d = Math.round(p.time / 86400), v = at(ch.timeScale().timeToCoordinate(p.time)); if (v) inf.textContent = dstr(d) + (UNIT === '%' ? ' · ' + fmtU(v[1]) : PRIV ? '' : ' · ' + fmt(v[1]) + ' €'); }); }
+// v34: Messen und Infozeile kommen aus dem gemeinsamen Baustein (gMeasure) – in allen drei Apps gleich, das Ergebnis steht über dem Chart
+function attachMeasure(el, ch, data, main, UNIT, PRIV, ALL){ if (!data || data.length < 2) return; const S = (ALL && ALL.length ? ALL : [{d: data}]).filter(x => x && x.d && x.d.length && !x.noM).map(x => ({nm: x.nm || '', col: x.col || ACC(), d: x.d.filter(z => z[1] != null && isFinite(z[1]))}));
+  if (!S.length) S.push({nm: '', col: ACC(), d: data}); window.gMeasure(el, ch, {S, main, pct: UNIT === '%', priv: PRIV}); }
 const ACC = () => getComputedStyle(document.documentElement).getPropertyValue('--acc').trim(), GREY = '#9aa1ad', BMCOL = '#eab308';   // v33: Vergleichslinie (All-World/Bitcoin) überall Gold
 // v33: Legende der Einzelansicht – Punkt antippen schaltet die All-World-Linie ein/aus (standardmäßig aus)
 document.addEventListener('click', e => { const b = e.target.closest('[data-vleg]'); if (!b) return; let v = {}; try { v = JSON.parse(store('vleg') || '{}'); } catch (x) {} v[b.dataset.vleg] = v[b.dataset.vleg] === 1 ? 0 : 1; store('vleg', JSON.stringify(v)); reopen(); });
@@ -3079,8 +3151,12 @@ async function openStrat(k){ await strLoad(); const ov = $('ov'), m = STR[k] && 
     <p class="note">Nach Steuern und Gebühren, Bargeld mit EZB-Zins. Keine Anlageberatung.</p></div>`;
   lineChart($('sc'), [{col: ACC(), nm: PS[k], d: cA}].concat(k !== 'allw' ? [{col: GREY, nm: 'All-World', d: bA, w: 1.5}] : []).concat([{col: GREY, nm: 'Tagesgeld', d: curveA('cash'), w: 1, dash: 1}]), {strip: $('scs')}); }
 // ---------- Detail: einzelner Wert
-const VPER = [['m1', '1M', 30], ['m6', '6M', 182], ['1', '1J', 365], ['3', '3J', 1095], ['5', '5J', 1826], ['max', 'Max', 99999]];
-let vper = store('vper') || '1', vmode = store('vmode') || 'line', VAL = null;
+const VPER = [['w1', '1W', 7], ['m1', '1M', 30], ['m6', '6M', 182], ['1', '1J', 365], ['5', '5J', 1826], ['max', 'Max', 99999]];
+let vper = store('vper') || '1', vmode = store('vmode') || 'line', VAL = null; if (!VPER.some(x => x[0] === vper)) vper = '1';
+// v34: Intervall – Abstand der Punkte bzw. Länge einer Kerze; „auto“ passt sich dem Zeitraum an (bis 1 Jahr Tag, darüber Woche)
+const VINTS = [['auto', 'Automatisch'], ['d', 'Tag'], ['w', 'Woche'], ['m', 'Monat']], VINT = () => store('vint') || 'auto', VINTL = {d: 'Tag', w: 'Woche', m: 'Monat'};
+const vintEff = days => { const v = VINT(); return v !== 'auto' ? v : days <= 400 ? 'd' : 'w'; };
+document.addEventListener('click', e => { const b = e.target.closest('[data-vint]'); if (!b) return; store('vint', b.dataset.vint); window.__VWO = null; reopen(); });
 function fundHtml(r){ const f = r.f; if (!f) return `<div class="card note">Für diesen Wert gibt es keine kostenlosen Bewertungszahlen${r.art === 'A' ? ' (z. B. ADRs, deren Gewinne in anderer Währung berichtet werden)' : ''}.</div>`;
   const pos = f.pct == null ? null : Math.max(0, Math.min(100, f.pct)), zone = f.lo && r.p <= f.lo, dear = f.hi && r.p >= f.hi, dist = f.lo ? (f.lo / r.p - 1) * 100 : null, cur = f.cur || '';
   const ok = v => v == null ? '<span class="mut">unbekannt</span>' : v ? '<b class="up">✓</b>' : '<b class="dn">✗</b>', big = v => v == null ? '–' : Math.abs(v) >= 1e9 ? (v / 1e9).toLocaleString('de-DE', {maximumFractionDigits: 1}) + ' Mrd.' : Math.abs(v) >= 1e6 ? (v / 1e6).toLocaleString('de-DE', {maximumFractionDigits: 0}) + ' Mio.' : v.toLocaleString('de-DE');
@@ -3159,32 +3235,43 @@ async function openVal(id){ const r = D.rows.find(x => x.id === id); if (!r) ret
   if (!VAL || VAL.id !== id) { ov.innerHTML = `<div class="otop"><button class="ibtn" data-close="1">‹</button><div class="t"><b>${esc(r.n)}</b><small>lädt …</small></div></div>`; const d = await (await fetch('data/' + id + '.json?v=' + encodeURIComponent(D.updated))).json(); await bmLoad(); VAL = Object.assign({id}, d); }
   clearCharts(); const t = VAL.t, c = VAL.c, n = t.length, days = VPER.find(x => x[0] === vper)[2], i0 = Math.max(0, t.findIndex(x => x >= t[n - 1] - days)), ch = (c[n - 1] / c[i0] - 1) * 100;
   const bm = new Map(BM.t.map((x, i) => [x, BM.c[i]])); let last = null; const ba = t.map(x => { if (bm.has(x)) last = bm.get(x); return last; }), bok = ba[i0] > 0, bch = bok ? (ba[n - 1] / ba[i0] - 1) * 100 : null;
-  const ar = r.arch && r.arch[{m1: '1', m6: '1'}[vper] || vper], hasC = VAL.o && VAL.h && VAL.l, cand = hasC && vmode === 'candle', Z = (VAL.z || []);
+  const ar = r.arch && r.arch[{w1: '1', m1: '1', m6: '1'}[vper] || vper], hasC = VAL.o && VAL.h && VAL.l, cand = hasC && vmode === 'candle', Z = (VAL.z || []);
+  const VLG0 = (() => { try { return JSON.parse(store('vleg') || '{}'); } catch (e) { return {}; } })(), ie = vintEff(days);
+  // v34: feste Leiste oben – links Zeitraum, rechts Intervall und Ansicht (alle Schalter untereinander, nichts zum Hin- und Herschieben)
+  const vbarHtml = () => cbarHtml(`<span class="seg">${VPER.map(([k, l]) => `<button class="${vper === k ? 'on' : ''}" data-vper="${k}">${l}</button>`).join('')}</span>`,
+    vwBtn('vint', VINT() === 'auto' ? VINTL[ie] : VINTL[VINT()], VINTS.map(([k, l]) => `<button class="vopt${VINT() === k ? ' on' : ''}" data-vint="${k}">${k === 'auto' ? `Automatisch <small class="mut">(jetzt ${VINTL[ie]})</small>` : l}</button>`).join('') + '<p class="note" style="margin:6px 8px">Abstand der Punkte bzw. Länge einer Kerze. Stundenkurse folgen.</p>')
+    + vwBtn('vview', 'Ansicht', (hasC ? vwRow('Darstellung', `<span class="seg"><button data-vmode="line" class="${cand ? '' : 'on'}">Linie</button><button data-vmode="candle" class="${cand ? 'on' : ''}">Kerzen</button></span>`) : '')
+      + (bok && !cand ? vwTog('data-vleg="bm"', VLG0.bm === 1, 'All-World zum Vergleich', 'wird beim Messen mitgemessen') : '') + vwTog('data-vopt="s"', VOPT().s, 'Vorschläge der Einschätzung') + (Z.length ? vwTog('data-vopt="z"', VOPT().z, 'Kauf- und Verkaufszone') : '')), 1);
   ov.innerHTML = `<div class="otop"><button class="ibtn" data-close="1">‹</button><div class="t"><b>${esc(r.n)}</b><small>${esc(r.sym)}${r.isin ? ' · ' + esc(r.isin) : ''}${r.wkn ? ' · WKN ' + esc(r.wkn) : ''}${r.sec && D.sectn[r.sec] ? ' · ' + esc(D.sectn[r.sec]) : ''}</small></div><button class="star${favs.has(r.id) ? ' on' : ''}" data-fav="${r.id}" style="font-size:24px">★</button></div><div class="wrap">
+    ${vbarHtml()}
     <div class="card"><div class="big">${eur(c[n - 1])}</div><div class="sub"><b class="${cls(ch)}">${pc1(ch)}</b> <span class="mut">${esc(VPER.find(x => x[0] === vper)[1])}</span>${bch != null ? ` · <span class="mut">All-World ${pc1(bch)}</span>` : ''}</div>
-      <div class="chart" id="vc" style="height:260px"></div><div class="tstrip" id="vcs">${HINT()}</div><div class="legend">${cand ? '<span>Kerzen (Tag)</span>' : `<span><i style="background:var(--acc)"></i>${esc(r.n)}</span>${bok ? `<span><button class="vdot${(() => { try { return JSON.parse(store('vleg') || '{}').bm === 1; } catch (e) { return false; } })() ? ' on' : ''}" data-vleg="bm" style="--c:${BMCOL}" aria-label="All-World ein/aus"></button>All-World (gleicher Start)</span>` : ''}`}${Z.length && VOPT().z ? '<span><i style="background:var(--up);opacity:.6"></i>Kaufzone</span><span><i style="background:var(--dn);opacity:.6"></i>Verkaufszone</span><span>▲▼ Eintritte (Ergebnis nach 1 Jahr)</span>' : ''}</div>
-      <div class="chips">${VPER.map(([k, l]) => `<button class="chip${vper === k ? ' on' : ''}" data-vper="${k}">${l}</button>`).join('')}</div>
-      <div class="chips" style="margin-top:6px"><button class="chip sm${VOPT().s ? ' on' : ''}" data-vopt="s">Vorschläge</button>${Z.length ? `<button class="chip sm${VOPT().z ? ' on' : ''}" data-vopt="z">Kauf-/Verkaufszone</button>` : ''}</div>
+      <div class="chart" id="vc" style="height:260px"></div><div class="tstrip" id="vcs">${HINT()}</div><div class="legend">${cand ? `<span>Kerzen (${VINTL[ie]})</span>` : `<span><i style="background:var(--acc)"></i>${esc(r.n)}</span>${bok ? `<span><button class="vdot${(() => { try { return JSON.parse(store('vleg') || '{}').bm === 1; } catch (e) { return false; } })() ? ' on' : ''}" data-vleg="bm" style="--c:${BMCOL}" aria-label="All-World ein/aus"></button>All-World (gleicher Start)</span>` : ''}`}${Z.length && VOPT().z ? '<span><i style="background:var(--up);opacity:.6"></i>Kaufzone</span><span><i style="background:var(--dn);opacity:.6"></i>Verkaufszone</span><span>▲▼ Eintritte (Ergebnis nach 1 Jahr)</span>' : ''}</div>
       <p class="note" style="margin:6px 0 0"><span style="color:#15803d">▲ Kauf</span> / <span style="color:#b91c1c">▼ Verkauf</span> = was du gemacht hast${VOPT().s ? ' · <span style="color:#86efac">▲ Kaufen?</span> / <span style="color:#fca5a5">▼ Verkaufen?</span> = Vorschlag der Einschätzung – antippen zum Bestätigen' : ''}.</p>
       ${VOPT().s && (VAL.ev || []).length ? `<div class="chips" style="margin-top:6px">${(VAL.ev || []).slice(-4).reverse().map((e, k) => `<button class="chip" data-sug="${(VAL.ev || []).length - 1 - k}" style="font-size:12px;padding:5px 10px;color:${e[1] === 'b' ? '#86efac' : '#fca5a5'}">${e[1] === 'b' ? 'Kaufen?' : 'Verkaufen?'} ${dstr(e[0])}</button>`).join('')}</div>` : ''}
-      ${hasC ? `<div class="ctl" style="margin-top:6px"><span class="seg"><button data-vmode="line" class="${cand ? '' : 'on'}">Linie</button><button data-vmode="candle" class="${cand ? 'on' : ''}">Kerzen</button></span><small class="mut">${DESK ? 'Klicken und ziehen: messen' : 'Zwei Finger: messen'}</small></div>` : ''}</div>
+</div>
     ${sigHtml(r)}${posHtml(r)}
     ${r.art === 'A' ? fundHtml(r) : ''}
     <div class="card note">${r.art === 'E' ? 'ETF – bei Scalable Capital und Trade Republic in der Regel auch als Sparplan. ' : r.art === 'G' ? 'ETC (Rohstoff) – läuft über Terminkontrakte bzw. hinterlegtes Metall; kann vom reinen Rohstoffpreis abweichen. ' : ''}Kurse in Euro, dividendenbereinigt. Ob der Wert bei deinem Broker handelbar ist, bitte dort prüfen.</div>
-    ${ar ? `<details class="card"><summary>Archiv: einfache Regeln für diesen Wert (${esc(VPER.find(x => x[0] === ({m1: '1', m6: '1'}[vper] || vper))[1])}, gegen All-World)</summary><div class="tw"><table><tr><th>Regel</th><th class="v">aus 10.000 €</th><th class="v">gegen All-World</th></tr>${Object.entries(ar.st).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<tr><td>${esc(D.strats[k])}</td><td class="v">${eur(v * 10000)}</td><td class="v ${cls(ar.b ? (v / ar.b - 1) * 100 : null)}">${ar.b ? pc((v / ar.b - 1) * 100) : '–'}</td></tr>`).join('')}</table></div><p class="note">Diese Regeln für einzelne Werte sind in den Tests durchgefallen und bleiben nur zum Nachschauen. Start ${dstr(ar.s)}, nach Steuern.</p></details>` : ''}</div>`;
-  try { const W = ov.querySelector('.wrap'); if (W && window.deskGroup) { W.classList.add('vwide'); deskGroup(W); } } catch (e) {}   // v28: Aktienansicht am PC über die ganze Breite, Abschnitte in zwei Spalten
+    ${ar ? `<details class="card"><summary>Archiv: einfache Regeln für diesen Wert (${esc(VPER.find(x => x[0] === ({w1: '1', m1: '1', m6: '1'}[vper] || vper))[1])}, gegen All-World)</summary><div class="tw"><table><tr><th>Regel</th><th class="v">aus 10.000 €</th><th class="v">gegen All-World</th></tr>${Object.entries(ar.st).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<tr><td>${esc(D.strats[k])}</td><td class="v">${eur(v * 10000)}</td><td class="v ${cls(ar.b ? (v / ar.b - 1) * 100 : null)}">${ar.b ? pc((v / ar.b - 1) * 100) : '–'}</td></tr>`).join('')}</table></div><p class="note">Diese Regeln für einzelne Werte sind in den Tests durchgefallen und bleiben nur zum Nachschauen. Start ${dstr(ar.s)}, nach Steuern.</p></details>` : ''}</div>`;
+  try { const W = ov.querySelector('.wrap'); if (W && window.deskGroup) { W.classList.add('vwide'); deskGroup(W); } } catch (e) {}
+  try { const cb = ov.querySelector('.cbar.stk'), ot = ov.querySelector('.otop'); if (cb && ot) cb.style.top = ot.offsetHeight + 'px'; } catch (e) {}   // v28: Aktienansicht am PC über die ganze Breite, Abschnitte in zwei Spalten
   const F = j => real ? cpiAt(t[i0]) / cpiAt(t[j]) : 1, el = $('vc'), L = window.LightweightCharts;
   // v33: der Zeitraum-Knopf legt nur den Startausschnitt fest – die ganze Historie ist geladen und lässt sich auf der Zeitleiste zurückschieben
-  const main = t.map((x, k) => [x, c[k] * F(k)]), VLG = (() => { try { return JSON.parse(store('vleg') || '{}'); } catch (e) { return {}; } })(), showBM = bok && VLG.bm === 1;
+  // v34: Intervall – je Woche bzw. Monat bleibt der letzte Kurs stehen
+  const pk = d => ie === 'w' ? Math.floor((d + 3) / 7) : ie === 'm' ? (() => { const x = new Date(d * 864e5); return x.getUTCFullYear() * 12 + x.getUTCMonth(); })() : d;
+  const KI = []; for (let k = 0; k < n; k++) { if (k === n - 1 || pk(t[k + 1]) !== pk(t[k])) KI.push(k); }
+  const snapK = tm => { let b = KI.length ? t[KI[0]] * 86400 : tm; for (const k of KI) { if (t[k] * 86400 <= tm) b = t[k] * 86400; else { if (b < tm && t[k] * 86400 - tm < tm - b) b = t[k] * 86400; break; } } return b; };
+  const main = KI.map(k => [t[k], c[k] * F(k)]), VLG = (() => { try { return JSON.parse(store('vleg') || '{}'); } catch (e) { return {}; } })(), showBM = bok && VLG.bm === 1;
   const vfit = chh => { try { chh.timeScale().setVisibleRange({from: t[i0] * 86400, to: t[n - 1] * 86400}); } catch (e) {} };
-  if (!cand) { const chh = lineChart(el, [{col: ACC(), d: main}].concat(showBM ? [{col: BMCOL, w: 1.5, d: t.map((x, k) => [x, ba[k] > 0 ? ba[k] / ba[i0] * c[i0] * F(k) : null]).filter(z => z[1] != null)}] : []), {pre: zoneSeries, strip: $('vcs')}); if (chh && chh._main) chh._main.setMarkers(evMarks()); vfit(chh); myTip(el, chh); sugClick(chh); }
+  if (!cand) { const chh = lineChart(el, [{col: ACC(), nm: r.n, d: main}].concat(showBM ? [{col: BMCOL, nm: 'All-World', w: 1.5, d: KI.map(k => [t[k], ba[k] > 0 ? ba[k] / ba[i0] * c[i0] * F(k) : null]).filter(z => z[1] != null)}] : []), {pre: zoneSeries, strip: $('vcs')});
+    if (chh && chh._main) { const MM = evMarks(); chh._main.setMarkers(ie === 'd' ? MM : MM.map(m => Object.assign(m, {time: snapK(m.time)})).sort((a, b) => a.time - b.time)); } vfit(chh); myTip(el, chh); sugClick(chh); }
   else if (L && el) { const cs = getComputedStyle(document.documentElement), up = cs.getPropertyValue('--up').trim(), dn = cs.getPropertyValue('--dn').trim();
     const chh = L.createChart(el, chartOpts());
     zoneSeries(chh);
     const cs2 = chh.addCandlestickSeries({upColor: up, downColor: dn, borderUpColor: up, borderDownColor: dn, wickUpColor: up, wickDownColor: dn, priceLineVisible: false});
     let rows = []; for (let j = 0; j < n; j++) { const f = F(j); rows.push({time: t[j] * 86400, open: VAL.o[j] * f, high: VAL.h[j] * f, low: VAL.l[j] * f, close: c[j] * f}); }
-    if (n - i0 > 700) { const wk = []; let cur = null; for (const x of rows) { const w = Math.floor((x.time / 86400 + 3) / 7); if (!cur || cur.w !== w) { if (cur) wk.push(cur.k); cur = {w, k: Object.assign({}, x)}; } else { cur.k.high = Math.max(cur.k.high, x.high); cur.k.low = Math.min(cur.k.low, x.low); cur.k.close = x.close; } } if (cur) wk.push(cur.k); rows = wk; }
-    cs2.setData(rows); cs2.setMarkers(evMarks().map(m => { let tt = rows[0].time; for (const x of rows) { if (x.time <= m.time) tt = x.time; else break; } return Object.assign(m, {time: tt}); })); chh.timeScale().fitContent(); vfit(chh); charts.push(chh); chh._main = cs2; attachPStrip(el, chh, [{_s: cs2}]); attachMeasure(el, chh, main, cs2); attachStrip($('vcs'), chh); sugClick(chh); myTip(el, chh); }
+    if (ie !== 'd') { const wk = []; let cur = null; for (const x of rows) { const w = pk(x.time / 86400); if (!cur || cur.w !== w) { if (cur) wk.push(cur.k); cur = {w, k: Object.assign({}, x)}; } else { cur.k.high = Math.max(cur.k.high, x.high); cur.k.low = Math.min(cur.k.low, x.low); cur.k.close = x.close; } } if (cur) wk.push(cur.k); rows = wk; }
+    cs2.setData(rows); cs2.setMarkers(evMarks().map(m => { let tt = rows[0].time; for (const x of rows) { if (x.time <= m.time) tt = x.time; else break; } return Object.assign(m, {time: tt}); })); chh.timeScale().fitContent(); vfit(chh); charts.push(chh); chh._main = cs2; attachPStrip(el, chh, [{_s: cs2}]); attachMeasure(el, chh, main, cs2, '', false, [{nm: r.n, col: ACC(), d: main}]); attachStrip($('vcs'), chh); sugClick(chh); myTip(el, chh); }
   function evMarks(){ const cs = getComputedStyle(document.documentElement), up = cs.getPropertyValue('--up').trim(), dn = cs.getPropertyValue('--dn').trim();
     const snap = d => { let lo = 0, hi = n - 1; if (d <= t[0]) return t[0]; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (t[m] <= d) lo = m; else hi = m - 1; } return t[lo]; };
     const M = (VOPT().s ? (VAL.ev || []) : []).filter(e => e[0] >= t[0]).map(([d, k, p, r1]) => ({time: snap(d) * 86400, position: k === 'b' ? 'belowBar' : 'aboveBar', shape: k === 'b' ? 'arrowUp' : 'arrowDown', color: k === 'b' ? '#86efac' : '#fca5a5', text: (k === 'b' ? 'Kaufen?' : 'Verkaufen?') + (r1 == null ? '' : ' ' + pc1(r1))}));
@@ -3197,7 +3284,7 @@ async function openVal(id){ const r = D.rows.find(x => x.id === id); if (!r) ret
       M.push({time: tm, position: 'inBar', shape: 'circle', color: col, size: 1.2});
       M.push({time: tm, position: c.b ? 'belowBar' : 'aboveBar', shape: c.b ? 'arrowUp' : 'arrowDown', color: col, size: 2, text: (c.L.length > 1 ? c.L.length + ' ' : '') + (c.b ? 'K' : 'V')}); });
     return M.sort((a, b) => a.time - b.time); }
-  function sugClick(chh){ if (!chh) return; chh.subscribeClick(p => { if (!p || p.time == null) return; const d = Math.round(p.time / 86400), wk = cand && (n - i0) > 700 ? 8 : 4;
+  function sugClick(chh){ if (!chh) return; chh.subscribeClick(p => { if (!p || p.time == null) return; const d = Math.round(p.time / 86400), wk = ie === 'm' ? 20 : ie === 'w' ? 8 : 4;
       const ev = (VAL.ev || []).filter(e => Math.abs(e[0] - d) <= wk).sort((a, b) => Math.abs(a[0] - d) - Math.abs(b[0] - d))[0]; if (ev) sugDialog(r, ev); }); }
   function zoneSeries(chh){ if (!Z.length || !VOPT().z) return; const cs = getComputedStyle(document.documentElement), up = cs.getPropertyValue('--up').trim(), dn = cs.getPropertyValue('--dn').trim(), fz = d => real ? cpiAt(t[i0]) / cpiAt(Math.min(d, t[n - 1])) : 1;
     const a = chh.addAreaSeries({lineColor: up + '99', topColor: up + '40', bottomColor: up + '08', lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false, autoscaleInfoProvider: () => null});
@@ -3299,8 +3386,8 @@ function depotHtml(){ const ids = Object.keys(POSA).filter(k => POSA[k] && POSA[
   return `<h2>Depot</h2><div class="card">${head('Gesamtdepotwert', V, GT, C, 'big')}
       ${RT ? `<p class="note" style="margin:4px 0 0">Gewinn inkl. ${eurP(RT)} realisiert aus Verkäufen.</p>` : ''}
       ${multi ? `<div class="dleg" style="margin-top:8px">${order.map(p => `<span><button class="vdot${VIS['p:' + p] !== 0 ? ' on' : ''}" data-advis="p:${esc(p)}" style="--c:${apvCol(p)}"></button>${esc(p)}</span>`).join('')}</div>` : ''}
-      <div class="ctl" style="margin-top:10px"><span style="display:flex;gap:6px;flex-wrap:wrap"><span class="seg" id="dpseg">${DPERS.map(([k, l]) => `<button data-dper="${k}" class="${DPER() === k ? 'on' : ''}">${l}</button>`).join('')}</span>${DPER() === 'max' ? '' : '<small class="mut" style="align-self:center;font-size:12px">Unter dem Chart wischen = Zeitraum verschieben</small>'}<span class="seg" id="dmseg"><button data-dm="eur" class="${DM() === 'eur' ? 'on' : ''}">€</button><button data-dm="pct" class="${DM() === 'pct' ? 'on' : ''}">%</button></span></span><small class="mut">${DM() === 'pct' ? 'Gewinn in % des eingesetzten Geldes' : 'Wert in Euro'}</small></div>
-      <div class="chart" id="dc" style="height:240px;margin-top:6px"></div><div id="dcs"></div><div class="dleg" id="dleg"><span class="mut">Verlauf wird berechnet …</span></div><div id="dsum"></div>
+      ${cbarHtml(`<span class="seg" id="dpseg">${DPERS.map(([k, l]) => `<button data-dper="${k}" class="${DPER() === k ? 'on' : ''}">${l}</button>`).join('')}</span>`, `<span class="seg" id="dmseg"><button data-dm="eur" class="${DM() === 'eur' ? 'on' : ''}">€</button><button data-dm="pct" class="${DM() === 'pct' ? 'on' : ''}">%</button></span>`)}
+      <div class="chart" id="dc" style="height:240px"></div><div class="tstrip" id="dcs">${HINT()}</div><div class="dleg" id="dleg"><span class="mut">Verlauf wird berechnet …</span></div><div id="dsum"></div>
       ${undated ? `<p class="note">${undated} Kauf/Käufe ohne Datum fehlen im Verlauf – Datum beim Wert nachtragen.</p>` : ''}
       ${oldImp ? `<p class="note">Deine Scalable-Käufe sind noch ohne Verkäufe gespeichert. Für einen genauen Verlauf: unter „Mehr → Meine Daten“ auf „Einlesen zurücksetzen“ tippen und die Datei noch einmal einlesen.</p>` : ''}</div>
     <input class="search" id="dq" type="search" placeholder="In deinem Depot suchen: Name, ISIN oder Kürzel" autocomplete="off" style="margin:14px 0 0">
@@ -3322,7 +3409,7 @@ const pxCache = {};
 async function pxOf(id){ if (pxCache[id]) return pxCache[id]; try { const j = await (await fetch('data/' + id + '.json')).json(); pxCache[id] = j; return j; } catch (e) { return null; } }
 function ffill(j, start, N){ const o = new Float64Array(N).fill(NaN); if (!j) return o; let k = 0, last = NaN; for (let d = 0; d < N; d++) { while (k < j.t.length && j.t[k] <= start + d) { const v = j.c[k]; if (v != null && isFinite(v) && v > 0) last = v; k++; }   /* v29: Lücken/Nullen im Kursverlauf überspringen */ o[d] = last; } return o; }
 // v31: Zeitraum für den Depot-Chart (wie bei den anderen Charts)
-const DPERS = [['1m', '1M', 31], ['6m', '6M', 183], ['1j', '1J', 366], ['5j', '5J', 1827], ['max', 'Max', 0]], DPER = () => store('dper') || 'max';
+const DPERS = [['1w', '1W', 8], ['1m', '1M', 31], ['6m', '6M', 183], ['1j', '1J', 366], ['5j', '5J', 1827], ['max', 'Max', 0]], DPER = () => store('dper') || 'max';
 function dperApply(ch){ if (!ch) return; const p = DPERS.find(x => x[0] === DPER()); if (!p || !p[2]) return; const end = Math.floor(Date.now() / 864e5); try { ch.timeScale().setVisibleRange({from: (end - p[2]) * 86400, to: end * 86400}); } catch (e) {} }
 document.addEventListener('click', e => { const b = e.target.closest('[data-dper]'); if (!b) return; store('dper', b.dataset.dper); render(); });
 async function depotChart(){ const el = $('dc'); if (!el) return; const {ev} = depotEvents(), ids = Object.keys(ev).filter(id => ev[id].length); if (!ids.length) { $('dleg').innerHTML = '<span class="mut">Für den Verlauf brauchen die Käufe ein Datum.</span>'; return; }
