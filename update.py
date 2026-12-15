@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 36 – 15.12.2026 14:50
-APP_VERSION = "36 (15.12.2026 14:50)"
+# Aktien-Dashboard – Version 37 – 15.12.2026 16:05
+APP_VERSION = "37 (15.12.2026 16:05)"
 import os, sys, json, time, math, re, datetime as dt
 import numpy as np
 import pandas as pd
@@ -60,7 +60,7 @@ UNIVERSE = [
  ("Fresenius", "DE0005785604", "578560", "FRE.DE", "A", 1, "eu"), ("Airbus", "NL0000235190", "938914", "AIR.DE", "A", 1, "eu"),
  ("ASML", "NL0010273215", "A1J4U4", "ASML.AS", "A", 1, "eu"), ("Novo Nordisk B", "DK0062498333", "A3EU6F", "NOVO-B.CO", "A", 1, "eu"),
  ("LVMH", "FR0000121014", "853292", "MC.PA", "A", 1, "eu"), ("Nestlé", "CH0038863350", "A0Q4DC", "NESN.SW", "A", 1, "eu"),
- ("Roche GS", "CH0012032048", "855167", "ROG.SW|ISIN:CH0012032048|RO.SW|RHHBY", "A", 1, "eu"), ("TotalEnergies", "FR0000120271", "850727", "TTE.PA", "A", 1, "eu"),
+ ("Roche GS", "CH0012032048", "855167", "ROG.SW|RHHVF|ISIN:CH0012032048|RO.SW|RHHBY", "A", 1, "eu"), ("TotalEnergies", "FR0000120271", "850727", "TTE.PA", "A", 1, "eu"),
  # ---- Asien und Schwellenländer
  ("iShares Core MSCI EM IMI", "IE00BKM4GZ66", "A111X9", "IS3N.DE", "E", 0.7, "asia"), ("Xtrackers MSCI Japan", "LU0274209740", "DBX0NH", "DBXJ.DE", "E", 0.7, "asia"),
  ("Xtrackers MSCI China", "LU0514695690", "DBX0NJ", "XCS6.DE", "E", 0.7, "asia"), ("Tracker Fund of Hong Kong (Hang Seng)", "HK2800008867", "", "2800.HK", "E", 0.1, "asia"), ("iShares MSCI India", "IE00BZCQB185", "A2DPAM", "QDV5.DE", "E", 0.7, "asia"),
@@ -2095,6 +2095,11 @@ def main():
                         s = s[s.index < bad.index[0]]; susp = "ausgesetzt"
                 if (pd.Timestamp.now(tz=s.index[-1].tz) - s.index[-1]).days > 21:
                     susp = susp or "ausgesetzt"
+                t15 = s.iloc[-12:]   # v37: Kurs bewegt sich seit Wochen gar nicht oder liegt praktisch bei null
+                if len(t15) >= 10 and float(t15.max()) <= float(t15.min()) * 1.0005:
+                    susp = susp or "ausgesetzt"
+                if float(s.iloc[-1]) < 0.002:
+                    susp = susp or "ausgesetzt"
                 if susp:
                     log(f"  {sym}: kein aktueller Kurs (Handel wohl ausgesetzt) – letzter Kurs vom {s.index[-1].strftime('%d.%m.%Y')} gilt")
             except Exception:
@@ -2669,6 +2674,7 @@ P.removeItem=function(k){if(this===LS&&isV(k)){if(!unl)return;r.call(SS,'d:'+k);
 .cinf .cis{display:flex;flex-wrap:wrap;column-gap:12px;margin-top:2px}.cinf .cis span{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}.cinf .cis i{width:8px;height:8px;border-radius:50%;display:inline-block;flex:none}.cinf .cis small{color:var(--mut,#8b919c)}
 .cinf .up{color:var(--up,#22c55e)}.cinf .dn{color:var(--dn,#ef4444)}
 .shotbtn.shotbtn{display:block;width:100%;margin:10px 0 6px;border:1px solid rgba(255,255,255,.12);border-radius:16px;padding:14px;font-weight:750;font-size:15px;color:var(--txt,#e6e9ef);background:rgba(255,255,255,.05);cursor:pointer;font-family:inherit}
+.gml,.gmt{position:absolute;z-index:6;pointer-events:none;font:700 11px/1 Inter,system-ui,sans-serif;color:#fff;padding:3px 5px;border-radius:5px;white-space:nowrap;font-style:normal}.gml{transform:translateY(-50%)}.gmt{transform:translateX(-50%);background:#2a3140}
 a#tv-attr-logo,.tv-lightweight-charts a[href*="tradingview"]{display:none!important}
 .gband{position:absolute;top:0;bottom:26px;z-index:2;pointer-events:none;display:none;border-left:1px dashed #8b919c;border-right:1px dashed #8b919c}
 .cbar{display:flex;align-items:center;gap:6px;padding:6px 0;z-index:8;flex-wrap:nowrap}.cbar .seg.seg,.cbar .pseg.pseg{flex-wrap:nowrap;display:inline-flex}.cbar .seg.seg button,.cbar .pseg.pseg button{padding:5px 7px;font-size:12.5px;min-width:0;white-space:nowrap}
@@ -2721,7 +2727,8 @@ a#tv-attr-logo,.tv-lightweight-charts a[href*="tradingview"]{display:none!import
       return `<b class="${p >= 0 ? 'up' : 'dn'}">${p >= 0 ? '+' : '−'}${nf(Math.abs(p), 1)} %</b>${hideV ? '' : ` <small>${b - a >= 0 ? '+' : '−'}${fv(Math.abs(b - a))}</small>`}`; };
     const draw = qs => { const W = el.clientWidth - ((ch.priceScale('right').width && ch.priceScale('right').width()) || 0), H = el.clientHeight - ((ts.height && ts.height()) || 26), MC = M.col;
       mk.innerHTML = qs.map(q => { const x = ts.timeToCoordinate(q[0] * 86400), y = o.main && q[1] != null ? o.main.priceToCoordinate(q[1]) : null; if (x == null) return '';
-        return `<i class="mkv" style="left:${x}px;height:${H}px"></i>` + (y == null ? '' : `<i class="mkh" style="left:${x}px;top:${y}px;width:${Math.max(0, W - x)}px;border-color:${MC}"></i><i class="mkd" style="left:${x}px;top:${y}px;background:${MC}"></i>`); }).join(''); };
+        return `<i class="mkv" style="left:${x}px;height:${H}px"></i>` + (y == null ? '' : `<i class="mkh" style="left:${x}px;top:${y}px;width:${Math.max(0, W - x)}px;border-color:${MC}"></i><i class="mkd" style="left:${x}px;top:${y}px;background:${MC}"></i>${hideV ? '' : `<b class="gml" style="left:${W + 2}px;top:${y}px;background:${MC}">${fv(q[1])}</b>`}`)
+          + `<b class="gmt" style="left:${x}px;top:${H + 3}px">${ds(q[0])}</b>`; }).join(''); };   // v37: Preis an der Skala und Datum an der Zeitachse – direkt im Chart ablesbar
     let state = 0, cur = null;
     const idle = () => { state = 0; cur = null; const l = M.d[M.d.length - 1]; inf.innerHTML = `<div class="cih"><span>${hideV || o.noIdleVal ? '' : `<b>${fv(l[1])}</b> `}<small>${ds(l[0])}</small></span><small>${HINT}</small></div><div class="cis"></div>`; mk.innerHTML = ''; band.style.display = 'none'; };
     const OH = o.ohlc || null;
@@ -2764,7 +2771,9 @@ html.shotwide *{overflow-x:visible!important}html.shotwide .wrap{max-width:none!
     // v36: breite Tabellen in voller Breite, fremde Logos als Anfangsbuchstaben, Zahlen in Eingabefeldern als Punkte
     let ex = 0; el.querySelectorAll('*').forEach(n => { if (n.scrollWidth > n.clientWidth + 4 && n.getClientRects().length && n.querySelector('table')) { const ox = getComputedStyle(n).overflowX; if (ox === 'auto' || ox === 'scroll') ex = Math.max(ex, n.scrollWidth - n.clientWidth); } });
     const undo = []; el.querySelectorAll('img').forEach(im => { const src = im.currentSrc || im.src || ''; if (!src || src.startsWith('data:') || src.startsWith(location.origin)) return; const r = im.getBoundingClientRect(), sz = Math.max(16, Math.round(r.width || 28));
-      const t = (im.alt || im.title || ((im.closest('tr,li,a,button,.row,.card') || {}).innerText || '')).replace(/[^A-Za-z0-9ÄÖÜäöü]/g, '').slice(0, 1).toUpperCase() || '·';
+      const par = im.parentElement, own = par ? [...par.childNodes].some(c => c !== im && ((c.nodeType === 3 && c.textContent.trim()) || (c.nodeType === 1 && c.tagName !== 'IMG' && c.textContent.trim()))) : false;
+      if (own) { const d0 = im.style.display; im.style.display = 'none'; undo.push(() => { im.style.display = d0; }); return; }   // v37: Buchstaben stehen schon darunter – nur das Bild ausblenden
+      const tx = im.alt || im.title || ((im.closest('tr,li,a,button,.row,.card') || {}).innerText || ''), m = tx.match(/[A-Za-zÄÖÜäöü]/), t = m ? m[0].toUpperCase() : '·';   // v37: erster Buchstabe, nicht die Rangnummer
       const sp = document.createElement('span'); sp.className = 'shotini'; sp.style.width = sp.style.height = sz + 'px'; sp.textContent = t; im.before(sp); const d0 = im.style.display; im.style.display = 'none'; undo.push(() => { sp.remove(); im.style.display = d0; }); });
     el.querySelectorAll('input').forEach(i => { const ty = (i.type || '').toLowerCase(); if (!(ty === 'number' || /decimal|numeric/.test(i.inputMode || '') || (ty === 'text' && /\d{3}/.test(i.value)))) return; if (!i.value) return; const v = i.value; i.type = 'text'; i.value = '••••'; undo.push(() => { i.type = ty; i.value = v; }); });
     if (ex) document.documentElement.classList.add('shotwide');
@@ -2906,7 +2915,7 @@ nav#nav button{font-size:10.5px;padding:3px 4px;flex:1;min-width:0}nav#nav butto
 .atab td{padding:9px 6px;border-bottom:1px solid var(--line);text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.atab td.c-n{text-align:left;white-space:normal}.atab tr[data-id]{cursor:pointer}.atab tr[data-id]:hover td{background:color-mix(in srgb,var(--card2) 60%,transparent)}
 .acn{display:flex;align-items:center;gap:10px}.acn b{display:block;font-size:14px}.acn small{color:var(--mut);font-size:11.5px}.alg{flex:none;width:32px;height:32px;border-radius:10px;display:grid;place-items:center;font-size:12px;font-weight:800;position:relative;overflow:hidden}.alg-i{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#3a404c;padding:3px;box-sizing:border-box}.lgi{width:18px;height:18px;border-radius:5px;object-fit:contain;background:#3a404c;padding:1px;vertical-align:-4px;margin-right:7px;box-sizing:border-box}
 @media (max-width:699px){.atab .c-q,.atab .c-a{display:none}.atab td,.atab th{padding:8px 4px}}
-.legend.lg button{flex-shrink:0;max-width:100%}   /* v36: „All-World“ bricht nicht mehr im Knopf um */
+.legend.lg button{flex-shrink:0;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}   /* v36: „All-World“ bricht nicht mehr im Knopf um */
 .suspr td{opacity:.6}.susp{display:inline-block;font-size:10.5px;font-weight:700;padding:1px 6px;border-radius:7px;background:rgba(148,163,184,.18);color:#cbd5e1;white-space:nowrap}   /* v36: Handel ausgesetzt – letzter Kurs gilt */
 .mgp{display:none}@media (max-width:699px){.atab .c-q,.atab .c-a,.atab .c-gp,.atab .c-t,.atab .c-ga,.atab .c-k{display:none!important}.atab th.c-n{width:auto!important}.atab th.c-v,.atab th.c-g{width:28%!important}.atab td,.atab th{font-size:13.5px!important}.mgp{display:block;font-size:12px}.atab .c-n small{font-size:11.5px}}   /* v30: am Handy nur Name, Wert, Gewinn (€ und %) – Rest beim Antippen */
 .pstrip{position:absolute;top:0;right:0;width:58px;bottom:26px;z-index:5;cursor:ns-resize;border-left:1px dashed transparent;touch-action:none}.pstrip:hover{background:color-mix(in srgb,var(--card2) 50%,transparent);border-left-color:var(--line)}.pstrip.on{border-left-color:var(--acc)}
