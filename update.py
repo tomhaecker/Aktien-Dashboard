@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 34 – 14.12.2026 18:25
-APP_VERSION = "34 (14.12.2026 18:25)"
+# Aktien-Dashboard – Version 35 – 15.12.2026 01:20
+APP_VERSION = "35 (15.12.2026 01:20)"
 import os, sys, json, time, math, re, datetime as dt
 import numpy as np
 import pandas as pd
@@ -60,7 +60,7 @@ UNIVERSE = [
  ("Fresenius", "DE0005785604", "578560", "FRE.DE", "A", 1, "eu"), ("Airbus", "NL0000235190", "938914", "AIR.DE", "A", 1, "eu"),
  ("ASML", "NL0010273215", "A1J4U4", "ASML.AS", "A", 1, "eu"), ("Novo Nordisk B", "DK0062498333", "A3EU6F", "NOVO-B.CO", "A", 1, "eu"),
  ("LVMH", "FR0000121014", "853292", "MC.PA", "A", 1, "eu"), ("Nestlé", "CH0038863350", "A0Q4DC", "NESN.SW", "A", 1, "eu"),
- ("Roche GS", "CH0012032048", "855167", "ROG.SW|RHO5.DE|RO.SW|RHHBY", "A", 1, "eu"), ("TotalEnergies", "FR0000120271", "850727", "TTE.PA", "A", 1, "eu"),
+ ("Roche GS", "CH0012032048", "855167", "ROG.SW|ISIN:CH0012032048|RO.SW|RHHBY", "A", 1, "eu"), ("TotalEnergies", "FR0000120271", "850727", "TTE.PA", "A", 1, "eu"),
  # ---- Asien und Schwellenländer
  ("iShares Core MSCI EM IMI", "IE00BKM4GZ66", "A111X9", "IS3N.DE", "E", 0.7, "asia"), ("Xtrackers MSCI Japan", "LU0274209740", "DBX0NH", "DBXJ.DE", "E", 0.7, "asia"),
  ("Xtrackers MSCI China", "LU0514695690", "DBX0NJ", "XCS6.DE", "E", 0.7, "asia"), ("Tracker Fund of Hong Kong (Hang Seng)", "HK2800008867", "", "2800.HK", "E", 0.1, "asia"), ("iShares MSCI India", "IE00BZCQB185", "A2DPAM", "QDV5.DE", "E", 0.7, "asia"),
@@ -296,6 +296,24 @@ def synth(sym, start="2004-01-01", seed=None):
     YX[sym] = (df, [(idx[len(idx) // 2], 2.0)] if seed is None and len(sym) < 4 else [])
     return df["adj"], ("EUR" if sym.endswith(".DE") or "EUR" in sym else "USD"), None
 
+
+_ISIN_C = {}
+def isin_syms(isin, tried=()):
+    """v35: fragt Yahoo, unter welchen Kürzeln ein Wertpapier mit dieser ISIN gehandelt wird (Heimatbörse zuerst)."""
+    if OFFLINE: return []
+    if isin in _ISIN_C: return _ISIN_C[isin]
+    out = []
+    try:
+        j = requests.get("https://query2.finance.yahoo.com/v1/finance/search", params={"q": isin, "quotesCount": 10, "newsCount": 0}, headers=UA, timeout=20).json()
+        q = [x.get("symbol") for x in j.get("quotes", []) if x.get("symbol") and x.get("quoteType") in ("EQUITY", "ETF", None)]
+        pref = {"CH": (".SW",), "DE": (".DE", ".F"), "US": ("",)}.get(isin[:2], ())
+        q.sort(key=lambda x: (0 if any(x.endswith(p) for p in pref if p) else 1, len(x)))
+        out = [x for x in q if x not in tried]
+        log(f"  ISIN {isin}: Yahoo kennt {', '.join(q[:6]) or 'nichts'}")
+    except Exception as e:
+        log(f"  ISIN {isin}: Suche fehlgeschlagen ({str(e)[:60]})")
+    _ISIN_C[isin] = out
+    return out
 
 def prices(sym):
     if OFFLINE:
@@ -1636,12 +1654,9 @@ def crash_baro():
         cape = SHDF["cape"].dropna(); src.append("Shiller (Yale)")
     guru = None; guru_src = ""
     if not OFFLINE:
-        # v34: mehrere Quellen für den aktuellen Wert, die erste mit plausibler Zahl gilt
+        # v35: GuruFocus, YCharts und worldperatio sperren Abrufe von GitHub – nur noch multpl, sonst gilt die Schätzung
         HH = {"User-Agent": UA["User-Agent"], "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8", "Accept-Language": "en-US,en;q=0.9,de;q=0.8"}
-        for nm_, url_, rx_ in (("multpl", "https://www.multpl.com/shiller-pe", r"Current Shiller PE Ratio[^0-9]{0,200}?(\d{1,2}\.\d{1,2})"),
-                               ("GuruFocus", "https://www.gurufocus.com/shiller-PE.php", r"Shiller PE\s*:\s*([\d.]+)"),
-                               ("YCharts", "https://ycharts.com/indicators/cyclically_adjusted_pe_ratio", r"(?:CAPE|PE) Ratio is at (?:a current level of )?([\d.]+)"),
-                               ("worldperatio", "https://worldperatio.com/sp-500-cape-ratio/", r"CAPE Ratio[^0-9]{0,120}?(\d{1,2}\.\d{1,2})")):
+        for nm_, url_, rx_ in (("multpl", "https://www.multpl.com/shiller-pe", r"Current Shiller PE Ratio[^0-9]{0,200}?(\d{1,2}\.\d{1,2})"),):
             try:
                 t = ""
                 for _try in range(2):
@@ -2059,6 +2074,7 @@ def main():
     for (nm, isin, wkn, sym, art, tf, tile) in allv:
         try:
             alts = sym.split("|"); last = None
+            alts = [x for a in alts for x in (isin_syms(a[5:], alts) if a.startswith("ISIN:") else [a])]   # v35: Kürzel über die ISIN bei Yahoo suchen
             for a in alts:
                 try:
                     s, cur, yn = prices(a); sym = a; break
@@ -2639,6 +2655,8 @@ P.removeItem=function(k){if(this===LS&&isV(k)){if(!unl)return;r.call(SS,'d:'+k);
 .cinf .cih{display:flex;justify-content:space-between;align-items:baseline;gap:8px;white-space:nowrap}.cinf .cih b{font-weight:750}.cinf .cih small{color:var(--mut,#8b919c);font-size:11px;overflow:hidden;text-overflow:ellipsis}
 .cinf .cis{display:flex;flex-wrap:wrap;column-gap:12px;margin-top:2px}.cinf .cis span{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}.cinf .cis i{width:8px;height:8px;border-radius:50%;display:inline-block;flex:none}.cinf .cis small{color:var(--mut,#8b919c)}
 .cinf .up{color:var(--up,#22c55e)}.cinf .dn{color:var(--dn,#ef4444)}
+.shotbtn.shotbtn{display:block;width:100%;margin:10px 0 6px;border:1px solid rgba(255,255,255,.12);border-radius:16px;padding:14px;font-weight:750;font-size:15px;color:var(--txt,#e6e9ef);background:rgba(255,255,255,.05);cursor:pointer;font-family:inherit}
+a#tv-attr-logo,.tv-lightweight-charts a[href*="tradingview"]{display:none!important}
 .gband{position:absolute;top:0;bottom:26px;z-index:2;pointer-events:none;display:none;border-left:1px dashed #8b919c;border-right:1px dashed #8b919c}
 .cbar{display:flex;align-items:center;gap:6px;padding:6px 0;z-index:8;flex-wrap:nowrap}.cbar .seg.seg,.cbar .pseg.pseg{flex-wrap:nowrap;display:inline-flex}.cbar .seg.seg button,.cbar .pseg.pseg button{padding:5px 7px;font-size:12.5px;min-width:0;white-space:nowrap}
 .cbar .cbr{margin-left:auto;display:flex;gap:6px;align-items:center}
@@ -2668,6 +2686,7 @@ P.removeItem=function(k){if(this===LS&&isV(k)){if(!unl)return;r.call(SS,'d:'+k);
     if (!(e.target.closest && e.target.closest('.vpan'))) { document.querySelectorAll('.vpan').forEach(x => x.hidden = true); document.querySelectorAll('[data-vw]').forEach(x => x.setAttribute('aria-expanded', 'false')); window.__VWO = null; } }, true);
   // Infozeile und Messen. S = [{nm, col, d: [[Tag, Wert], …]}], die erste Linie ist die Hauptlinie
   window.gMeasure = function(el, ch, o){ if (!el || !ch || !o || !o.S) return null; const S = o.S.filter(x => x && x.d && x.d.length), M = S[0]; if (!M) return null;
+    const RF = S.reduce((b, x) => (x.d[0][0] < b.d[0][0] || (x.d[0][0] === b.d[0][0] && x.d.length > b.d.length)) ? x : b, S[0]);   // v35: Messen über den ganzen Zeitraum, nicht nur dort, wo die erste Linie beginnt
     el.style.position = 'relative'; el.style.touchAction = 'pan-y';
     let inf = el.previousElementSibling; if (!inf || !inf.classList.contains('cinf')) { inf = document.createElement('div'); inf.className = 'cinf'; el.before(inf); }
     el.querySelectorAll(':scope > .mk, :scope > .gband').forEach(x => x.remove());
@@ -2675,19 +2694,28 @@ P.removeItem=function(k){if(this===LS&&isV(k)){if(!unl)return;r.call(SS,'d:'+k);
     const ts = ch.timeScale(), nf = (v, d) => v.toLocaleString('de-DE', {maximumFractionDigits: d}), cs = getComputedStyle(document.documentElement), UP = cs.getPropertyValue('--up').trim() || '#22c55e', DN = cs.getPropertyValue('--dn').trim() || '#ef4444';
     const fv = o.fv || (v => o.pct ? nf(v, 1) + ' %' : nf(v, Math.abs(v) >= 1000 ? 0 : 2) + ' €');
     const at = (d, q) => { if (!d.length || q < d[0][0]) return null; let lo = 0, hi = d.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (d[m][0] <= q) lo = m; else hi = m - 1; } return d[lo]; };
-    const dayX = x => { const t = ts.coordinateToTime(x); if (t == null) return null; return Math.round((typeof t === 'number' ? t : Date.UTC(t.year, t.month - 1, t.day) / 1000) / 86400); };
-    const pick = x => { const d = dayX(x); return d == null ? null : (at(M.d, d) || M.d[0]); };
+    const tday = t => Math.round((typeof t === 'number' ? t : Date.UTC(t.year, t.month - 1, t.day) / 1000) / 86400);
+    const plotW = () => el.clientWidth - ((ch.priceScale('right').width && ch.priceScale('right').width()) || 0);
+    // v35: Finger am Rand – der Punkt bleibt am Rand des sichtbaren Charts, statt hängen zu bleiben
+    const dayX = x => { const W = plotW(); x = Math.max(1, Math.min(W - 2, x)); let t = ts.coordinateToTime(x);
+      if (t == null) { try { const vr = ts.getVisibleRange(); if (vr) t = x > W / 2 ? vr.to : vr.from; } catch (e) {} }
+      return t == null ? null : tday(t); };
+    const pick = x => { const d = dayX(x); if (d == null) return null; const p = at(RF.d, d) || RF.d[0]; return RF === M ? p : [p[0], (at(M.d, p[0]) || [0, null])[1]]; };
     const ds = d => new Date(d * 864e5).toLocaleDateString('de-DE', {day: '2-digit', month: '2-digit', year: 'numeric'});
     const HINT = FINE() ? 'Klicken: Wert · ziehen: messen' : '1 Finger Wert · 2 Finger messen';
     const chip = (s, h) => `<span><i style="background:${s.col}"></i>${s.nm ? esc(s.nm) + ' ' : ''}${h}</span>`, hideV = o.priv && !o.pct;
     const chg = (a, b) => { if (o.pct) { const d = b - a; return `<b class="${d >= 0 ? 'up' : 'dn'}">${d >= 0 ? '+' : '−'}${nf(Math.abs(d), 1)} %-Pkt.</b>`; } const p = a ? (b / a - 1) * 100 : 0;
       return `<b class="${p >= 0 ? 'up' : 'dn'}">${p >= 0 ? '+' : '−'}${nf(Math.abs(p), 1)} %</b>${hideV ? '' : ` <small>${b - a >= 0 ? '+' : '−'}${fv(Math.abs(b - a))}</small>`}`; };
     const draw = qs => { const W = el.clientWidth - ((ch.priceScale('right').width && ch.priceScale('right').width()) || 0), H = el.clientHeight - ((ts.height && ts.height()) || 26), MC = M.col;
-      mk.innerHTML = qs.map(q => { const x = ts.timeToCoordinate(q[0] * 86400), y = o.main ? o.main.priceToCoordinate(q[1]) : null; if (x == null) return '';
+      mk.innerHTML = qs.map(q => { const x = ts.timeToCoordinate(q[0] * 86400), y = o.main && q[1] != null ? o.main.priceToCoordinate(q[1]) : null; if (x == null) return '';
         return `<i class="mkv" style="left:${x}px;height:${H}px"></i>` + (y == null ? '' : `<i class="mkh" style="left:${x}px;top:${y}px;width:${Math.max(0, W - x)}px;border-color:${MC}"></i><i class="mkd" style="left:${x}px;top:${y}px;background:${MC}"></i>`); }).join(''); };
     let state = 0, cur = null;
     const idle = () => { state = 0; cur = null; const l = M.d[M.d.length - 1]; inf.innerHTML = `<div class="cih"><span>${hideV ? '' : `<b>${fv(l[1])}</b> `}<small>${ds(l[0])}</small></span><small>${HINT}</small></div><div class="cis"></div>`; mk.innerHTML = ''; band.style.display = 'none'; };
-    const one = a => { if (!a) return; state = 1; cur = a[0]; inf.innerHTML = `<div class="cih"><b>${ds(a[0])}</b><small>${HINT}</small></div><div class="cis">${S.map(s => { const v = at(s.d, a[0]); return v ? chip(s, hideV ? '' : `<b>${fv(v[1])}</b>`) : ''; }).join('')}</div>`; draw([a]); band.style.display = 'none'; };
+    const OH = o.ohlc || null;
+    const one = a => { if (!a) return; state = 1; cur = a[0];
+      if (OH) { const k = at(OH, a[0]); if (k) { const pc = k[1] ? (k[4] / k[1] - 1) * 100 : 0, sp = o.span ? o.span(k[0]) : 1;   // v35: Kerze – Schluss groß, Eröffnung/Hoch/Tief klein darunter
+        inf.innerHTML = `<div class="cih"><span><b>${sp > 1 ? ds(k[0]).slice(0, 6) + '–' + ds(k[0] + sp - 1) : ds(k[0])}</b> · <b>${hideV ? '' : fv(k[4])}</b> <b class="${pc >= 0 ? 'up' : 'dn'}">${pc >= 0 ? '+' : '−'}${nf(Math.abs(pc), 2)} %</b></span><small>${HINT}</small></div><div class="cis"><small>${hideV ? '' : `Eröffn. ${fv(k[1])} · Hoch ${fv(k[2])} · Tief ${fv(k[3])}`}</small></div>`; draw([[k[0], k[4]]]); band.style.display = 'none'; return; } }
+      inf.innerHTML = `<div class="cih"><b>${ds(a[0])}</b><small>${HINT}</small></div><div class="cis">${S.map(s => { const v = at(s.d, a[0]); return v ? chip(s, hideV ? '' : `<b>${fv(v[1])}</b>`) : ''; }).join('')}</div>`; draw([a]); band.style.display = 'none'; };
     const two = (a, b) => { if (!a || !b || a[0] === b[0]) return; if (a[0] > b[0]) [a, b] = [b, a]; state = 2;
       inf.innerHTML = `<div class="cih"><b>${ds(a[0])} → ${ds(b[0])}</b><small>${b[0] - a[0]} Tage</small></div><div class="cis">${S.map(s => { const va = at(s.d, a[0]), vb = at(s.d, b[0]); return va && vb ? chip(s, chg(va[1], vb[1])) : ''; }).join('')}</div>`; draw([a, b]);
       const x1 = ts.timeToCoordinate(a[0] * 86400), x2 = ts.timeToCoordinate(b[0] * 86400), up = b[1] >= a[1]; if (x1 != null && x2 != null) { band.style.left = Math.min(x1, x2) + 'px'; band.style.width = Math.abs(x2 - x1) + 'px'; band.style.background = `color-mix(in srgb,${up ? UP : DN} 12%,transparent)`; band.style.display = 'block'; } };
@@ -2705,6 +2733,48 @@ P.removeItem=function(k){if(this===LS&&isV(k)){if(!unl)return;r.call(SS,'d:'+k);
     el.addEventListener('mouseleave', () => { if (md == null && state === 1) idle(); });
     try { ts.subscribeVisibleLogicalRangeChange(() => { if (state === 0) return; mk.innerHTML = ''; band.style.display = 'none'; }); } catch (e) {}
     idle(); return {idle}; };
+})();
+</script><script>
+/* v35/v108/v26: „Bilder für Claude“ – alle drei Apps gleich. Schaltet Inkognito ein (Beträge als Punkte), geht die wichtigsten Seiten durch,
+   macht von jeder ein Bild und zeigt sie zuerst als Vorschau. Die Bilder entstehen nur auf diesem Gerät; erst „Teilen“ oder „Speichern“ gibt sie heraus. */
+(function(){
+  const SS = (k, v) => { try { if (v === undefined) return sessionStorage.getItem(k); if (v === null) sessionStorage.removeItem(k); else sessionStorage.setItem(k, v); } catch (e) { return null; } };
+  window.claudeShots = () => { SS('shots_prev', SS('incog') || '0'); SS('incog', '1'); SS('shots', '1'); location.reload(); };
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const lib = () => window.htmlToImage ? Promise.resolve() : new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'https://cdn.jsdelivr.net/npm/html-to-image@1.11.11/dist/html-to-image.js'; s.onload = ok; s.onerror = () => no(new Error('Bild-Baustein nicht ladbar')); document.head.appendChild(s); });
+  const SKIP = new Set(['shotov', 'tabbar', 'nav', 'appbar', 'toast']);
+  async function snap(el){ const full = el === document.body || el === document.documentElement, H = full ? document.documentElement.scrollHeight : el.scrollHeight, W = full ? document.documentElement.clientWidth : el.clientWidth;
+    const pr = Math.max(0.6, Math.min(1.5, 15000 / Math.max(1, H)));
+    const bg = getComputedStyle(document.body).backgroundColor || '#0b0e14';
+    return window.htmlToImage.toPng(el, {pixelRatio: pr, backgroundColor: bg, skipFonts: true, cacheBust: false, imagePlaceholder: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', width: W, height: H,
+      style: full ? {} : {position: 'static', inset: 'auto', overflow: 'visible', height: H + 'px', maxHeight: 'none', transform: 'none'},
+      filter: n => !(n && n.id && SKIP.has(n.id)) && !(n && n.classList && (n.classList.contains('vpan') || n.classList.contains('tbox')))}); }
+  async function run(){ const ov = document.createElement('div'); ov.id = 'shotov';
+    ov.style.cssText = 'position:fixed;inset:0;z-index:99999;background:rgba(5,7,12,.96);color:#e6e9ef;overflow:auto;padding:18px 16px 40px;font:14px/1.45 Inter,system-ui,sans-serif';
+    ov.innerHTML = '<b style="font-size:17px">Bilder für Claude</b><p id="shst" style="color:#8b919c">Bilder werden erstellt …</p>'; document.body.appendChild(ov);
+    const st = t => { const e = document.getElementById('shst'); if (e) e.textContent = t; }, out = [];
+    try { await lib(); const steps = (window.SHOT_STEPS || (() => [{nm: 'Seite'}]))();
+      for (let i = 0; i < steps.length; i++) { const s = steps[i]; st(`Bild ${i + 1} von ${steps.length}: ${s.nm} …`); ov.style.visibility = 'hidden';
+        try { if (s.go) await s.go(); await sleep(s.wait || 1600); window.scrollTo(0, 0); const el = (s.el && s.el()) || document.body; out.push({nm: s.nm, url: await snap(el)}); } catch (e) { out.push({nm: s.nm, err: String(e && (e.message || (e.type && 'Bild konnte nicht geladen werden: ' + ((e.target && e.target.src) || e.type).slice(0, 60))) || e).slice(0, 140)}); }
+        ov.style.visibility = ''; }
+      try { const s0 = (window.SHOT_DONE || (() => {})); await s0(); } catch (e) {}
+    } catch (e) { out.push({nm: 'Start', err: String(e && e.message || e)}); }
+    const ok = out.filter(x => x.url), ts = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '');
+    const app = (document.title || 'App').split(/[ ·–-]/)[0].toLowerCase();
+    ov.innerHTML = `<b style="font-size:17px">Bilder für Claude</b>
+      <p style="color:#8b919c;margin:6px 0 12px">Inkognito war an: Beträge erscheinen als Punkte, Prozente und Kurse bleiben sichtbar. Bitte prüfe die Bilder, bevor du sie schickst. Sie liegen nur auf diesem Gerät.</p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;position:sticky;top:-18px;background:rgba(5,7,12,.96);padding:8px 0;z-index:2">
+        <button id="shsh" style="padding:10px 14px;border-radius:12px;border:0;background:#60a5fa;color:#071018;font-weight:700">Teilen</button>
+        <button id="shsv" style="padding:10px 14px;border-radius:12px;border:1px solid #333a46;background:#1c1f26;color:#e6e9ef;font-weight:700">Speichern</button>
+        <button id="shcl" style="padding:10px 14px;border-radius:12px;border:1px solid #333a46;background:#1c1f26;color:#e6e9ef;font-weight:700">Schließen</button></div>
+      ${out.map((x, i) => `<p style="margin:14px 0 6px"><b>${i + 1}. ${x.nm}</b>${x.err ? ` <span style="color:#ef4444">– fehlgeschlagen: ${x.err.replace(/</g, '&lt;')}</span>` : ''}</p>${x.url ? `<img src="${x.url}" style="width:100%;border:1px solid #333a46;border-radius:10px">` : ''}`).join('')}`;
+    const files = async () => Promise.all(ok.map(async (x, i) => new File([await (await fetch(x.url)).blob()], `${app}-${ts}-${i + 1}.png`, {type: 'image/png'})));
+    document.getElementById('shsh').onclick = async () => { try { const f = await files(); if (navigator.canShare && navigator.canShare({files: f})) await navigator.share({files: f, title: 'Bilder für Claude'}); else alert('Teilen geht hier nicht – bitte „Speichern“.'); } catch (e) {} };
+    document.getElementById('shsv').onclick = async () => { for (const [i, x] of ok.entries()) { const a = document.createElement('a'); a.href = x.url; a.download = `${app}-${ts}-${i + 1}.png`; document.body.appendChild(a); a.click(); a.remove(); await sleep(450); } };
+    document.getElementById('shcl').onclick = () => { const p = SS('shots_prev'); SS('incog', p === '1' ? '1' : null); SS('shots_prev', null); location.reload(); }; }
+  window.addEventListener('load', () => { if (SS('shots') !== '1') return; SS('shots', null); setTimeout(run, 2500); });
+  document.addEventListener('click', e => { if (e.target.closest && e.target.closest('[data-shots]')) window.claudeShots(); });
+  window.SHOT_BTN = () => `<button class="bigrep shotbtn" data-shots="1" style="text-align:left;width:100%">📷 Bilder für Claude<br><small style="font-weight:400;opacity:.75">Wichtige Seiten als Bilder – Beträge ausgeblendet, erst Vorschau, dann teilen</small></button>`;
 })();
 </script><!--/GLOSS--><style>html.locked body>*:not(#lockov){visibility:hidden!important}
 .dctl{margin:12px 0 0;gap:10px;flex-wrap:wrap}.dfl{display:inline-flex;align-items:center;gap:8px;font-size:13px;font-weight:700;color:var(--mut)}.dfl input{background:var(--card);color:var(--txt);border:1px solid var(--line2);border-radius:10px;padding:7px 10px;font:inherit;font-weight:600;color-scheme:dark}
@@ -3022,8 +3092,8 @@ function attachStrip(st, ch){ if (!st || !ch) return; let g = null; const ts = c
   st.addEventListener('wheel', e => { e.preventDefault(); const r = ts.getVisibleLogicalRange(); if (!r) return; const span = r.to - r.from, k = Math.max(10, span * (e.deltaY > 0 ? 1.15 : 0.87)) / span; let a = ts.coordinateToLogical(e.clientX - st.getBoundingClientRect().left); if (a == null || !isFinite(a)) a = (r.from + r.to) / 2; ts.setVisibleLogicalRange({from: a - (a - r.from) * k, to: a + (r.to - a) * k}); }, {passive: false}); }
 // ---------- Messen: ein Finger = Blase mit Kurs und Datum (läuft mit), zwei Finger = Veränderung mit Linien zur Preisskala
 // v34: Messen und Infozeile kommen aus dem gemeinsamen Baustein (gMeasure) – in allen drei Apps gleich, das Ergebnis steht über dem Chart
-function attachMeasure(el, ch, data, main, UNIT, PRIV, ALL){ if (!data || data.length < 2) return; const S = (ALL && ALL.length ? ALL : [{d: data}]).filter(x => x && x.d && x.d.length && !x.noM).map(x => ({nm: x.nm || '', col: x.col || ACC(), d: x.d.filter(z => z[1] != null && isFinite(z[1]))}));
-  if (!S.length) S.push({nm: '', col: ACC(), d: data}); window.gMeasure(el, ch, {S, main, pct: UNIT === '%', priv: PRIV}); }
+function attachMeasure(el, ch, data, main, UNIT, PRIV, ALL, XO){ if (!data || data.length < 2) return; const S = (ALL && ALL.length ? ALL : [{d: data}]).filter(x => x && x.d && x.d.length && !x.noM).map(x => ({nm: x.nm || '', col: x.col || ACC(), d: x.d.filter(z => z[1] != null && isFinite(z[1]))}));
+  if (!S.length) S.push({nm: '', col: ACC(), d: data}); window.gMeasure(el, ch, Object.assign({S, main, pct: UNIT === '%', priv: PRIV}, XO || {})); }
 const ACC = () => getComputedStyle(document.documentElement).getPropertyValue('--acc').trim(), GREY = '#9aa1ad', BMCOL = '#eab308';   // v33: Vergleichslinie (All-World/Bitcoin) überall Gold
 // v33: Legende der Einzelansicht – Punkt antippen schaltet die All-World-Linie ein/aus (standardmäßig aus)
 document.addEventListener('click', e => { const b = e.target.closest('[data-vleg]'); if (!b) return; let v = {}; try { v = JSON.parse(store('vleg') || '{}'); } catch (x) {} v[b.dataset.vleg] = v[b.dataset.vleg] === 1 ? 0 : 1; store('vleg', JSON.stringify(v)); reopen(); });
@@ -3089,6 +3159,11 @@ async function renderLT(){ const el = $('ltc'); if (!el) return; if (!LT) { try 
     localization: {locale: 'de-DE', priceFormatter: v => v >= 100 ? Math.round(v).toLocaleString('de-DE') : v.toLocaleString('de-DE', {maximumFractionDigits: 2})}});
   keys.forEach(k => { const x = chh.addLineSeries({color: LTC[k], lineWidth: k === base ? 1.5 : 2, priceLineVisible: false, lastValueVisible: false}); x.setData(L[k].c.map(([y, m, v]) => ({time: {year: y, month: m, day: 1}, value: v}))); });
   chh.timeScale().fitContent(); charts.push(chh); }
+// v35: Seiten für „Bilder für Claude“ (Inkognito ist dabei automatisch an)
+window.SHOT_STEPS = () => { const tb = t => async () => { if ($('ov').classList.contains('open')) closeOv(); const b = document.querySelector(`#nav [data-tab="${t}"]`); if (b) b.click(); };
+  const v = (D.rows.find(r => r.id === 'AAPL') || D.rows[0] || {}).id;
+  return [{nm: 'Übersicht', go: tb('home')}, {nm: 'Depot', go: tb('dep'), wait: 2400}, {nm: 'Strategien', go: tb('strat')}, {nm: 'Einzelaktie', go: async () => { await openVal(v); }, el: () => $('ov'), wait: 2600}, {nm: 'Mehr', go: tb('more')}]; };
+window.SHOT_DONE = async () => { if ($('ov').classList.contains('open')) closeOv(); const b = document.querySelector('#nav [data-tab="more"]'); if (b) b.click(); };
 // ---------- Bericht für Claude (5 Pakete)
 const PK = [[1, 'Übersicht', 'Rangliste aller Zeiträume, Messlatte, Langzeit-Kurzfassung'], [2, 'Strategien im Detail', 'Regeln, alle Zeiträume, Depot heute, letzte Trades'], [3, 'Bewertungen & Kaufzonen', 'KGV, Kaufzone, Qualität je Aktie'], [4, 'Daten & Fehler', 'Ladeprotokoll, fehlende Werte, Quellen'], [5, 'Alles zusammen', 'Pakete 1–4 plus Langzeit-Tabellen']];
 const f1 = v => v == null || !isFinite(v) ? '–' : (Math.round(v * 10) / 10).toLocaleString('de-DE');
@@ -3125,7 +3200,7 @@ async function report(n){ let o = repHead(n);
   const d = new Date(), p2 = x => String(x).padStart(2, '0'), name = `aktien-paket-${n}-${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}-${p2(d.getHours())}-${p2(d.getMinutes())}.txt`;
   const b = new Blob([o], {type: 'text/plain;charset=utf-8'}), a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = name; document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000); }
 function moreHtml(){ const edit = D.repo ? `https://github.com/${D.repo}/edit/main/wunsch.txt` : '', fails = (D.log || []).filter(x => !/: ok|fertig/.test(x)).slice(-20);
-  return `<h2>Bericht für Claude</h2><div class="card">${PK.map(([n, t, d]) => `<div class="pk" data-pk="${n}"><span class="n">${n}</span><span><b>Paket ${n}: ${t}</b><small>${d}</small></span></div>`).join('')}<p class="note">Tippen speichert eine Textdatei. Schick mir das Paket, nach dem ich frage.</p></div>
+  return `<h2>Bericht für Claude</h2>${SHOT_BTN()}<div class="card">${PK.map(([n, t, d]) => `<div class="pk" data-pk="${n}"><span class="n">${n}</span><span><b>Paket ${n}: ${t}</b><small>${d}</small></span></div>`).join('')}<p class="note">Tippen speichert eine Textdatei. Schick mir das Paket, nach dem ich frage.</p></div>
     <h2>Meine Daten</h2><div class="card"><p class="note" style="margin-top:0">Deine Positionen liegen nur in diesem Browser. Sichere sie ab und zu als Datei, z. B. in Google Drive – damit kommst du auch auf einem neuen Handy wieder an sie heran.</p>
       <div class="btnrow"><button class="chip on" data-bk="save">Sichern</button><button class="chip" data-bk="load">Wiederherstellen</button></div><p class="note">Dateien von Scalable und Trade Republic liest du jetzt im Reiter „Depot“ ganz unten ein.</p>
       <input type="file" id="fBk" accept=".json,application/json" hidden>
@@ -3155,7 +3230,7 @@ const VPER = [['w1', '1W', 7], ['m1', '1M', 30], ['m6', '6M', 182], ['1', '1J', 
 let vper = store('vper') || '1', vmode = store('vmode') || 'line', VAL = null; if (!VPER.some(x => x[0] === vper)) vper = '1';
 // v34: Intervall – Abstand der Punkte bzw. Länge einer Kerze; „auto“ passt sich dem Zeitraum an (bis 1 Jahr Tag, darüber Woche)
 const VINTS = [['auto', 'Automatisch'], ['d', 'Tag'], ['w', 'Woche'], ['m', 'Monat']], VINT = () => store('vint') || 'auto', VINTL = {d: 'Tag', w: 'Woche', m: 'Monat'};
-const vintEff = days => { const v = VINT(); return v !== 'auto' ? v : days <= 400 ? 'd' : 'w'; };
+const vintEff = days => { const v = VINT(); return v !== 'auto' ? v : days <= 200 ? 'd' : days <= 1100 ? 'w' : 'm'; };   // v35: automatisch etwa 50–150 Kerzen bzw. Punkte im Bild
 document.addEventListener('click', e => { const b = e.target.closest('[data-vint]'); if (!b) return; store('vint', b.dataset.vint); window.__VWO = null; reopen(); });
 function fundHtml(r){ const f = r.f; if (!f) return `<div class="card note">Für diesen Wert gibt es keine kostenlosen Bewertungszahlen${r.art === 'A' ? ' (z. B. ADRs, deren Gewinne in anderer Währung berichtet werden)' : ''}.</div>`;
   const pos = f.pct == null ? null : Math.max(0, Math.min(100, f.pct)), zone = f.lo && r.p <= f.lo, dear = f.hi && r.p >= f.hi, dist = f.lo ? (f.lo / r.p - 1) * 100 : null, cur = f.cur || '';
@@ -3271,7 +3346,8 @@ async function openVal(id){ const r = D.rows.find(x => x.id === id); if (!r) ret
     const cs2 = chh.addCandlestickSeries({upColor: up, downColor: dn, borderUpColor: up, borderDownColor: dn, wickUpColor: up, wickDownColor: dn, priceLineVisible: false});
     let rows = []; for (let j = 0; j < n; j++) { const f = F(j); rows.push({time: t[j] * 86400, open: VAL.o[j] * f, high: VAL.h[j] * f, low: VAL.l[j] * f, close: c[j] * f}); }
     if (ie !== 'd') { const wk = []; let cur = null; for (const x of rows) { const w = pk(x.time / 86400); if (!cur || cur.w !== w) { if (cur) wk.push(cur.k); cur = {w, k: Object.assign({}, x)}; } else { cur.k.high = Math.max(cur.k.high, x.high); cur.k.low = Math.min(cur.k.low, x.low); cur.k.close = x.close; } } if (cur) wk.push(cur.k); rows = wk; }
-    cs2.setData(rows); cs2.setMarkers(evMarks().map(m => { let tt = rows[0].time; for (const x of rows) { if (x.time <= m.time) tt = x.time; else break; } return Object.assign(m, {time: tt}); })); chh.timeScale().fitContent(); vfit(chh); charts.push(chh); chh._main = cs2; attachPStrip(el, chh, [{_s: cs2}]); attachMeasure(el, chh, main, cs2, '', false, [{nm: r.n, col: ACC(), d: main}]); attachStrip($('vcs'), chh); sugClick(chh); myTip(el, chh); }
+    cs2.setData(rows); cs2.setMarkers(evMarks().map(m => { let tt = rows[0].time; for (const x of rows) { if (x.time <= m.time) tt = x.time; else break; } return Object.assign(m, {time: tt}); })); chh.timeScale().fitContent(); vfit(chh); charts.push(chh); chh._main = cs2; attachPStrip(el, chh, [{_s: cs2}]); { const OHd = rows.map(x => [Math.round(x.time / 86400), x.open, x.high, x.low, x.close]);   // v35: Kerzen – Infozeile mit Schluss, Eröffnung, Hoch, Tief
+      attachMeasure(el, chh, main, cs2, '', false, [{nm: r.n, col: ACC(), d: OHd.map(k => [k[0], k[4]])}], {ohlc: OHd, span: d => ie === 'w' ? 7 : ie === 'm' ? (() => { const x = new Date(d * 864e5); return Math.round(Date.UTC(x.getUTCFullYear(), x.getUTCMonth() + 1, 1) / 864e5 - d); })() : 1}); } attachStrip($('vcs'), chh); sugClick(chh); myTip(el, chh); }
   function evMarks(){ const cs = getComputedStyle(document.documentElement), up = cs.getPropertyValue('--up').trim(), dn = cs.getPropertyValue('--dn').trim();
     const snap = d => { let lo = 0, hi = n - 1; if (d <= t[0]) return t[0]; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (t[m] <= d) lo = m; else hi = m - 1; } return t[lo]; };
     const M = (VOPT().s ? (VAL.ev || []) : []).filter(e => e[0] >= t[0]).map(([d, k, p, r1]) => ({time: snap(d) * 86400, position: k === 'b' ? 'belowBar' : 'aboveBar', shape: k === 'b' ? 'arrowUp' : 'arrowDown', color: k === 'b' ? '#86efac' : '#fca5a5', text: (k === 'b' ? 'Kaufen?' : 'Verkaufen?') + (r1 == null ? '' : ' ' + pc1(r1))}));
