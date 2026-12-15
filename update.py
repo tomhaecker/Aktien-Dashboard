@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 35 – 15.12.2026 01:20
-APP_VERSION = "35 (15.12.2026 01:20)"
+# Aktien-Dashboard – Version 36 – 15.12.2026 14:50
+APP_VERSION = "36 (15.12.2026 14:50)"
 import os, sys, json, time, math, re, datetime as dt
 import numpy as np
 import pandas as pd
@@ -2087,9 +2087,21 @@ def main():
             s = to_eur(s, cur)
             if len(s) < 120:
                 raise RuntimeError("zu wenige Kurse")
+            susp = ""   # v36: Handel ausgesetzt? – Kurs fällt plötzlich auf fast null oder kommt seit Wochen nicht mehr
+            try:
+                if len(s) > 100:
+                    med = float(s.iloc[-100:-25].median()); tail = s.iloc[-25:]; bad = tail[tail < med * 0.03]
+                    if len(bad) and med > 0:
+                        s = s[s.index < bad.index[0]]; susp = "ausgesetzt"
+                if (pd.Timestamp.now(tz=s.index[-1].tz) - s.index[-1]).days > 21:
+                    susp = susp or "ausgesetzt"
+                if susp:
+                    log(f"  {sym}: kein aktueller Kurs (Handel wohl ausgesetzt) – letzter Kurs vom {s.index[-1].strftime('%d.%m.%Y')} gilt")
+            except Exception:
+                pass
             if art == "A" and YMETA.get(sym) == "ETF":
                 art, tf = "E", 0.7
-            S[sym] = s; meta[sym] = {"n": nm if not (nm == sym and yn) else yn, "isin": isin, "wkn": wkn, "art": art, "tf": tf, "tile": tile, "cur": cur}
+            S[sym] = s; meta[sym] = {"n": nm if not (nm == sym and yn) else yn, "isin": isin, "wkn": wkn, "art": art, "tf": tf, "tile": tile, "cur": cur, "susp": susp, "lastd": s.index[-1].strftime("%d.%m.%Y")}
             ok += 1; log(f"{sym}: ok ({len(s)} Tage)")
         except Exception as e:
             log(f"{sym}: {str(e)[:120]}")
@@ -2361,7 +2373,7 @@ def main():
                     v = run(c, t, W[k] if k in W else weights(k, c, t, i0, bma), i0, m["tf"], rfv)
                     st[k] = round(v[0] / 10000, 4)
                 arch[pk] = {"s": int(t[i0]), "b": round(bnet, 4) if bnet else None, "st": st}
-        rows.append({"id": fid, "n": m["n"], "isin": m["isin"], "wkn": m["wkn"], "sym": sym, "art": m["art"], "tf": m["tf"], "tile": m["tile"], "cur": m["cur"],
+        rows.append({"id": fid, "n": m["n"], "isin": m["isin"], "wkn": m["wkn"], "sym": sym, "art": m["art"], "tf": m["tf"], "tile": m["tile"], "cur": m["cur"], "susp": m.get("susp") or "", "lastd": m.get("lastd", ""),
                      "p": sig(c[-1]), "ch": round((c[-1] / c[-2] - 1) * 100, 2), "d": int(t[-1]), "first": int(t[0]), "chg": ch, "arch": arch,
                      "sec": SECT.get(sym) or SECT_ETF.get(sym) or (yf_sector(sym) if meta[sym]["art"] == "A" else None), "f": fs, "sig": sigo,
                      "sp": [[int(d.timestamp() // 86400), round(r_, 6)] for d, r_ in (YX.get(sym, (None, []))[1] or []) if r_ and abs(r_ - 1) > 1e-6]})
@@ -2544,8 +2556,9 @@ P.removeItem=function(k){if(this===LS&&isV(k)){if(!unl)return;r.call(SS,'d:'+k);
 .iipop{position:fixed;z-index:200;max-width:290px;padding:10px 12px;border-radius:12px;background:#1f2430;color:#e8ebf1;border:1px solid rgba(255,255,255,.14);box-shadow:0 10px 30px rgba(0,0,0,.45);font:500 13px/1.45 system-ui,-apple-system,sans-serif;text-align:left;white-space:normal;pointer-events:none}
 .iipop b{display:block;margin-bottom:3px;font-size:13.5px}
 /* v30: Umschalter in allen drei Apps gleich – gut lesbar, Auswahl klar hervorgehoben */
-.seg.seg,.pseg.pseg{display:inline-flex;flex-wrap:wrap;gap:2px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.1);border-radius:12px;padding:3px}
-.seg.seg button,.pseg.pseg button{border:0;background:transparent;color:#aeb5c1;font-family:inherit;font-weight:650;font-size:13px;line-height:1.2;padding:6px 12px;border-radius:9px;cursor:pointer;box-shadow:none}
+.seg.seg,.pseg.pseg{display:inline-flex;flex-wrap:nowrap;max-width:100%;overflow-x:auto;scrollbar-width:none;gap:2px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.1);border-radius:12px;padding:3px}
+.seg.seg button,.pseg.pseg button{white-space:nowrap;flex:none;border:0;background:transparent;color:#aeb5c1;font-family:inherit;font-weight:650;font-size:13px;line-height:1.2;padding:6px 12px;border-radius:9px;cursor:pointer;box-shadow:none}
+@media (max-width:420px){.seg.seg button,.pseg.pseg button{padding:6px 9px}}
 .seg.seg button:hover,.pseg.pseg button:hover{color:#e8ebf1}
 .seg.seg button.on,.pseg.pseg button.on{background:#e8ebf1;color:#0b0d12}
 /* v30: Crash-Risiko-Barometer – gleich in Aktien und Krypto */
@@ -2710,7 +2723,7 @@ a#tv-attr-logo,.tv-lightweight-charts a[href*="tradingview"]{display:none!import
       mk.innerHTML = qs.map(q => { const x = ts.timeToCoordinate(q[0] * 86400), y = o.main && q[1] != null ? o.main.priceToCoordinate(q[1]) : null; if (x == null) return '';
         return `<i class="mkv" style="left:${x}px;height:${H}px"></i>` + (y == null ? '' : `<i class="mkh" style="left:${x}px;top:${y}px;width:${Math.max(0, W - x)}px;border-color:${MC}"></i><i class="mkd" style="left:${x}px;top:${y}px;background:${MC}"></i>`); }).join(''); };
     let state = 0, cur = null;
-    const idle = () => { state = 0; cur = null; const l = M.d[M.d.length - 1]; inf.innerHTML = `<div class="cih"><span>${hideV ? '' : `<b>${fv(l[1])}</b> `}<small>${ds(l[0])}</small></span><small>${HINT}</small></div><div class="cis"></div>`; mk.innerHTML = ''; band.style.display = 'none'; };
+    const idle = () => { state = 0; cur = null; const l = M.d[M.d.length - 1]; inf.innerHTML = `<div class="cih"><span>${hideV || o.noIdleVal ? '' : `<b>${fv(l[1])}</b> `}<small>${ds(l[0])}</small></span><small>${HINT}</small></div><div class="cis"></div>`; mk.innerHTML = ''; band.style.display = 'none'; };
     const OH = o.ohlc || null;
     const one = a => { if (!a) return; state = 1; cur = a[0];
       if (OH) { const k = at(OH, a[0]); if (k) { const pc = k[1] ? (k[4] / k[1] - 1) * 100 : 0, sp = o.span ? o.span(k[0]) : 1;   // v35: Kerze – Schluss groß, Eröffnung/Hoch/Tief klein darunter
@@ -2739,16 +2752,30 @@ a#tv-attr-logo,.tv-lightweight-charts a[href*="tradingview"]{display:none!import
    macht von jeder ein Bild und zeigt sie zuerst als Vorschau. Die Bilder entstehen nur auf diesem Gerät; erst „Teilen“ oder „Speichern“ gibt sie heraus. */
 (function(){
   const SS = (k, v) => { try { if (v === undefined) return sessionStorage.getItem(k); if (v === null) sessionStorage.removeItem(k); else sessionStorage.setItem(k, v); } catch (e) { return null; } };
+  // v36: Inkognito blendet auch Zahlen in Eingabefeldern aus (z. B. Notreserve) – Eintippen geht weiter
+  try { if (SS('incog') === '1') document.documentElement.classList.add('incog'); } catch (e) {}
+  const icss = document.createElement('style'); icss.textContent = `html.incog input[type=number],html.incog input[inputmode=decimal],html.incog input[inputmode=numeric]{-webkit-text-security:disc}
+html.shotwide *{overflow-x:visible!important}html.shotwide .wrap{max-width:none!important}.shotini{display:inline-flex;align-items:center;justify-content:center;border-radius:50%;background:#2a3140;color:#e6e9ef;font-weight:750;font-size:12px;flex:none}`; document.head.appendChild(icss);
   window.claudeShots = () => { SS('shots_prev', SS('incog') || '0'); SS('incog', '1'); SS('shots', '1'); location.reload(); };
   const sleep = ms => new Promise(r => setTimeout(r, ms));
   const lib = () => window.htmlToImage ? Promise.resolve() : new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'https://cdn.jsdelivr.net/npm/html-to-image@1.11.11/dist/html-to-image.js'; s.onload = ok; s.onerror = () => no(new Error('Bild-Baustein nicht ladbar')); document.head.appendChild(s); });
   const SKIP = new Set(['shotov', 'tabbar', 'nav', 'appbar', 'toast']);
-  async function snap(el){ const full = el === document.body || el === document.documentElement, H = full ? document.documentElement.scrollHeight : el.scrollHeight, W = full ? document.documentElement.clientWidth : el.clientWidth;
+  async function snap(el){ const full = el === document.body || el === document.documentElement;
+    // v36: breite Tabellen in voller Breite, fremde Logos als Anfangsbuchstaben, Zahlen in Eingabefeldern als Punkte
+    let ex = 0; el.querySelectorAll('*').forEach(n => { if (n.scrollWidth > n.clientWidth + 4 && n.getClientRects().length && n.querySelector('table')) { const ox = getComputedStyle(n).overflowX; if (ox === 'auto' || ox === 'scroll') ex = Math.max(ex, n.scrollWidth - n.clientWidth); } });
+    const undo = []; el.querySelectorAll('img').forEach(im => { const src = im.currentSrc || im.src || ''; if (!src || src.startsWith('data:') || src.startsWith(location.origin)) return; const r = im.getBoundingClientRect(), sz = Math.max(16, Math.round(r.width || 28));
+      const t = (im.alt || im.title || ((im.closest('tr,li,a,button,.row,.card') || {}).innerText || '')).replace(/[^A-Za-z0-9ÄÖÜäöü]/g, '').slice(0, 1).toUpperCase() || '·';
+      const sp = document.createElement('span'); sp.className = 'shotini'; sp.style.width = sp.style.height = sz + 'px'; sp.textContent = t; im.before(sp); const d0 = im.style.display; im.style.display = 'none'; undo.push(() => { sp.remove(); im.style.display = d0; }); });
+    el.querySelectorAll('input').forEach(i => { const ty = (i.type || '').toLowerCase(); if (!(ty === 'number' || /decimal|numeric/.test(i.inputMode || '') || (ty === 'text' && /\d{3}/.test(i.value)))) return; if (!i.value) return; const v = i.value; i.type = 'text'; i.value = '••••'; undo.push(() => { i.type = ty; i.value = v; }); });
+    if (ex) document.documentElement.classList.add('shotwide');
+    try { await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const H = full ? document.documentElement.scrollHeight : el.scrollHeight, W = (full ? document.documentElement.clientWidth : el.clientWidth) + Math.min(900, ex);
     const pr = Math.max(0.6, Math.min(1.5, 15000 / Math.max(1, H)));
     const bg = getComputedStyle(document.body).backgroundColor || '#0b0e14';
-    return window.htmlToImage.toPng(el, {pixelRatio: pr, backgroundColor: bg, skipFonts: true, cacheBust: false, imagePlaceholder: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', width: W, height: H,
-      style: full ? {} : {position: 'static', inset: 'auto', overflow: 'visible', height: H + 'px', maxHeight: 'none', transform: 'none'},
+    return await window.htmlToImage.toPng(el, {pixelRatio: pr, backgroundColor: bg, skipFonts: true, cacheBust: false, imagePlaceholder: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', width: W, height: H,
+      style: full ? {width: W + 'px'} : {position: 'static', inset: 'auto', overflow: 'visible', width: W + 'px', height: H + 'px', maxHeight: 'none', transform: 'none'},
       filter: n => !(n && n.id && SKIP.has(n.id)) && !(n && n.classList && (n.classList.contains('vpan') || n.classList.contains('tbox')))}); }
+    finally { document.documentElement.classList.remove('shotwide'); undo.reverse().forEach(f => { try { f(); } catch (e) {} }); } }
   async function run(){ const ov = document.createElement('div'); ov.id = 'shotov';
     ov.style.cssText = 'position:fixed;inset:0;z-index:99999;background:rgba(5,7,12,.96);color:#e6e9ef;overflow:auto;padding:18px 16px 40px;font:14px/1.45 Inter,system-ui,sans-serif';
     ov.innerHTML = '<b style="font-size:17px">Bilder für Claude</b><p id="shst" style="color:#8b919c">Bilder werden erstellt …</p>'; document.body.appendChild(ov);
@@ -2762,12 +2789,12 @@ a#tv-attr-logo,.tv-lightweight-charts a[href*="tradingview"]{display:none!import
     const ok = out.filter(x => x.url), ts = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '');
     const app = (document.title || 'App').split(/[ ·–-]/)[0].toLowerCase();
     ov.innerHTML = `<b style="font-size:17px">Bilder für Claude</b>
-      <p style="color:#8b919c;margin:6px 0 12px">Inkognito war an: Beträge erscheinen als Punkte, Prozente und Kurse bleiben sichtbar. Bitte prüfe die Bilder, bevor du sie schickst. Sie liegen nur auf diesem Gerät.</p>
+      <p style="color:#8b919c;margin:6px 0 12px">Inkognito war an: Beträge erscheinen als Punkte, Prozente und Kurse bleiben sichtbar. Bitte prüfe die Bilder, bevor du sie schickst. Sie liegen nur auf diesem Gerät. Am einfachsten: „Teilen“ – das schickt alle auf einmal. Chrome speichert oft nur ein Bild pro Tipp, deshalb gibt es unter jedem Bild einen eigenen Knopf.</p>
       <div style="display:flex;gap:8px;flex-wrap:wrap;position:sticky;top:-18px;background:rgba(5,7,12,.96);padding:8px 0;z-index:2">
         <button id="shsh" style="padding:10px 14px;border-radius:12px;border:0;background:#60a5fa;color:#071018;font-weight:700">Teilen</button>
         <button id="shsv" style="padding:10px 14px;border-radius:12px;border:1px solid #333a46;background:#1c1f26;color:#e6e9ef;font-weight:700">Speichern</button>
         <button id="shcl" style="padding:10px 14px;border-radius:12px;border:1px solid #333a46;background:#1c1f26;color:#e6e9ef;font-weight:700">Schließen</button></div>
-      ${out.map((x, i) => `<p style="margin:14px 0 6px"><b>${i + 1}. ${x.nm}</b>${x.err ? ` <span style="color:#ef4444">– fehlgeschlagen: ${x.err.replace(/</g, '&lt;')}</span>` : ''}</p>${x.url ? `<img src="${x.url}" style="width:100%;border:1px solid #333a46;border-radius:10px">` : ''}`).join('')}`;
+      ${out.map((x, i) => `<p style="margin:14px 0 6px"><b>${i + 1}. ${x.nm}</b>${x.err ? ` <span style="color:#ef4444">– fehlgeschlagen: ${x.err.replace(/</g, '&lt;')}</span>` : ''}</p>${x.url ? `<img src="${x.url}" style="width:100%;border:1px solid #333a46;border-radius:10px"><a href="${x.url}" download="${app}-${ts}-${i + 1}.png" style="display:inline-block;margin:6px 0 0;color:#60a5fa;font-weight:700">⤓ Dieses Bild speichern</a>` : ''}`).join('')}`;
     const files = async () => Promise.all(ok.map(async (x, i) => new File([await (await fetch(x.url)).blob()], `${app}-${ts}-${i + 1}.png`, {type: 'image/png'})));
     document.getElementById('shsh').onclick = async () => { try { const f = await files(); if (navigator.canShare && navigator.canShare({files: f})) await navigator.share({files: f, title: 'Bilder für Claude'}); else alert('Teilen geht hier nicht – bitte „Speichern“.'); } catch (e) {} };
     document.getElementById('shsv').onclick = async () => { for (const [i, x] of ok.entries()) { const a = document.createElement('a'); a.href = x.url; a.download = `${app}-${ts}-${i + 1}.png`; document.body.appendChild(a); a.click(); a.remove(); await sleep(450); } };
@@ -2879,6 +2906,8 @@ nav#nav button{font-size:10.5px;padding:3px 4px;flex:1;min-width:0}nav#nav butto
 .atab td{padding:9px 6px;border-bottom:1px solid var(--line);text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.atab td.c-n{text-align:left;white-space:normal}.atab tr[data-id]{cursor:pointer}.atab tr[data-id]:hover td{background:color-mix(in srgb,var(--card2) 60%,transparent)}
 .acn{display:flex;align-items:center;gap:10px}.acn b{display:block;font-size:14px}.acn small{color:var(--mut);font-size:11.5px}.alg{flex:none;width:32px;height:32px;border-radius:10px;display:grid;place-items:center;font-size:12px;font-weight:800;position:relative;overflow:hidden}.alg-i{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#3a404c;padding:3px;box-sizing:border-box}.lgi{width:18px;height:18px;border-radius:5px;object-fit:contain;background:#3a404c;padding:1px;vertical-align:-4px;margin-right:7px;box-sizing:border-box}
 @media (max-width:699px){.atab .c-q,.atab .c-a{display:none}.atab td,.atab th{padding:8px 4px}}
+.legend.lg button{flex-shrink:0;max-width:100%}   /* v36: „All-World“ bricht nicht mehr im Knopf um */
+.suspr td{opacity:.6}.susp{display:inline-block;font-size:10.5px;font-weight:700;padding:1px 6px;border-radius:7px;background:rgba(148,163,184,.18);color:#cbd5e1;white-space:nowrap}   /* v36: Handel ausgesetzt – letzter Kurs gilt */
 .mgp{display:none}@media (max-width:699px){.atab .c-q,.atab .c-a,.atab .c-gp,.atab .c-t,.atab .c-ga,.atab .c-k{display:none!important}.atab th.c-n{width:auto!important}.atab th.c-v,.atab th.c-g{width:28%!important}.atab td,.atab th{font-size:13.5px!important}.mgp{display:block;font-size:12px}.atab .c-n small{font-size:11.5px}}   /* v30: am Handy nur Name, Wert, Gewinn (€ und %) – Rest beim Antippen */
 .pstrip{position:absolute;top:0;right:0;width:58px;bottom:26px;z-index:5;cursor:ns-resize;border-left:1px dashed transparent;touch-action:none}.pstrip:hover{background:color-mix(in srgb,var(--card2) 50%,transparent);border-left-color:var(--line)}.pstrip.on{border-left-color:var(--acc)}
 /* v24: Depot wie bei Krypto – Beschriftungen, Block je Anbieter, gleiche Spaltenbreiten, „Verkauft“ einklappbar */
@@ -3439,7 +3468,7 @@ const hueOf = s => { let h = 0; for (const ch of String(s)) h = (h * 31 + ch.cha
 function depTab(L){ const val = (x, k) => k === 'n' ? x.r.n : k === 'k' ? x.k || 0 : k === 't' ? x.tx || 0 : k === 'ga' ? x.g - (x.tx || 0) : k === 'q' ? x.n : k === 'a' ? (x.n ? x.c / x.n : 0) : k === 'v' ? x.v : k === 'g' ? x.g : (x.c ? x.g / x.c : 0);
   const R = L.slice().sort((a, b) => { const A = val(a, ASORT.k), B = val(b, ASORT.k); return (typeof A === 'string' ? A.localeCompare(B) : A - B) * ASORT.d; });
   return `<div class="tw"><table class="atab"><thead><tr>${ACOLS.map(([k, l]) => `<th data-as="${k}" class="c-${k}${ASORT.k === k ? ' on' : ''}">${l}${ASORT.k === k ? (ASORT.d > 0 ? ' ▲' : ' ▼') : ''}</th>`).join('')}</tr></thead><tbody>
-    ${R.map(x => { const gp = x.c ? x.g / x.c * 100 : null; return `<tr data-id="${x.r.id}"><td class="c-n"><span class="acn"><span class="alg" style="background:hsl(${hueOf(x.r.n)} 45% 22%);color:hsl(${hueOf(x.r.n)} 80% 75%)">${esc(ini(x.r.n))}${logoImg(x.r, 'alg-i')}</span><span><b>${esc(x.r.n)}</b>${planBadge(x.r.id)}<small>${esc(x.r.sym)}${x.r.sig ? ' ' + sgBadge(x.r.sig.a) : ''}</small></span></span></td>
+    ${R.map(x => { const gp = x.c ? x.g / x.c * 100 : null; return `<tr data-id="${x.r.id}"${x.r.susp ? ' class="suspr"' : ''}><td class="c-n"><span class="acn"><span class="alg" style="background:hsl(${hueOf(x.r.n)} 45% 22%);color:hsl(${hueOf(x.r.n)} 80% 75%)">${esc(ini(x.r.n))}${logoImg(x.r, 'alg-i')}</span><span><b>${esc(x.r.n)}</b>${planBadge(x.r.id)}<small>${esc(x.r.sym)}${x.r.susp ? ` <span class="susp" title="Letzter Kurs vom ${esc(x.r.lastd || '')}">Handel ausgesetzt</span>` : x.r.sig ? ' ' + sgBadge(x.r.sig.a) : ''}</small></span></span></td>
       <td class="c-q">${INC ? '••' : x.n.toLocaleString('de-DE', {maximumFractionDigits: 4})}</td><td class="c-a">${eurP(x.n ? x.c / x.n : null)}</td><td class="c-v"><b>${eurP(x.v)}</b></td><td class="c-g ${cls(x.g)}">${eurP(x.g)}<small class="mgp">${pc1(gp)}</small></td><td class="c-gp ${cls(x.g)}">${pc1(gp)}</td><td class="c-t">${x.tx > 0.5 ? eurP(x.tx) : '<small class="mut">–</small>'}</td><td class="c-ga ${cls(x.g - (x.tx || 0))}">${eurP(x.g - (x.tx || 0))}</td><td class="c-k">${x.k || 0}</td></tr>`; }).join('')}</tbody></table></div>`; }
 document.addEventListener('click', e => { const h = e.target.closest('[data-as]'); if (!h) return; e.stopPropagation(); const k = h.dataset.as; ASORT = ASORT.k === k ? {k, d: -ASORT.d} : {k, d: k === 'n' ? 1 : -1}; store('dsort', JSON.stringify(ASORT)); render(); }, true);
 // v27: Anbieter-Symbol von der eigenen Website des Anbieters (DuckDuckGo-Symboldienst, Google als Ersatz) – sonst der Anfangsbuchstabe
@@ -3458,7 +3487,7 @@ function depotHtml(){ const ids = Object.keys(POSA).filter(k => POSA[k] && POSA[
       C += S.c; V += S.v; const g = P[pv] = P[pv] || {L: [], c: 0, v: 0, t: 0}; g.c += S.c; g.v += S.v; g.t += tx || 0; g.L.push({r, S, v: S.v, c: S.c, g: S.v - S.c, n: S.n, k: T.length, tx}); }); });
   DEPNOW = {V, C}; const RT = Object.values(RA).reduce((a, x) => a + x, 0), GT = V - C + RT, order = ['Scalable', 'Trade Republic'].filter(p => P[p]).concat(Object.keys(P).filter(p => !['Scalable', 'Trade Republic'].includes(p)));
   const multi = order.length > 1, VIS = advis();
-  const TT = Object.values(P).reduce((a, g) => a + (g.t || 0), 0), head = (lbl, v, g, base, sz) => `<div class="dvl"><div><small class="mut">${lbl}</small><div class="${sz}">${eurP(v)}</div></div><div><small class="mut">Gewinn</small><div class="${sz} ${cls(g)}">${eurP(g)} · ${pc1(base ? g / base * 100 : null)}</div></div>${TT > 0.5 ? `<div><small class="mut">Steuer bei Verkauf ca.</small><div class="${sz}" style="font-size:18px">${eurP(TT)}</div></div>` : ''}</div>`;
+  const TT = Object.values(P).reduce((a, g) => a + (g.t || 0), 0), head = (lbl, v, g, base, sz) => `<div class="dvl"><div><small class="mut">${lbl}</small><div class="${sz}">${eurP(v)}</div></div><div><small class="mut">${RT ? 'Gesamtgewinn inkl. Verkäufe' : 'Gewinn'}</small><div class="${sz} ${cls(g)}">${eurP(g)} · ${pc1(base ? g / base * 100 : null)}</div></div>${TT > 0.5 ? `<div><small class="mut">Steuer bei Verkauf ca.</small><div class="${sz}" style="font-size:18px">${eurP(TT)}</div></div>` : ''}</div>`;
   return `<h2>Depot</h2><div class="card">${head('Gesamtdepotwert', V, GT, C, 'big')}
       ${RT ? `<p class="note" style="margin:4px 0 0">Gewinn inkl. ${eurP(RT)} realisiert aus Verkäufen.</p>` : ''}
       ${multi ? `<div class="dleg" style="margin-top:8px">${order.map(p => `<span><button class="vdot${VIS['p:' + p] !== 0 ? ' on' : ''}" data-advis="p:${esc(p)}" style="--c:${apvCol(p)}"></button>${esc(p)}</span>`).join('')}</div>` : ''}
@@ -3515,7 +3544,7 @@ async function depotChart(){ const el = $('dc'); if (!el) return; const {ev} = d
   const vor = v1 - e1 >= 0;
   const hv = DEPNOW ? DEPNOW.V : v1 - c1, hc = DEPNOW ? DEPNOW.C : i1;   // v25: Depotwert = nur was deine Aktien gerade wert sind; Rendite gegen das aktuell investierte Geld
   $('dsum').innerHTML = `<div class="grid dfields"><div class="kv"><small>Depotwert</small><b>${eurP(hv)}</b></div><div class="kv"><small>Aktuell investiert</small><b>${eurP(hc)}</b></div>
-    <div class="kv wide"><small>Rendite</small><b class="${cls(hv - hc)}">${eurP(hv - hc)} · ${pc1(hc ? (hv / hc - 1) * 100 : null)}</b></div>
+    <div class="kv wide"><small>Offene Positionen (Gewinn auf das jetzt investierte Geld)</small><b class="${cls(hv - hc)}">${eurP(hv - hc)} · ${pc1(hc ? (hv / hc - 1) * 100 : null)}</b></div>
     <div class="kv"><small>Stattdessen All-World</small><b>${eurP(e1)}</b></div><div class="kv"><small>${vor ? 'Vorsprung' : 'Rückstand'} zu All-World</small><b class="${vor ? 'up' : 'dn'}">${eurP(Math.abs(v1 - e1))} · ${pc1(e1 ? (v1 / e1 - 1) * 100 : null)}</b></div></div>
     <p class="note">Jeder Kauf mit neuem Geld fließt am selben Tag auch in den ETF. Aktiensplits sind eingerechnet, ohne Dividenden.</p>`; }
 const dvis = () => Object.assign({d: 1, e: 1, i: 1}, (() => { try { return JSON.parse(store('dvis') || '{}'); } catch (e) { return {}; } })());
