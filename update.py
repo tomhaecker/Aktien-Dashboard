@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 37 – 15.12.2026 16:05
-APP_VERSION = "37 (15.12.2026 16:05)"
+# Aktien-Dashboard – Version 38 – 15.12.2026 17:00
+APP_VERSION = "38 (15.12.2026 17:00)"
 import os, sys, json, time, math, re, datetime as dt
 import numpy as np
 import pandas as pd
@@ -2771,7 +2771,7 @@ html.shotwide *{overflow-x:visible!important}html.shotwide .wrap{max-width:none!
     // v36: breite Tabellen in voller Breite, fremde Logos als Anfangsbuchstaben, Zahlen in Eingabefeldern als Punkte
     let ex = 0; el.querySelectorAll('*').forEach(n => { if (n.scrollWidth > n.clientWidth + 4 && n.getClientRects().length && n.querySelector('table')) { const ox = getComputedStyle(n).overflowX; if (ox === 'auto' || ox === 'scroll') ex = Math.max(ex, n.scrollWidth - n.clientWidth); } });
     const undo = []; el.querySelectorAll('img').forEach(im => { const src = im.currentSrc || im.src || ''; if (!src || src.startsWith('data:') || src.startsWith(location.origin)) return; const r = im.getBoundingClientRect(), sz = Math.max(16, Math.round(r.width || 28));
-      const par = im.parentElement, own = par ? [...par.childNodes].some(c => c !== im && ((c.nodeType === 3 && c.textContent.trim()) || (c.nodeType === 1 && c.tagName !== 'IMG' && c.textContent.trim()))) : false;
+      const par = im.parentElement, own = par ? [...par.childNodes].some(c => c !== im && (c.nodeType === 3 || (c.nodeType === 1 && c.tagName !== 'IMG')) && /^[A-Za-zÄÖÜ0-9]{1,3}$/.test(c.textContent.trim())) : false;   // v38: nur echte Logo-Buchstaben (1–3 Zeichen), nicht der Name daneben
       if (own) { const d0 = im.style.display; im.style.display = 'none'; undo.push(() => { im.style.display = d0; }); return; }   // v37: Buchstaben stehen schon darunter – nur das Bild ausblenden
       const tx = im.alt || im.title || ((im.closest('tr,li,a,button,.row,.card') || {}).innerText || ''), m = tx.match(/[A-Za-zÄÖÜäöü]/), t = m ? m[0].toUpperCase() : '·';   // v37: erster Buchstabe, nicht die Rangnummer
       const sp = document.createElement('span'); sp.className = 'shotini'; sp.style.width = sp.style.height = sz + 'px'; sp.textContent = t; im.before(sp); const d0 = im.style.display; im.style.display = 'none'; undo.push(() => { sp.remove(); im.style.display = d0; }); });
