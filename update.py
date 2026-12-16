@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 50 – 17.12.2026 00:22
-APP_VERSION = "50 (17.12.2026 00:22)"
+# Aktien-Dashboard – Version 51 – 17.12.2026 00:38
+APP_VERSION = "51 (17.12.2026 00:38)"
 import os, sys, json, time, math, re, datetime as dt
 import numpy as np
 import pandas as pd
@@ -3973,7 +3973,9 @@ async function openVal(id){ const r = D.rows.find(x => x.id === id); if (!r) ret
   const main = KI.map(k => [t[k], c[k] * F(k)]), VLG = (() => { try { return JSON.parse(store('vleg') || '{}'); } catch (e) { return {}; } })(), showBM = bok && VLG.bm === 1;
   const vfit = chh => { try { chh.timeScale().setVisibleRange({from: t[i0] * 86400, to: t[n - 1] * 86400}); } catch (e) {} noNeg(chh); };
   // v41: ein Kurs ist nie negativ – Skala beginnt bei 0, keine Beschriftung unter null
-  function noNeg(chh){ try { chh.applyOptions({localization: {locale: 'de-DE', priceFormatter: v => v < -1e-9 ? '' : eurAx(v)}});
+  // v50: Preisachse – an den Limit-Linien steht hinter dem Preis kurz „K1“ … „V3“ (gleiche Zahl = Schild der Linie)
+  const sfx = (chh, v) => { const L = chh._lbl || []; for (const x of L) if (Math.abs(x.p - v) <= Math.abs(v) * 1e-9 + 1e-12) return ' ' + x.t; return ''; };
+  function noNeg(chh){ try { chh.applyOptions({localization: {locale: 'de-DE', priceFormatter: v => v < -1e-9 ? '' : eurAx(v) + sfx(chh, v)}});
     const m = chh._main; if (m) m.applyOptions({autoscaleInfoProvider: o => { const r = o(); if (r && r.priceRange) r.priceRange.minValue = Math.max(0, r.priceRange.minValue); return r; }}); } catch (e) {} }
   if (!cand) { const chh = lineChart(el, [{col: ACC(), nm: r.n, d: main}].concat(showBM ? [{col: BMCOL, nm: 'All-World', w: 1.5, d: KI.map(k => [t[k], ba[k] > 0 ? ba[k] / ba[i0] * c[i0] * F(k) : null]).filter(z => z[1] != null)}] : []), {pre: zoneSeries, strip: $('vcs')});
     if (chh && chh._main) { const MM = evMarks(); chh._main.setMarkers(ie === 'd' ? MM : MM.map(m => Object.assign(m, {time: snapK(m.time)})).sort((a, b) => a.time - b.time)); } vfit(chh); myTip(el, chh); sugClick(chh); }
@@ -4014,10 +4016,7 @@ async function openVal(id){ const r = D.rows.find(x => x.id === id); if (!r) ret
     try { const ff = r.f || {}, ft = fz(t[n - 1]), nt = VLBL() === 'aus', LB = [];
       (ff.lb || []).forEach((x, i) => { a.createPriceLine({price: x[0] * ft, color: up, lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: ''}); LB.push({s: a, p: x[0] * ft, t: 'K' + (i + 1), c: up}); });
       (ff.ls || []).forEach((x, i) => { h.createPriceLine({price: x[0] * ft, color: dn, lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: ''}); LB.push({s: h, p: x[0] * ft, t: 'V' + (i + 1), c: dn}); });
-      if (!nt && LB.length) { const el = $('vc'); if (el && getComputedStyle(el).position === 'static') el.style.position = 'relative';
-        const paint = () => { try { let d = el.querySelector('.lmk'); if (!d) { d = document.createElement('div'); d.className = 'lmk'; d.style.cssText = 'position:absolute;inset:0;pointer-events:none;z-index:6;overflow:hidden'; el.appendChild(d); }
-          d.innerHTML = LB.map(x => { const y = x.s.priceToCoordinate(x.p); return y == null || y < 4 || y > el.clientHeight - 4 ? '' : `<span style="position:absolute;right:3px;top:${(y - 7).toFixed(1)}px;font:700 9.5px/14px system-ui,sans-serif;color:#fff;background:${x.c};border-radius:3px;padding:0 3px">${x.t}</span>`; }).join(''); } catch (e) {} };
-        chh.timeScale().subscribeVisibleLogicalRangeChange(() => requestAnimationFrame(paint)); setTimeout(paint, 60); setTimeout(paint, 400); } } catch (e) {} }
+      chh._lbl = nt ? [] : LB; try { chh.applyOptions({localization: {locale: 'de-DE', priceFormatter: v => v < -1e-9 ? '' : eurAx(v) + sfx(chh, v)}}); } catch (e) {} } catch (e) {} }
 }
 // ---------- Ampel und eigene Tranchen
 const SIGT = {kaufen: ['Kaufen', 'z'], halten: ['Halten', ''], verkaufen: ['Verkaufen', 'r']};
