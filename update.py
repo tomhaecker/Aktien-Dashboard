@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 42 – 16.12.2026 16:35
-APP_VERSION = "42 (16.12.2026 16:35)"
+# Aktien-Dashboard – Version 43 – 16.12.2026 18:50
+APP_VERSION = "43 (16.12.2026 18:50)"
 import os, sys, json, time, math, re, datetime as dt
 import numpy as np
 import pandas as pd
@@ -3126,11 +3126,12 @@ html.shotwide *{overflow-x:visible!important}html.shotwide .wrap{max-width:none!
   async function ymlPatch(){ ymlMsg = 'prüfe …'; paint(); const out = [];
     for (const app of ['Aktien', 'Krypto']) { const repo = REPOS[app], path = '.github/workflows/update.yml';
       try { const j = await gh(`/repos/${OW}/${repo}/contents/${path}`), y = ub64(j.content);
-        if (y.includes('secrets.VAPID_PRIVATE')) { out.push(app + ': schon drin ✓'); continue; }
-        const n = y.replace(/^(\s*)TELEGRAM_TOKEN: \$\{\{ secrets\.TELEGRAM_TOKEN \}\}[ \t]*$/gm, (m, ind) => m + '\n' + ind + 'VAPID_PRIVATE: ${{ secrets.VAPID_PRIVATE }}');
-        if (n === y) { out.push(app + ': Stelle nicht gefunden – bitte Claude Bescheid geben'); continue; }
+        let n = y.includes('secrets.VAPID_PRIVATE') ? y : y.replace(/^(\s*)TELEGRAM_TOKEN: \$\{\{ secrets\.TELEGRAM_TOKEN \}\}[ \t]*$/gm, (m, ind) => m + '\n' + ind + 'VAPID_PRIVATE: ${{ secrets.VAPID_PRIVATE }}');
+        if (!n.includes('secrets.VAPID_PRIVATE')) { out.push(app + ': Stelle nicht gefunden – bitte Claude Bescheid geben'); continue; }
+        n = n.replace(/timeout-minutes:\s*(\d+)/, (m, x) => +x < 60 ? 'timeout-minutes: 60' : m);   // v43: Aktien-Lauf braucht inzwischen fast 30 Minuten
+        if (n === y) { out.push(app + ': schon aktuell ✓'); continue; }
         await gh(`/repos/${OW}/${repo}/contents/${path}`, {method: 'PUT', body: {message: 'Steuerdatei: Secret VAPID_PRIVATE für App-Benachrichtigungen', content: b64(n), sha: j.sha}});
-        out.push(app + ': ergänzt ✓ (startet einen Lauf)'); }
+        out.push(app + ': ergänzt ✓ (Secret-Zeile, Zeitlimit 60 Min. – startet einen Lauf)'); }
       catch (e) { out.push(app + ': ' + errTxt(e)); } }
     ymlMsg = out.join(' · '); paint(); }
   async function pushTest(){ try { const reg = await navigator.serviceWorker.getRegistration('/'); if (!reg) throw new Error('erst einrichten');
@@ -3165,13 +3166,13 @@ html.shotwide *{overflow-x:visible!important}html.shotwide .wrap{max-width:none!
         <div class="obar"><button class="obtn pri" data-opush>${LG('ops_push') ? 'Erneut anmelden' : 'Einrichten'}</button><button class="obtn" data-optest>Test</button></div>${pushMsg ? `<p class="note">${E(pushMsg)}</p>` : ''}
         ${K ? `<p class="note">Einmalig nötig: In <b>beiden</b> Repos (Aktien-Dashboard und Krypto-Dashboard) unter Settings → Secrets and variables → Actions → New repository secret den Namen <b>VAPID_PRIVATE</b> anlegen und diesen Wert einfügen:</p>
           <div class="obar"><button class="obtn" data-opkey>${showKey ? 'Verbergen' : 'Wert zeigen'}</button><button class="obtn" data-opcopy>Kopieren</button></div>${showKey ? `<p class="note" style="word-break:break-all;font-family:monospace">${E(K.d)}</p>` : ''}
-          <p class="note">Danach einmal die Steuerdateien ergänzen – die App fügt nur die Zeile für dieses Secret ein, sonst ändert sich nichts:</p>
+          <p class="note">Danach einmal die Steuerdateien ergänzen – die App fügt nur die Zeile für dieses Secret ein und setzt das Zeitlimit auf 60 Minuten, sonst ändert sich nichts:</p>
           <div class="obar"><button class="obtn" data-opyml>Steuerdateien ergänzen</button></div>${ymlMsg ? `<p class="note">${E(ymlMsg)}</p>` : ''}
           <p class="note">Android kann App-Benachrichtigungen im Stromsparmodus verzögern – Telegram läuft deshalb vorerst parallel weiter.</p>` : ''}`}
     </div>`;
     return `<div id="opsbox">${up}${no}</div>`; }
   function paint(){ const b = document.getElementById('opsbox'); if (b) { const y = window.scrollY; b.outerHTML = html(); window.scrollTo(0, y);
-      if (tok()) ['Aktien', 'Krypto'].forEach(a => { if (!NC[a] && NS[a] == null) setTimeout(() => nLoad(a), 0); }); } pill(); }
+      if (tok()) ['Aktien', 'Krypto'].forEach(a => { if (!NC[a] && NS[a] == null) setTimeout(() => nLoad(a), 0); }); if (window.MORE_RE) window.MORE_RE(); } pill(); }
   function pill(){ let p = document.getElementById('opsPill'); const act = jobs().filter(j => j.st === 'up' || j.st === 'pushed' || j.st === 'run'), rec = jobs().filter(j => (j.st === 'ok' || j.st === 'bad') && Date.now() - (j.te || j.t) < 3 * 60e3);
     if (!p) { p = document.createElement('div'); p.id = 'opsPill'; document.body.appendChild(p); }
     if (act.length) { p.textContent = `⏳ Update: ${act.map(j => j.app + ' ' + (ST[j.st] || [''])[0]).join(' · ')}`; p.className = 'on'; }
@@ -3201,6 +3202,35 @@ html.shotwide *{overflow-x:visible!important}html.shotwide .wrap{max-width:none!
     for (const [a, r] of Object.entries(REPOS)) { try { const j = await gh(`/repos/${OW}/${r}`); ok.push(a + (j.permissions && j.permissions.push === false ? ' (nur lesen)' : ' ✓')); } catch (e) { ok.push(a + ' ✗'); } }
     tokMsg = ok.join(' · '); paint(); }
   setTimeout(() => { pill(); if (tok() && jobs().some(j => j.st === 'pushed' || j.st === 'run')) poll(); }, 800);
+})();
+</script><script>
+/* v43/v116/v34: „Mehr“ als kurze Liste – jeder Punkt öffnet seine eigene Seite (alle drei Apps gleich). Bei „Bilder für Claude“ bleibt alles aufgeklappt. */
+(function(){
+  const css = document.createElement('style');
+  css.textContent = `.mhid{display:none!important}.mmenu{margin:4px 0 10px}.mmenu .mi{display:flex;align-items:center;justify-content:space-between;width:100%;box-sizing:border-box;background:var(--card,#15181f);border:0;border-bottom:1px solid rgba(255,255,255,.06);color:var(--txt,#e6e9ef);font:inherit;font-size:15px;font-weight:650;padding:15px 16px;text-align:left;cursor:pointer}
+.mmenu .mi:first-child{border-radius:16px 16px 0 0}.mmenu .mi:last-child{border-radius:0 0 16px 16px;border-bottom:0}.mmenu .mi:only-child{border-radius:16px}.mmenu .mi::after{content:'›';color:var(--mut,#8b919c);font-size:20px;font-weight:400;margin-left:10px}
+.mback{display:inline-flex;align-items:center;gap:4px;background:none;border:0;color:var(--acc,#60a5fa);font:inherit;font-size:15px;font-weight:700;padding:6px 2px 2px;cursor:pointer}`;
+  document.head.appendChild(css);
+  const SS = (k, v) => { try { if (v === undefined) return sessionStorage.getItem(k); if (v === null) sessionStorage.removeItem(k); else sessionStorage.setItem(k, v); } catch (e) { return null; } };
+  const title = el => (el.textContent || '').replace(/\s+/g, ' ').replace(/\s*i$/, '').trim();
+  let last = null;
+  // Abschnitte aus Überschriften: jede h2 samt allem bis zur nächsten h2 auf derselben Ebene
+  window.MORE_H2 = root => { const out = [];
+    root.querySelectorAll('h2').forEach(h => { if (h.closest('.mmenu')) return; const els = [h]; for (let n = h.nextElementSibling; n && n.tagName !== 'H2'; n = n.nextElementSibling) els.push(n); out.push({t: title(h), els}); });
+    return out; };
+  // host: wo die Liste hinkommt · secs: [{t, els}] · key: je App eigener Merker
+  window.MORE_MENU = (host, secs, key) => { last = [host, secs, key]; if (!host) return;
+    const all = secs.flatMap(s => s.els); all.forEach(e => e.classList.remove('mhid'));
+    let menu = host.querySelector(':scope > .mmenu'); if (!menu) { menu = document.createElement('div'); menu.className = 'mmenu'; host.prepend(menu); }
+    if (SS('shots') === '1' || !secs.length) { menu.innerHTML = ''; return; }
+    const sel = SS('more_' + key), cur = secs.find(s => s.t === sel);
+    if (cur) { menu.innerHTML = `<button class="mback" data-mback="${key}">‹ Mehr</button>`; secs.forEach(s => { if (s !== cur) s.els.forEach(e => e.classList.add('mhid')); });
+      cur.els.forEach(e => { const d = e.matches('details') ? e : e.querySelector(':scope > details'); if (d && !d.open) d.open = true; }); }
+    else { menu.innerHTML = secs.map(s => `<button class="mi" data-mopen="${key}" data-mt="${s.t.replace(/"/g, '&quot;')}">${s.t}</button>`).join(''); all.forEach(e => e.classList.add('mhid')); } };
+  window.MORE_RE = () => { if (last && typeof window.MORE_REBUILD === 'function') window.MORE_REBUILD(); else if (last) window.MORE_MENU(...last); };
+  document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('[data-mopen],[data-mback]'); if (!b) return;
+    if (b.dataset.mopen) SS('more_' + b.dataset.mopen, b.dataset.mt); else SS('more_' + b.dataset.mback, null);
+    window.MORE_RE(); window.scrollTo(0, 0); const ov = b.closest('.ov,#detail,.detail'); if (ov) ov.scrollTop = 0; });
 })();
 </script><!--/GLOSS--><style>html.locked body>*:not(#lockov){visibility:hidden!important}
 .dctl{margin:12px 0 0;gap:10px;flex-wrap:wrap}.dfl{display:inline-flex;align-items:center;gap:8px;font-size:13px;font-weight:700;color:var(--mut)}.dfl input{background:var(--card);color:var(--txt);border:1px solid var(--line2);border-radius:10px;padding:7px 10px;font:inherit;font-weight:600;color-scheme:dark}
@@ -3532,6 +3562,7 @@ const curveOf = (k, p) => { const o = STR && STR[k] && STR[k][p]; if (!o) return
 function render(){ clearCharts(); document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab || ((tab === 'fav' || tab === 'mkt') && b.dataset.tab === 'home'))); store('tab', tab);
   const M = $('main'); if (tab === 'home') M.innerHTML = homeHtml(); else if (tab === 'mkt') M.innerHTML = mktHtml(); else if (tab === 'strat') M.innerHTML = stratListHtml(); else if (tab === 'fav') M.innerHTML = favPage(); else if (tab === 'dep') M.innerHTML = depotHtml(); else if (tab === 'paper') M.innerHTML = paperHtml(); else M.innerHTML = moreHtml();
   if (!$('ov').classList.contains('open')) document.body.style.overflow = ''; if (window.deskGroup) deskGroup(M);
+  if (window.MORE_MENU) { if (['home', 'mkt', 'strat', 'fav', 'dep', 'paper'].includes(tab)) window.MORE_REBUILD = null; else { window.MORE_REBUILD = () => MORE_MENU(M, MORE_H2(M), 'aktien'); MORE_REBUILD(); } }
   if (tab === 'dep') depotChart(); if (tab === 'strat' && STR) { homeChart(); renderLT(); } if (tab === 'mkt') { const q = $('q'); if (q) { q.value = query; q.oninput = e => { query = e.target.value.trim(); $('mlist').innerHTML = mktList(); }; } } }
 function favPage(){ const L = D.rows.filter(r => favs.has(r.id)); const bk = '<button class="back" data-tab="home">‹ Übersicht</button>';
   return `${bk}<h2 style="margin-top:4px">Favoriten</h2>${L.length ? `<div class="card" style="padding:4px 12px">${L.map(r => rowHtml(r).replace('<div class="rt">', `<div class="rt">${r.sig ? sgBadge(r.sig.a) : ''}`)).join('')}</div>` : '<div class="card note">Noch keine Favoriten. Tippe bei einem Wert auf den Stern ★ – dann erscheint er hier.</div>'}`; }
@@ -3630,7 +3661,7 @@ async function report(n){ let o = repHead(n);
   const b = new Blob([o], {type: 'text/plain;charset=utf-8'}), a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = name; document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000); }
 function moreHtml(){ const edit = D.repo ? `https://github.com/${D.repo}/edit/main/wunsch.txt` : '', fails = (D.log || []).filter(x => !/: ok|fertig/.test(x)).slice(-20);
   return `${window.OPS_HTML ? OPS_HTML() : ''}<h2>Bericht für Claude</h2>${SHOT_BTN()}<div class="card">${PK.map(([n, t, d]) => `<div class="pk" data-pk="${n}"><span class="n">${n}</span><span><b>Paket ${n}: ${t}</b><small>${d}</small></span></div>`).join('')}<p class="note">Tippen speichert eine Textdatei. Schick mir das Paket, nach dem ich frage.</p></div>
-    <h2>Meine Daten</h2><div class="card"><p class="note" style="margin-top:0">Deine Positionen liegen nur in diesem Browser. Sichere sie ab und zu als Datei, z. B. in Google Drive – damit kommst du auch auf einem neuen Handy wieder an sie heran.</p>
+    <h2>Meine Daten</h2><div class="card"><p class="note" style="margin-top:0">Deine Positionen liegen nur auf deinen Geräten – Handy und PC gleichen sie über den verschlüsselten Abgleich ab (gilt für alle drei Apps). Zusätzlich kannst du sie ab und zu als Datei sichern, z. B. in Google Drive – damit kommst du auch auf einem neuen Handy wieder an sie heran.</p>
       <div class="btnrow"><button class="chip on" data-bk="save">Sichern</button><button class="chip" data-bk="load">Wiederherstellen</button></div><p class="note">Dateien von Scalable und Trade Republic liest du jetzt im Reiter „Depot“ ganz unten ein.</p>
       <input type="file" id="fBk" accept=".json,application/json" hidden>
       <p class="note">Scalable: im Browser unter Transaktionen „Export CSV“. Die Datei wird nur hier im Browser gelesen. Bereits übernommene Trades werden beim nächsten Einlesen erkannt und nicht doppelt gezählt.</p></div>
@@ -3745,7 +3776,7 @@ async function openVal(id){ const r = D.rows.find(x => x.id === id); if (!r) ret
   const vbarHtml = () => cbarHtml(`<span class="seg">${VPER.map(([k, l]) => `<button class="${vper === k ? 'on' : ''}" data-vper="${k}">${l}</button>`).join('')}</span>`,
     vwBtn('vint', VINT() === 'auto' ? VINTL[ie] : VINTL[VINT()], VINTS.map(([k, l]) => `<button class="vopt${VINT() === k ? ' on' : ''}" data-vint="${k}">${k === 'auto' ? `Automatisch <small class="mut">(jetzt ${VINTL[ie]})</small>` : l}</button>`).join('') + '<p class="note" style="margin:6px 8px">Abstand der Punkte bzw. Länge einer Kerze. Stundenkurse folgen.</p>')
     + vwBtn('vview', 'Ansicht', (hasC ? vwRow('Darstellung', `<span class="seg"><button data-vmode="line" class="${cand ? '' : 'on'}">Linie</button><button data-vmode="candle" class="${cand ? 'on' : ''}">Kerzen</button></span>`) : '')
-      + (bok && !cand ? vwTog('data-vleg="bm"', VLG0.bm === 1, 'All-World zum Vergleich', 'wird beim Messen mitgemessen') : '') + vwTog('data-vopt="s"', VOPT().s, 'Vorschläge der Einschätzung') + (Z.length ? vwTog('data-vopt="z"', VOPT().z, 'Kauf- und Verkaufszone') : '')), 1);
+      + (bok && !cand ? vwTog('data-vleg="bm"', VLG0.bm === 1, 'All-World zum Vergleich', 'wird beim Messen mitgemessen') : '') + vwTog('data-vopt="s"', VOPT().s, 'Vorschläge der Einschätzung') + vwRow('Beschriftung', `<span class="seg">${['wenig', 'viel', 'aus'].map(k => `<button data-vlbl="${k}" class="${VLBL() === k ? 'on' : ''}">${k}</button>`).join('')}</span>`) + (Z.length ? vwTog('data-vopt="z"', VOPT().z, 'Kauf- und Verkaufszone') : '')), 1);
   ov.innerHTML = `<div class="otop"><button class="ibtn" data-close="1">‹</button><div class="t"><b>${esc(r.n)}</b><small>${esc(r.sym)}${r.isin ? ' · ' + esc(r.isin) : ''}${r.wkn ? ' · WKN ' + esc(r.wkn) : ''}${r.sec && D.sectn[r.sec] ? ' · ' + esc(D.sectn[r.sec]) : ''}</small></div><button class="star${favs.has(r.id) ? ' on' : ''}" data-fav="${r.id}" style="font-size:24px">★</button></div><div class="wrap">
     ${vbarHtml()}
     <div class="card"><div class="big">${eur(c[n - 1])}</div><div class="sub"><b class="${cls(ch)}">${pc1(ch)}</b> <span class="mut">${esc(VPER.find(x => x[0] === vper)[1])}</span>${bch != null ? ` · <span class="mut">All-World ${pc1(bch)}</span>` : ''}</div>
@@ -3784,7 +3815,8 @@ async function openVal(id){ const r = D.rows.find(x => x.id === id); if (!r) ret
     const snap = d => { let lo = 0, hi = n - 1; if (d <= t[0]) return t[0]; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (t[m] <= d) lo = m; else hi = m - 1; } return t[lo]; };
     const M = (VOPT().s ? (VAL.ev || []) : []).filter(e => e[0] >= t[0]).map(([d, k, p, r1]) => ({time: snap(d) * 86400, position: k === 'b' ? 'belowBar' : 'aboveBar', shape: k === 'b' ? 'arrowUp' : 'arrowDown', color: k === 'b' ? '#86efac' : '#fca5a5', text: (k === 'b' ? 'Kaufen?' : 'Verkaufen?') + (r1 == null ? '' : ' ' + pc1(r1))}));
     // v41: liegen Vorschläge dicht beieinander, bekommt nur der erste je Abschnitt einen Text – sonst überlappen die Beschriftungen (Apple, Max)
-    { const minGap = Math.max(10, (t[n - 1] - t[i0]) / 7) * 86400, last = {}; M.slice().sort((a, b) => a.time - b.time).forEach(m => { const side = m.position; if (last[side] != null && m.time - last[side] < minGap) m.text = ''; else last[side] = m.time; }); }
+    if (VLBL() === 'aus') M.forEach(m => { m.text = ''; });
+    else if (VLBL() === 'wenig') { const minGap = Math.max(10, (t[n - 1] - t[i0]) / 7) * 86400, last = {}; M.slice().sort((a, b) => a.time - b.time).forEach(m => { const side = m.position; if (last[side] != null && m.time - last[side] < minGap) m.text = ''; else last[side] = m.time; }); }
     // v29: deine Käufe/Verkäufe immer sichtbar – kurz „K“/„V“; dicht beieinander (z. B. Sparplan) wird zu „3 K“ zusammengefasst. Details beim Drüberfahren/Antippen
     const gap = Math.max(3, Math.round((t[n - 1] - t[i0]) / 60)), CL = [];
     txList(r).E.filter(e => e.d && Math.floor(Date.parse(e.d + 'T12:00:00Z') / 864e5) >= t[0]).map(e => ({d: Math.floor(Date.parse(e.d + 'T12:00:00Z') / 864e5), b: e.n > 0, e})).sort((x, y) => x.d - y.d)
@@ -3792,7 +3824,7 @@ async function openVal(id){ const r = D.rows.find(x => x.id === id); if (!r) ret
     VCL = CL.map(c => Object.assign(c, {t0: snap(c.d0), t1: snap(c.d1)}));
     CL.forEach(c => { const tm = snap(c.L.length > 1 ? Math.round((c.d0 + c.d1) / 2) : c.d0) * 86400, col = c.b ? '#22c55e' : '#f43f5e';
       M.push({time: tm, position: 'inBar', shape: 'circle', color: col, size: 1.2});
-      M.push({time: tm, position: c.b ? 'belowBar' : 'aboveBar', shape: c.b ? 'arrowUp' : 'arrowDown', color: col, size: 2, text: (c.L.length > 1 ? c.L.length + ' ' : '') + (c.b ? 'K' : 'V')}); });
+      M.push({time: tm, position: c.b ? 'belowBar' : 'aboveBar', shape: c.b ? 'arrowUp' : 'arrowDown', color: col, size: 2, text: VLBL() === 'aus' ? '' : (c.L.length > 1 ? c.L.length + ' ' : '') + (c.b ? 'K' : 'V')}); });
     return M.sort((a, b) => a.time - b.time); }
   function sugClick(chh){ if (!chh) return; chh.subscribeClick(p => { if (!p || p.time == null) return; const d = Math.round(p.time / 86400), wk = ie === 'm' ? 20 : ie === 'w' ? 8 : 4;
       const ev = (VAL.ev || []).filter(e => Math.abs(e[0] - d) <= wk).sort((a, b) => Math.abs(a[0] - d) - Math.abs(b[0] - d))[0]; if (ev) sugDialog(r, ev); }); }
@@ -3809,6 +3841,9 @@ const sgBadge = (a, big) => { const x = {kaufen: ['Kaufen', 'up'], halten: ['Hal
 const sigPill = a => sgBadge(a, 1) || '<span class="sgb">–</span>';
 // v26: Vorschlagspfeile und Kauf-/Verkaufszonen im Chart ein-/ausschaltbar (standardmäßig aus)
 const VOPT = () => { try { return Object.assign({s: 0, z: 0}, JSON.parse(store('vopt') || '{}')); } catch (e) { return {s: 0, z: 0}; } };
+// v43: Beschriftung im Chart – wenig (dicht liegende Vorschläge ohne Text) · viel (alle) · aus – wie bei Bitcoin
+function VLBL(){ return store('vlbl') || 'wenig'; }
+document.addEventListener('click', e => { const b = e.target.closest('[data-vlbl]'); if (!b) return; store('vlbl', b.dataset.vlbl); if (location.hash.startsWith('#v:')) { const y = $('ov').scrollTop; openVal(decodeURIComponent(location.hash.slice(3))).then(() => { $('ov').scrollTop = y; }); } });
 document.addEventListener('click', e => { const b = e.target.closest('[data-vopt]'); if (!b) return; const o = VOPT(); o[b.dataset.vopt] = o[b.dataset.vopt] ? 0 : 1; store('vopt', JSON.stringify(o)); if (location.hash.startsWith('#v:')) { const y = $('ov').scrollTop; openVal(decodeURIComponent(location.hash.slice(3))).then(() => { $('ov').scrollTop = y; }); } });
 function sigHtml(r){ const g = r.sig; if (!g) return ''; return `<h2>Einschätzung</h2><div class="card"><div class="ctl">${sigPill(g.a)}<small class="mut">${r.art === 'A' ? 'Bewertung + Qualität + Trend' : 'Trend-Regel'}</small></div><ul class="why">${g.w.map(x => `<li>${esc(x)}</li>`).join('')}</ul><p class="note">Regelbasiert aus den Daten dieser Seite, keine Anlageberatung.</p></div>`; }
 let POSA = {}; try { POSA = JSON.parse(store('pos') || '{}') || {}; } catch (e) { POSA = {}; }
