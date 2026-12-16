@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 39 – 15.12.2026 19:30
-APP_VERSION = "39 (15.12.2026 19:30)"
+# Aktien-Dashboard – Version 40 – 16.12.2026 12:50
+APP_VERSION = "40 (16.12.2026 12:50)"
 import os, sys, json, time, math, re, datetime as dt
 import numpy as np
 import pandas as pd
@@ -991,12 +991,14 @@ def sec_get(url):
     return None
 
 
-FLOW = {"eps": ["EarningsPerShareDiluted", "EarningsPerShareBasic"], "ni": ["NetIncomeLoss", "ProfitLoss", "NetIncomeLossAvailableToCommonStockholdersBasic"],
+FLOW = {"eps": ["EarningsPerShareDiluted", "EarningsPerShareBasic", "EarningsPerShareBasicAndDiluted"], "ni": ["NetIncomeLoss", "ProfitLoss", "NetIncomeLossAvailableToCommonStockholdersBasic"],
         "rev": ["Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax", "SalesRevenueNet", "RevenuesNetOfInterestExpense"],
         # v22: weitere Kennzahlen (freiwillig – fehlen sie, bleibt die Anzeige leer)
         "gp": ["GrossProfit"], "op": ["OperatingIncomeLoss"], "ocf": ["NetCashProvidedByUsedInOperatingActivities", "NetCashProvidedByUsedInOperatingActivitiesContinuingOperations"],
         "capex": ["PaymentsToAcquirePropertyPlantAndEquipment", "PaymentsToAcquireProductiveAssets"], "intx": ["InterestExpense", "InterestExpenseNonoperating", "InterestExpenseDebt"],
-        "div": ["PaymentsOfDividends", "PaymentsOfDividendsCommonStock"],
+        "div": ["PaymentsOfDividends", "PaymentsOfDividendsCommonStock", "PaymentsOfOrdinaryDividends", "DividendsCommonStockCash", "DividendsCommonStock", "DividendsCash"],
+        "dps": ["CommonStockDividendsPerShareDeclared", "CommonStockDividendsPerShareCashPaid"],   # v40: Dividende je Aktie als Ersatz (J&J, Pfizer)
+        "shr": ["WeightedAverageNumberOfDilutedSharesOutstanding", "WeightedAverageNumberOfSharesOutstandingBasicAndDiluted", "WeightedAverageNumberOfSharesOutstandingBasic"],
         "cogs": ["CostOfRevenue", "CostOfGoodsAndServicesSold", "CostOfGoodsSold"]}   # v39: Bruttomarge = Umsatz − Herstellkosten, wenn „GrossProfit“ fehlt
 INST = {"liab": ["Liabilities"], "assets": ["Assets"], "eq": ["StockholdersEquity", "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"]}
 
@@ -1042,7 +1044,7 @@ def sec_fund(cikmap, sym):
             if not j:
                 continue
             units = j.get("units", {})
-            arr = units.get("USD/shares") if key == "eps" else units.get("USD")
+            arr = units.get("USD/shares") if key in ("eps", "dps") else (units.get("shares") if key == "shr" else units.get("USD"))
             if not arr:
                 continue
             if key in FLOW:
@@ -1053,7 +1055,13 @@ def sec_fund(cikmap, sym):
                         fac = lambda f_: float(np.prod([r for d, r in SP if d > f_])) if any(d > f_ for d, r in SP) else 1.0
                         rows = [(a_, e_, v_ / fac(f_), f_) for a_, e_, v_, f_ in rows]
                         res["epsadj"] = 1
-                v = ttm_from_facts(rows)
+                if key == "shr":   # v40: Aktienzahl ist kein Fluss – je Periodenende den letzten Wert nehmen
+                    lastq = {}
+                    for a_, e_, v_, f_ in rows:
+                        if e_ not in lastq or f_ < lastq[e_][1]: lastq[e_] = (v_, f_)
+                    v = sorted((f_, v_, e_) for e_, (v_, f_) in lastq.items())
+                else:
+                    v = ttm_from_facts(rows)
             else:
                 first = {}
                 for x in arr:
@@ -1067,13 +1075,28 @@ def sec_fund(cikmap, sym):
                 # danach „RevenueFromContract…“). Den aktuellsten nehmen und ältere Werte der anderen Begriffe ergänzen.
                 if key not in res:
                     res[key] = v
-                    if key not in ("rev", "gp", "op", "ni", "eps", "cogs"):   # v39: auch beim Gewinn weitersuchen – Firmen benennen die Zeile um (Booking, Mastercard, Caterpillar …)
+                    if key not in ("rev", "gp", "op", "ni", "eps", "cogs", "div", "dps"):   # v39: auch beim Gewinn weitersuchen – Firmen benennen die Zeile um (Booking, Mastercard, Caterpillar …)
                         break
                 else:
                     old = res[key]
                     new, oth = (v, old) if v[-1][2] > old[-1][2] else (old, v)
                     have = [x[2] for x in new]
                     res[key] = sorted(new + [x for x in oth if all(abs(x[2] - h) > 20 for h in have)])
+    if "eps" not in res and res.get("ni") and res.get("shr"):   # v40: kein Gewinn je Aktie gemeldet (Visa: nur je Aktienklasse) → Gewinn ÷ Aktienzahl
+        se = np.array([x[2] for x in res["shr"]], float); sv = np.array([x[1] for x in res["shr"]], float)
+        SP = [(int(d.timestamp() // 86400), r) for d, r in (YX.get(sym, (None, []))[1] or []) if r and abs(r - 1) > 1e-6]
+        fac = lambda f_: float(np.prod([r for d, r in SP if d > f_])) if any(d > f_ for d, r in SP) else 1.0
+        out = []
+        for a_, v_, e_ in res["ni"]:
+            i = int(np.searchsorted(se, e_ + 20, side="right")) - 1
+            if i >= 0 and abs(se[i] - e_) < 200 and sv[i] > 0:
+                out.append((a_, v_ / (sv[i] * fac(a_)), e_))
+        if len(out) >= 4:
+            res["eps"] = out; res["epsadj"] = 1; res["epsnote"] = "Gewinn ÷ Aktienzahl (SEC)"
+            diag("sec", f"{sym}: Gewinn je Aktie aus Gewinn ÷ Aktienzahl")
+    if "eps" not in res:
+        diag("sec", f"{sym}: kein Gewinn je Aktie bei der SEC – nehme Yahoo ({', '.join(sorted(k for k in res if k not in ('src', 'cur'))) or 'nichts'})")
+    res.pop("shr", None)
     return res if "eps" in res else None
 
 
@@ -1081,7 +1104,8 @@ YF_TYPES = ["quarterlyDilutedEPS", "annualDilutedEPS", "quarterlyBasicEPS", "ann
             "annualOrdinarySharesNumber", "quarterlyOrdinarySharesNumber", "annualShareIssued", "quarterlyShareIssued", "quarterlyTotalRevenue", "annualTotalRevenue", "quarterlyNetIncome", "annualNetIncome",
             "annualTotalLiabilitiesNetMinorityInterest", "annualTotalAssets",
             "quarterlyGrossProfit", "annualGrossProfit", "quarterlyOperatingIncome", "annualOperatingIncome", "quarterlyOperatingCashFlow", "annualOperatingCashFlow",
-            "quarterlyCapitalExpenditure", "annualCapitalExpenditure", "quarterlyInterestExpense", "annualInterestExpense", "quarterlyCashDividendsPaid", "annualCashDividendsPaid", "annualStockholdersEquity"]
+            "quarterlyCapitalExpenditure", "annualCapitalExpenditure", "quarterlyInterestExpense", "annualInterestExpense", "quarterlyCashDividendsPaid", "annualCashDividendsPaid", "annualStockholdersEquity",
+            "quarterlyOperatingRevenue", "annualOperatingRevenue", "quarterlyCostOfRevenue", "annualCostOfRevenue"]   # v40: Ersatz für Umsatz und Herstellkosten
 
 
 CRUMB = {}
@@ -1176,6 +1200,11 @@ def yf_fund(sym):
         rows = [(e - 91, e, v, e + 60) for e, v in got.get(qn, [])] + [(e - 365, e, v, e + 90) for e, v in got.get(an, [])]
         if rows:
             res[key] = ttm_from_facts(rows)
+    if not res.get("rev"):                       # v40: manche Auslandswerte melden nur „OperatingRevenue“
+        rows = [(e - 91, e, v, e + 60) for e, v in got.get("quarterlyOperatingRevenue", [])] + [(e - 365, e, v, e + 90) for e, v in got.get("annualOperatingRevenue", [])]
+        if rows: res["rev"] = ttm_from_facts(rows)
+    if not res.get("rev"):
+        diag("yf", f"{sym}: kein Umsatz – geliefert: {', '.join(sorted(got))[:160]}")
     if not res.get("eps"):                       # Ersatz 1: einfacher Gewinn je Aktie
         rows = [(e - 91, e, v, e + 60) for e, v in got.get("quarterlyBasicEPS", [])] + [(e - 365, e, v, e + 90) for e, v in got.get("annualBasicEPS", [])]
         if rows: res["eps"] = ttm_from_facts(rows)
@@ -1200,7 +1229,7 @@ def yf_fund(sym):
         if got.get(an):
             res[key] = sorted((e + 90, v, e) for e, v in got[an])
     for key, qn, an in (("gp", "quarterlyGrossProfit", "annualGrossProfit"), ("op", "quarterlyOperatingIncome", "annualOperatingIncome"), ("ocf", "quarterlyOperatingCashFlow", "annualOperatingCashFlow"),
-                        ("capex", "quarterlyCapitalExpenditure", "annualCapitalExpenditure"), ("intx", "quarterlyInterestExpense", "annualInterestExpense"), ("div", "quarterlyCashDividendsPaid", "annualCashDividendsPaid")):
+                        ("capex", "quarterlyCapitalExpenditure", "annualCapitalExpenditure"), ("intx", "quarterlyInterestExpense", "annualInterestExpense"), ("div", "quarterlyCashDividendsPaid", "annualCashDividendsPaid"), ("cogs", "quarterlyCostOfRevenue", "annualCostOfRevenue")):
         try:
             ab = key in ("capex", "div")
             rows = [(e - 91, e, abs(v) if ab else v, e + 60) for e, v in got.get(qn, [])] + [(e - 365, e, abs(v) if ab else v, e + 90) for e, v in got.get(an, [])]
@@ -1323,9 +1352,10 @@ def fmetrics(f, px_now, pe_now, ps_now):
     if NI:
         e = NI[-1][2]
         while True:
-            a = [x for x in NI if abs(x[2] - e) <= 75]
+            a = [x for x in NI if abs(x[2] - e) <= 135]   # v40: Jahreswerte (Dezember) und 12-Monats-Werte (z. B. September) gemeinsam zählen
             if not a: break
-            n_ = float(a[-1][1]); r_ = [x for x in RV if abs(x[2] - e) <= 75]; rv_ = float(r_[-1][1]) if r_ else None
+            a = [min(a, key=lambda x: abs(x[2] - e))]
+            n_ = float(a[-1][1]); r_ = [x for x in RV if abs(x[2] - a[-1][2]) <= 75]; rv_ = float(r_[-1][1]) if r_ else None
             yr = (dt.date(1970, 1, 1) + dt.timedelta(days=int(a[-1][2]))).year
             hist.append([yr, round(n_ / rv_ * 100, 1) if rv_ and rv_ > 0 else None, 1 if n_ > 0 else 0])
             e = a[-1][2] - 365
@@ -1343,13 +1373,17 @@ def fmetrics(f, px_now, pe_now, ps_now):
          "pcf": dv(mcap, ocf) if ocf and ocf > 0 else None, "dy": dv(div, mcap), "po": dv(div, ni) if ni and ni > 0 else None, "bb": (sh / sh1 - 1) * 100 if sh and sh1 else None, "mcap": mcap}
     # v39: Renditen ohne Börsenwert rechnen (Börsenwert mischt bei ADRs und Auslandsaktien Währungen: Toyota 50 %, Sony 101 %) –
     #      Dividendenrendite = Ausschüttungsquote ÷ KGV, alles in derselben Währung
+    dps, epsl = g("dps"), eps
     if pe_now and pe_now > 0 and ni and ni > 0:
-        m["dy"] = (div / ni) / pe_now if div is not None else None
+        m["dy"] = (div / ni) / pe_now if div is not None else ((dps / epsl) / pe_now if dps and epsl and epsl > 0 else None)   # v40: Ersatz Dividende je Aktie ÷ Gewinn je Aktie
         m["fcfy"] = (fcf / ni) / pe_now if fcf is not None else m["fcfy"]
         m["pb"] = pe_now * ni / eq if eq and eq > 0 else m["pb"]
         m["pcf"] = pe_now * ni / ocf if ocf and ocf > 0 else m["pcf"]
+    elif f.get("fcur") or f.get("src") != "SEC":   # v40: ohne KGV würde der Börsenwert Währungen mischen (Sony 99 %) → lieber leer lassen
+        m["dy"] = m["fcfy"] = m["pb"] = m["pcf"] = None
     for k in ("gm", "om", "nm", "roe", "fcfm", "fcfy", "la", "dy", "po"):
         if m[k] is not None: m[k] = m[k] * 100
+    if m["dy"] is not None and not (0 <= m["dy"] <= 25): m["dy"] = None   # v40: Plausibilität
     eg = m["eg3"]; m["peg"] = pe_now / eg if pe_now and eg and eg > 0 else None
     # Note: je Säule bis 25 Punkte, nur aus vorhandenen Zahlen hochgerechnet
     P = {}
@@ -1374,12 +1408,16 @@ MINH = 1250   # v27: Mindest-Historie für Kauf-/Verkaufszonen ≈ 5 Börsenjahr
 
 def val_series(f, t, raw_unsplit, raw_split, minh=None):
     minh = minh or MINH   # v39: Werte außerhalb der USA (Yahoo, nur ~4 Jahre Gewinne) dürfen eine vorläufige Zone ab gut 2½ Jahren bekommen
-    short = False
+    short = False; wild = False
     """Tägliches KGV, Kaufzone (20 %-Quantil der eigenen Historie) und Teuer-Grenze (80 %), Qualität – alles Punkt-für-Punkt ohne Blick in die Zukunft."""
     n = len(t)
     px = raw_unsplit if f.get("src") == "SEC" and not f.get("epsadj") else raw_split   # v27: SEC-Gewinne sind jetzt splitbereinigt → bereinigter Kurs
     eps, epsend = asof(f.get("eps"), t)
     pe = np.where(eps > 0, px / eps, np.nan)
+    # v40: Maßstab ohne Gewinneinbrüche – fällt der Gewinn je Aktie unter 40 % seines Hochs der letzten 3 Jahre, ist das KGV dieser Tage
+    #      künstlich riesig (BASF, LEG, Continental, BP). Solche Tage zählen für Kaufzone und Teuer-Grenze nicht mit.
+    emax = pd.Series(np.where(eps > 0, eps, np.nan)).rolling(756, min_periods=1).max().values
+    pe_h = np.where((eps > 0) & (eps >= 0.4 * emax), pe, np.nan)
     ni, _ = asof(f.get("ni"), t); rev, revend = asof(f.get("rev"), t); li, _ = asof(f.get("liab"), t); asst, _ = asof(f.get("assets"), t)
     rev_old = np.full(n, np.nan)
     if f.get("rev"):
@@ -1399,9 +1437,13 @@ def val_series(f, t, raw_unsplit, raw_split, minh=None):
     cur_lo = cur_hi = cur_md = np.nan; start = None
     for j in range(n):
         if newm[j]:
-            h = pe[max(0, j - 2520):j + 1]; h = h[~np.isnan(h)]          # Maßstab: die letzten 10 Jahre
+            h = pe_h[max(0, j - 2520):j + 1]; h = h[~np.isnan(h)]          # Maßstab: die letzten 10 Jahre
             if len(h) >= minh:                      # v27: erst ab 5 Jahren KGV-Historie – vorher gibt es keine ehrliche Zone
                 h = np.clip(h, 0, 200); cur_lo, cur_hi, cur_md = np.percentile(h, 20), np.percentile(h, 80), np.percentile(h, 50); short = len(h) < MINH
+                if cur_hi > 4 * cur_lo:             # v40: Spanne über Faktor 4 = Gewinn schwankt zu stark für eine ehrliche Zone
+                    cur_lo = cur_hi = np.nan; wild = True
+                else:
+                    wild = False
         lo[j], hi[j], md[j] = cur_lo, cur_hi, cur_md
     # v21: Kurs-Umsatz-Verhältnis (KUV) für Firmen ohne Gewinn – Aktienzahl aus Gewinn ÷ Gewinn je Aktie
     with np.errstate(divide="ignore", invalid="ignore"):
@@ -1425,7 +1467,7 @@ def val_series(f, t, raw_unsplit, raw_split, minh=None):
         w = ps[-2520:]; w = np.clip(w[~np.isnan(w)], 0, 200); ps_pct = float((w < ps[okp][-1]).mean() * 100) if len(w) else None
     ok = ~np.isnan(pe)
     if ok.sum() > 250:
-        w = pe[-2520:]; w = w[~np.isnan(w)]; h = np.clip(w, 0, 200)
+        w = pe_h[-2520:]; w = w[~np.isnan(w)]; h = np.clip(w, 0, 200)
         last = pe[ok][-1]; pct_now = float((h < last).mean() * 100) if len(h) else None
     else:
         pct_now = None
@@ -1435,7 +1477,7 @@ def val_series(f, t, raw_unsplit, raw_split, minh=None):
         vals = [eps[k] for k in (j, j - 252, j - 504) if k >= 0 and eps[k] == eps[k]]
         if vals and eps[j] == eps[j] and eps[j] > 0:
             pos = [x for x in vals if x > 0]; eps_s[j] = float(np.mean(pos)) if len(pos) == len(vals) else eps[j]
-    return {"short": short, "eps_s": eps_s, "pe": pe, "eps": eps, "lo": lo, "hi": hi, "md": md, "q": q, "ni": ni, "rev": rev, "rev_old": rev_old, "li": li, "assets": asst, "pct": pct_now, "px": px,
+    return {"short": short, "wild": wild, "eps_s": eps_s, "pe": pe, "eps": eps, "lo": lo, "hi": hi, "md": md, "q": q, "ni": ni, "rev": rev, "rev_old": rev_old, "li": li, "assets": asst, "pct": pct_now, "px": px,
             "ps": ps, "rps": rps, "pslo": pslo, "pshi": pshi, "ps_pct": ps_pct}
 
 
@@ -2307,7 +2349,7 @@ def main():
             rg = (v["rev"][-1] / v["rev_old"][-1] - 1) * 100 if v["rev_old"][-1] > 0 else None
             fs = {"pe": round(float(pe), 1) if pe > 0 else None, "pct": round(v["pct"]) if v["pct"] is not None and v["pct"] == v["pct"] else None, "src": F[sym].get("src"),
                   "lo": sig(zl[-1]) if zl[-1] > 0 else None, "hi": sig(zh[-1]) if zh[-1] > 0 else None, "pelo": round(float(v["lo"][-1]), 1) if v["lo"][-1] > 0 else None,
-                  "pehi": round(float(v["hi"][-1]), 1) if v["hi"][-1] > 0 else None, "prov": 1 if v.get("short") and zl[-1] > 0 else 0, "q": None if ql != ql else int(ql), "ni": sig(float(v["ni"][-1])) if v["ni"][-1] == v["ni"][-1] else None,
+                  "pehi": round(float(v["hi"][-1]), 1) if v["hi"][-1] > 0 else None, "prov": 1 if v.get("short") and zl[-1] > 0 else 0, "wild": 1 if v.get("wild") else 0, "q": None if ql != ql else int(ql), "ni": sig(float(v["ni"][-1])) if v["ni"][-1] == v["ni"][-1] else None,
                   "rg": round(rg, 1) if rg is not None and rg == rg else None, "de": round(float(v["li"][-1] / v["assets"][-1]) * 100) if v["assets"][-1] > 0 and v["li"][-1] == v["li"][-1] else None,
                   "eps": sig(float(v["eps"][-1])) if v["eps"][-1] == v["eps"][-1] else None, "cur": (F[sym].get("pcur") if v.get("note") else F[sym].get("cur")), "note": v.get("note"),
                   "since": int(t[np.flatnonzero(v["pe"] > 0)[0]]) if (v["pe"] > 0).any() else None}
@@ -2805,7 +2847,9 @@ html.shotwide *{overflow-x:visible!important}html.shotwide .wrap{max-width:none!
       const tx = im.alt || im.title || ((im.closest('tr,li,a,button,.row,.card') || {}).innerText || ''), m = tx.match(/[A-Za-zÄÖÜäöü]/), t = m ? m[0].toUpperCase() : '·';   // v37: erster Buchstabe, nicht die Rangnummer
       const sp = document.createElement('span'); sp.className = 'shotini'; sp.style.width = sp.style.height = sz + 'px'; sp.textContent = t; im.before(sp); const d0 = im.style.display; im.style.display = 'none'; undo.push(() => { sp.remove(); im.style.display = d0; }); });
     el.querySelectorAll('input').forEach(i => { const ty = (i.type || '').toLowerCase(); if (!(ty === 'number' || /decimal|numeric/.test(i.inputMode || '') || (ty === 'text' && /\d{3}/.test(i.value)))) return; if (!i.value) return; const v = i.value; i.type = 'text'; i.value = '••••'; undo.push(() => { i.type = ty; i.value = v; }); });
-    if (ex) document.documentElement.classList.add('shotwide');
+    if (ex) { document.documentElement.classList.add('shotwide');
+      // v40: Eltern der Tabellen dürfen nichts abschneiden – „overflow-x: visible“ allein reicht nicht, wenn oben/unten „hidden“ steht (Apple „Meine Transaktionen“)
+      el.querySelectorAll('table').forEach(tb => { if (!tb.getClientRects().length) return; for (let n = tb.parentElement; n && n !== el.parentElement; n = n.parentElement) { const cs = getComputedStyle(n); if (cs.overflowX !== 'visible' || cs.overflowY !== 'visible' || cs.maxWidth !== 'none') { const o0 = n.style.overflow, m0 = n.style.maxWidth; n.style.setProperty('overflow', 'visible', 'important'); n.style.setProperty('max-width', 'none', 'important'); undo.push(() => { n.style.overflow = o0; n.style.maxWidth = m0; }); } } }); }
     try { await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
     const H = full ? document.documentElement.scrollHeight : el.scrollHeight, W = (full ? document.documentElement.clientWidth : el.clientWidth) + Math.min(900, ex);
     const pr = Math.max(0.6, Math.min(1.5, 15000 / Math.max(1, H)));
@@ -3253,10 +3297,11 @@ async function rep2(){ await strLoad(); const nm = x => (D.names && D.names[x]) 
     const m = S.max; if (m && m.hold) o += 'Depot heute: ' + (Object.entries(m.hold).sort((a, b) => b[1] - a[1]).map(([x, w]) => `${nm(x)} ${Math.round(w * 100)} %`).join(', ') || 'nur Bargeld') + '\n';
     if (m && m.tl && m.tl.length) { o += 'Letzte Trades:\n'; m.tl.slice(-25).forEach(([d, x, b, a, px, r]) => { o += `  ${dstr(d)} ${b ? 'Kauf' : 'Verkauf'} ${nm(x)} ${Math.round(a)} € @ ${f1(px)}${r == null ? '' : ' (' + f1(r) + ' %)'}\n`; }); } }
   return o; }
-function rep3(){ const A = D.rows.filter(r => r.art === 'A'), W = A.filter(r => r.f), SN = D.sectn || {}; let o = `\n== BEWERTUNGEN & KAUFZONEN ==\n${W.length} von ${A.length} Aktien mit Kennzahlen. Kaufzone = KGV in den günstigsten 20 % der eigenen Historie, teuer = teuerste 20 %.\nZonen ab 5 Jahren KGV-Historie (außerhalb der USA vorläufig ab gut 2½ Jahren), aus geglättetem Gewinn (Mittel 3 Jahre). Note = Qualitäts-Note 0–100, Hürden = Kauf-Hürden erfüllt.\nName | Kürzel | Sektor | Kurs € | KGV | KUV | KGV-Rang % | Kaufzone bis € | teuer ab € | Abstand % | Note | Hürden | Brutto-M. % | Op.-M. % | Netto-M. % | EK-Rendite % | Schulden/Bilanz % | Schulden/EK | Zinsdeckung | FCF-M. % | Div. % | profitabel Jahre | Quelle | KGV-Daten seit\n`;
+function rep3(){ const A = D.rows.filter(r => r.art === 'A'), W = A.filter(r => r.f), SN = D.sectn || {}; let o = `\n== BEWERTUNGEN & KAUFZONEN ==\n${W.length} von ${A.length} Aktien mit Kennzahlen. Kaufzone = KGV in den günstigsten 20 % der eigenen Historie, teuer = teuerste 20 %.\nZonen ab 5 Jahren KGV-Historie (außerhalb der USA vorläufig ab gut 2½ Jahren), aus geglättetem Gewinn (Mittel 3 Jahre), ohne Tage mit Gewinneinbruch; liegt „teuer“ über dem 4-Fachen der Kaufzone, gibt es keine Zone. Note = Qualitäts-Note 0–100, Hürden = Kauf-Hürden erfüllt.\nName | Kürzel | Sektor | Kurs € | KGV | KUV | KGV-Rang % | Kaufzone bis € | teuer ab € | Abstand % | Note | Hürden | Brutto-M. % | Op.-M. % | Netto-M. % | EK-Rendite % | Schulden/Bilanz % | Schulden/EK | Zinsdeckung | FCF-M. % | Div. % | profitabel Jahre | Quelle | KGV-Daten seit\n`;
   const st = r => r.f.lo && r.p <= r.f.lo ? 0 : r.f.hi && r.p >= r.f.hi ? 2 : 1;
-  W.sort((a, b) => st(a) - st(b) || (a.f.lo ? a.p / a.f.lo : 9) - (b.f.lo ? b.p / b.f.lo : 9)).forEach(r => { const f = r.f;
-    const m = f.m || {}, h = f.hd, H = m.hist; o += `${r.n} | ${r.sym} | ${SN[r.sec] || '–'} | ${f1(r.p)} | ${f1(f.pe)} | ${f1(fVal(r, 'ps'))} | ${f.pct ?? '–'} | ${f.lo ? f1(f.lo) + (f.prov ? ' (vorläufig)' : '') : '– (Historie zu kurz)'} | ${f.hi ? f1(f.hi) : '–'} | ${f.lo ? f1((f.lo / r.p - 1) * 100) : '–'} | ${f.qs ?? '–'} | ${h ? (h.q ? 1 : 0) + (h.g ? 1 : 0) + (h.s ? 1 : 0) + '/3' : '–'} | ${f1(m.gm)} | ${f1(m.om)} | ${f1(m.nm)} | ${f1(m.roe)} | ${f1(m.la)} | ${f1(m.de)} | ${f1(m.ic)} | ${f1(m.fcfm)} | ${f1(m.dy)} | ${H ? H.filter(x => x[2]).length + '/' + H.length + ' (' + H[0][0] + '–' + H[H.length - 1][0] + ')' : '–'} | ${f.src} | ${f.since ? new Date(f.since * 864e5).getFullYear() : '–'}\n`; });
+  const GH = ['-- In der Kaufzone (Kurs unter „Kaufzone bis“) --', '-- Dazwischen (und ohne Zone) --', '-- Über der Teuer-Grenze (Kurs über „teuer ab“) --']; let lastG = -1;
+  W.sort((a, b) => st(a) - st(b) || (a.f.lo ? a.p / a.f.lo : 9) - (b.f.lo ? b.p / b.f.lo : 9)).forEach(r => { const f = r.f; const g_ = st(r); if (g_ !== lastG) { o += GH[g_] + '\n'; lastG = g_; }
+    const m = f.m || {}, h = f.hd, H = m.hist; o += `${r.n} | ${r.sym} | ${SN[r.sec] || '–'} | ${f1(r.p)} | ${f1(f.pe)} | ${f1(fVal(r, 'ps'))} | ${f.pct ?? '–'} | ${f.lo ? f1(f.lo) + (f.prov ? ' (vorläufig)' : '') : f.wild ? '– (Gewinn schwankt zu stark)' : '– (Historie zu kurz)'} | ${f.hi ? f1(f.hi) : '–'} | ${f.lo ? f1((f.lo / r.p - 1) * 100) : '–'} | ${f.qs ?? '–'} | ${h ? (h.q ? 1 : 0) + (h.g ? 1 : 0) + (h.s ? 1 : 0) + '/3' : '–'} | ${f1(m.gm)} | ${f1(m.om)} | ${f1(m.nm)} | ${f1(m.roe)} | ${f1(m.la)} | ${f1(m.de)} | ${f1(m.ic)} | ${f1(m.fcfm)} | ${f1(m.dy)} | ${H ? H.filter(x => x[2]).length + '/' + H.length + ' (' + H[0][0] + '–' + H[H.length - 1][0] + ')' : '–'} | ${f.src} | ${f.since ? new Date(f.since * 864e5).getFullYear() : '–'}\n`; });
   o += '\nOhne Kennzahlen: ' + A.filter(r => !r.f).map(r => r.sym).join(', ') + '\n'; return o; }
 function rep4(){ let o = `\n== DATEN & FEHLER ==\nWerte geladen: ${D.rows.length} · mit Bewertung: ${D.nval} · Laufzeit ${D.secs} s\nMesslatte: ${D.bmsrc} · Zins: ${D.rfsrc} · Inflation: ${D.inflsrc}\nWunschliste: ${(D.wish || []).join(' · ') || '–'}\n`;
   const bad = (D.log || []).filter(x => !/: ok \(|Strategie .*fertig/.test(x)); o += `\nProtokoll (ohne erfolgreiche Werte), ${bad.length} Zeilen:\n` + bad.join('\n') + '\n';
@@ -3305,7 +3350,7 @@ function fundHtml(r){ const f = r.f; if (!f) return `<div class="card note">Für
   return `<h2>Bewertung</h2><div class="card"><div class="ctl"><b>${zone ? '<span class="pill z" style="font-size:13px">In der Kaufzone</span>' : dear ? '<span class="pill r" style="font-size:13px">Teuer</span>' : '<span class="pill" style="font-size:13px">Normal bewertet</span>'}</b><small class="mut">Quelle: ${esc(f.src)}${f.note ? ' · ' + esc(f.note) : ''}</small></div>
     ${f.kuv ? '<p class="note" style="margin:10px 0 0"><span class="warn" style="color:#fbbf24;font-weight:700">⚠ Achtung, kein Gewinn:</span> Die Firma macht Verlust, ein KGV gibt es nicht. Bewertet wird deshalb nach dem Kurs-Umsatz-Verhältnis (KUV) – ungenauer, weil Umsatz noch kein Gewinn ist.</p>' : ''}
     <div class="grid" style="margin-top:12px"><div class="kv"><small>${f.kuv ? 'KUV heute' : 'KGV heute'}</small><b>${f.kuv ? (f.ps == null ? '–' : f.ps.toLocaleString('de-DE')) : f.pe == null ? (f.ni != null && f.ni <= 0 ? '<span class="mut" style="font-size:13px">Verlust – kein KGV</span>' : '–') : f.pe.toLocaleString('de-DE')}</b></div><div class="kv"><small>Kaufzone bis</small><b class="up">${f.lo ? eur(f.lo) : '–'}</b></div>
-      <div class="kv"><small>Abstand zur Kaufzone</small><b class="${zone ? 'up' : ''}">${zone ? 'erreicht' : dist == null ? '–' : pc1(dist)}</b></div><div class="kv"><small>Teuer ab</small><b class="dn">${f.hi ? eur(f.hi) : '–'}</b></div></div>${f.prov && (f.lo || f.hi) ? '<p class="note"><span class="susp">vorläufig</span> Kurze Historie: Die kostenlose Quelle liefert bei dieser Aktie erst gut 3 Jahre Gewinne. Die Zone ist deshalb wackliger und wird mit jedem Jahr genauer (die App speichert die Jahre mit).</p>' : ''}${!f.lo && !f.hi ? '<p class="note">Keine Kauf-/Verkaufszone: Dafür braucht es mindestens 5 Jahre KGV-Historie (bei Aktien außerhalb der USA vorläufig gut 2½ Jahre) – die kostenlose Quelle liefert bei dieser Aktie weniger.</p>' : ''}
+      <div class="kv"><small>Abstand zur Kaufzone</small><b class="${zone ? 'up' : ''}">${zone ? 'erreicht' : dist == null ? '–' : pc1(dist)}</b></div><div class="kv"><small>Teuer ab</small><b class="dn">${f.hi ? eur(f.hi) : '–'}</b></div></div>${f.prov && (f.lo || f.hi) ? '<p class="note"><span class="susp">vorläufig</span> Kurze Historie: Die kostenlose Quelle liefert bei dieser Aktie erst gut 3 Jahre Gewinne. Die Zone ist deshalb wackliger und wird mit jedem Jahr genauer (die App speichert die Jahre mit).</p>' : ''}${!f.lo && !f.hi && f.wild ? '<p class="note">Keine Kauf-/Verkaufszone: Der Gewinn dieser Firma schwankt so stark, dass das KGV der Vergangenheit kein ehrlicher Maßstab ist (teuerste und günstigste Zeiten liegen mehr als Faktor 4 auseinander).</p>' : ''}${!f.lo && !f.hi && !f.wild ? '<p class="note">Keine Kauf-/Verkaufszone: Dafür braucht es mindestens 5 Jahre KGV-Historie (bei Aktien außerhalb der USA vorläufig gut 2½ Jahre) – die kostenlose Quelle liefert bei dieser Aktie weniger.</p>' : ''}
     ${pos != null ? `<div class="zbar"><i style="left:${pos}%"></i></div><div class="ctl note"><span>günstig</span><span>${f.kuv ? 'KUV' : 'KGV'} billiger als in ${100 - pos} % der letzten 10 Jahre</span><span>teuer</span></div>` : ''}
     ${f.kuv ? `<p class="note">Kaufzone = Kurs, bei dem das KUV (Kurs ÷ Umsatz je Aktie) so niedrig ist wie in den günstigsten 20 % der letzten 10 Jahre${f.pslo ? ' (KUV ' + f.pslo.toLocaleString('de-DE') + ')' : ''}; teuer = teuerste 20 %${f.pshi ? ' (KUV ' + f.pshi.toLocaleString('de-DE') + ')' : ''}. Ein bereinigter Gewinn steht in den kostenlosen Quellen nicht zur Verfügung.</p>` : ''}
     <p class="note"${f.kuv ? ' style="display:none"' : ''}>Kaufzone = Kurs, bei dem das KGV (Kurs ÷ Gewinn der letzten 12 Monate) so niedrig ist wie in den günstigsten 20 % der letzten 10 Jahre${f.pelo ? ' (KGV ' + f.pelo.toLocaleString('de-DE') + ')' : ''}; teuer = teuerste 20 %${f.pehi ? ' (KGV ' + f.pehi.toLocaleString('de-DE') + ')' : ''}. Die Zone wandert mit dem Gewinn: Sinkt der Gewinn, rutscht sie nach unten.</p>
