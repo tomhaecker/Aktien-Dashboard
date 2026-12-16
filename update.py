@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 49 – 16.12.2026 23:04
-APP_VERSION = "49 (16.12.2026 23:04)"
+# Aktien-Dashboard – Version 50 – 17.12.2026 00:22
+APP_VERSION = "50 (17.12.2026 00:22)"
 import os, sys, json, time, math, re, datetime as dt
 import numpy as np
 import pandas as pd
@@ -4010,9 +4010,14 @@ async function openVal(id){ const r = D.rows.find(x => x.id === id); if (!r) ret
     const h = chh.addAreaSeries({autoscaleInfoProvider: () => null, lineColor: dn + 'aa', topColor: dn + '00', bottomColor: dn + '22', invertFilledArea: true, lineWidth: 1, lineStyle: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false});
     h.setData(Z.map(z => ({time: z[0] * 86400, value: z[2] * fz(z[0])})));
     // v49: je drei gestaffelte Kauf- und Verkaufs-Limits (nach heutiger Zone) als gestrichelte Linien
-    try { const ff = r.f || {}, ft = fz(t[n - 1]), nt = VLBL() === 'aus';
-      (ff.lb || []).forEach((x, i) => a.createPriceLine({price: x[0] * ft, color: up, lineWidth: 1, lineStyle: 2, axisLabelVisible: !nt, title: nt ? '' : 'Kauf ' + (i + 1)}));
-      (ff.ls || []).forEach((x, i) => h.createPriceLine({price: x[0] * ft, color: dn, lineWidth: 1, lineStyle: 2, axisLabelVisible: !nt, title: nt ? '' : 'Verk. ' + (i + 1)})); } catch (e) {} }
+    // v50: Schilder kurz („K1“ … „V3“) auf der Preisachse hinter dem Preis statt im Chart; Linien immer, „Beschriftung aus“ blendet nur die Schilder aus
+    try { const ff = r.f || {}, ft = fz(t[n - 1]), nt = VLBL() === 'aus', LB = [];
+      (ff.lb || []).forEach((x, i) => { a.createPriceLine({price: x[0] * ft, color: up, lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: ''}); LB.push({s: a, p: x[0] * ft, t: 'K' + (i + 1), c: up}); });
+      (ff.ls || []).forEach((x, i) => { h.createPriceLine({price: x[0] * ft, color: dn, lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: ''}); LB.push({s: h, p: x[0] * ft, t: 'V' + (i + 1), c: dn}); });
+      if (!nt && LB.length) { const el = $('vc'); if (el && getComputedStyle(el).position === 'static') el.style.position = 'relative';
+        const paint = () => { try { let d = el.querySelector('.lmk'); if (!d) { d = document.createElement('div'); d.className = 'lmk'; d.style.cssText = 'position:absolute;inset:0;pointer-events:none;z-index:6;overflow:hidden'; el.appendChild(d); }
+          d.innerHTML = LB.map(x => { const y = x.s.priceToCoordinate(x.p); return y == null || y < 4 || y > el.clientHeight - 4 ? '' : `<span style="position:absolute;right:3px;top:${(y - 7).toFixed(1)}px;font:700 9.5px/14px system-ui,sans-serif;color:#fff;background:${x.c};border-radius:3px;padding:0 3px">${x.t}</span>`; }).join(''); } catch (e) {} };
+        chh.timeScale().subscribeVisibleLogicalRangeChange(() => requestAnimationFrame(paint)); setTimeout(paint, 60); setTimeout(paint, 400); } } catch (e) {} }
 }
 // ---------- Ampel und eigene Tranchen
 const SIGT = {kaufen: ['Kaufen', 'z'], halten: ['Halten', ''], verkaufen: ['Verkaufen', 'r']};
