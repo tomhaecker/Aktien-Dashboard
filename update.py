@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 48 – 16.12.2026 22:29
-APP_VERSION = "48 (16.12.2026 22:29)"
+# Aktien-Dashboard – Version 49 – 16.12.2026 23:04
+APP_VERSION = "49 (16.12.2026 23:04)"
 import os, sys, json, time, math, re, datetime as dt
 import numpy as np
 import pandas as pd
@@ -1437,18 +1437,44 @@ def val_series(f, t, raw_unsplit, raw_split, minh=None):
     good &= np.where(np.isnan(li) | np.isnan(asst) | (asst <= 0), True, li / np.where(asst > 0, asst, 1) <= 0.9)
     q[known] = good[known].astype(float)
     lo = np.full(n, np.nan); hi = np.full(n, np.nan); md = np.full(n, np.nan); pct = np.full(n, np.nan)
+    lo0 = np.full(n, np.nan); hi0 = np.full(n, np.nan); gnow = np.full(n, np.nan); gok = np.zeros(n, bool)
     mon = (t // 30.44).astype(int); newm = np.r_[True, mon[1:] != mon[:-1]]
-    cur_lo = cur_hi = cur_md = np.nan; start = None
+    cur_lo = cur_hi = cur_md = np.nan; start = None; c_lo0 = c_hi0 = np.nan; c_g = np.nan; c_ok = False; c_lk = None
+    # v49: Wachstum einrechnen – Gewinnwachstum je Aktie der letzten 3 Jahre (aus geglättetem Gewinn, ohne Blick in die Zukunft).
+    #      Ein KGV wird durch (1 + Wachstum)^5 geteilt („wie viel davon ist durch 5 Jahre Wachstum gedeckt“); so darf eine Firma,
+    #      die heute schneller wächst als früher, ein höheres KGV haben. Dazu zählen jüngere Jahre stärker (Halbwertszeit 3 Jahre).
+    e_sm = pd.Series(np.where(eps > 0, eps, np.nan)).rolling(252, min_periods=120).median().values
+    with np.errstate(divide="ignore", invalid="ignore"):
+        g3 = np.full(n, np.nan); g3[756:] = (e_sm[756:] / e_sm[:-756]) ** (1 / 3) - 1
+    g3 = np.where(np.isfinite(g3), g3, np.nan)
+    AF = lambda g: (1 + np.clip(g, -0.10, 0.25)) ** 5
+    def wpct(v, w, qs):
+        o = np.argsort(v); v = v[o]; w = w[o]; cw = np.cumsum(w); cw = cw / cw[-1]; return [float(np.interp(q / 100, cw, v)) for q in qs]
     for j in range(n):
         if newm[j]:
-            h = pe_h[max(0, j - 2520):j + 1]; h = h[~np.isnan(h)]          # Maßstab: die letzten 10 Jahre
-            if len(h) >= minh:                      # v27: erst ab 5 Jahren KGV-Historie – vorher gibt es keine ehrliche Zone
-                h = np.clip(h, 0, 200); cur_lo, cur_hi, cur_md = np.percentile(h, 20), np.percentile(h, 80), np.percentile(h, 50); short = len(h) < MINH
-                if cur_hi > 5 * cur_lo:             # v40/v41: Spanne über Faktor 5 = Gewinn schwankt zu stark für eine ehrliche Zone (4 war für Amazon/Salesforce zu streng)
-                    cur_lo = cur_hi = np.nan; wild = True
+            a0 = max(0, j - 2520); h = pe_h[a0:j + 1]; okh = ~np.isnan(h); hh = h[okh]          # Maßstab: die letzten 10 Jahre
+            if len(hh) >= minh:                      # v27: erst ab 5 Jahren KGV-Historie – vorher gibt es keine ehrliche Zone
+                hh = np.clip(hh, 0, 200); c_lo0, c_hi0, cur_md = np.percentile(hh, 20), np.percentile(hh, 80), np.percentile(hh, 50); short = len(hh) < MINH
+                if c_hi0 > 5 * c_lo0:             # v40/v41: Spanne über Faktor 5 = Gewinn schwankt zu stark für eine ehrliche Zone (4 war für Amazon/Salesforce zu streng)
+                    c_lo0 = c_hi0 = np.nan; wild = True
                 else:
                     wild = False
-        lo[j], hi[j], md[j] = cur_lo, cur_hi, cur_md
+                cur_lo, cur_hi, c_ok = c_lo0, c_hi0, False
+                try:   # v49: Staffelung der Limits – KGV-Stufen 20/12/5 % (Kauf) und 80/88/95 % (Verkauf), als Faktor zur Zonengrenze
+                    q5, q12, q20, q80, q88, q95 = np.percentile(hh, [5, 12, 20, 80, 88, 95]); c_lk = (q12 / q20, q5 / q20, q88 / q80, q95 / q80) if q20 > 0 and q80 > 0 else None
+                except Exception:
+                    c_lk = None
+                gh = g3[a0:j + 1][okh]; gj = g3[j]; c_g = gj
+                # neue Zone nur, wenn das Wachstum verlässlich ist: heute bekannt, nicht extrem (−10 … +60 % im Jahr) und für mind. 60 % der Tage
+                if not wild and gj == gj and -0.10 <= gj <= 0.60 and np.isfinite(gh).mean() >= 0.6:
+                    m = np.isfinite(gh); age = (j - (a0 + np.flatnonzero(okh)[m])) / 252.0; wt = 0.5 ** (age / 3.0)
+                    nv = np.clip(h[okh][m], 0, 200) / AF(gh[m]); l2, m2, h2, w5, w12, w88, w95 = wpct(nv, wt, (20, 50, 80, 5, 12, 88, 95)); f = float(AF(gj))
+                    l2, m2, h2 = l2 * f, m2 * f, h2 * f
+                    # nicht weiter als Faktor 2 von der alten Zone weg – sonst lieber die alte Methode (Hinweis „Wachstum unsicher“)
+                    if c_lo0 > 0 and 0.5 <= l2 / c_lo0 <= 2.0 and 0.5 <= h2 / c_hi0 <= 2.0 and h2 <= 5 * l2:
+                        cur_lo, cur_hi, cur_md, c_ok = l2, h2, m2, True
+                        if l2 > 0 and h2 > 0: c_lk = (w12 * f / l2, w5 * f / l2, w88 * f / h2, w95 * f / h2)
+        lo[j], hi[j], md[j] = cur_lo, cur_hi, cur_md; lo0[j], hi0[j], gnow[j], gok[j] = c_lo0, c_hi0, c_g, c_ok
     # v21: Kurs-Umsatz-Verhältnis (KUV) für Firmen ohne Gewinn – Aktienzahl aus Gewinn ÷ Gewinn je Aktie
     with np.errstate(divide="ignore", invalid="ignore"):
         sh = np.where((np.abs(eps) > 1e-9) & ~np.isnan(ni) & (ni * eps > 0), ni / eps, np.nan)
@@ -1482,7 +1508,7 @@ def val_series(f, t, raw_unsplit, raw_split, minh=None):
         vals = [eps[k] for k in (j, j - 252, j - 504) if k >= 0 and eps[k] == eps[k]]
         if vals and eps[j] == eps[j] and eps[j] > 0:
             pos = [x for x in vals if x > 0]; eps_s[j] = float(np.mean(pos)) if len(pos) == len(vals) else eps[j]
-    return {"short": short, "wild": wild, "eps_s": eps_s, "pe": pe, "eps": eps, "lo": lo, "hi": hi, "md": md, "q": q, "ni": ni, "rev": rev, "rev_old": rev_old, "li": li, "assets": asst, "pct": pct_now, "px": px,
+    return {"short": short, "wild": wild, "lk": c_lk, "lo0": lo0, "hi0": hi0, "g3": gnow, "gok": gok, "eps_s": eps_s, "pe": pe, "eps": eps, "lo": lo, "hi": hi, "md": md, "q": q, "ni": ni, "rev": rev, "rev_old": rev_old, "li": li, "assets": asst, "pct": pct_now, "px": px,
             "ps": ps, "rps": rps, "pslo": pslo, "pshi": pshi, "ps_pct": ps_pct}
 
 
@@ -2001,7 +2027,7 @@ def _tg_prev(name):
 
 
 # ------------------------------------------------------------------ v42/v115: Benachrichtigungen – Einstellungen aus notify.json im Repo (schreibt die App), Telegram und App-Meldungen
-NDEF = {"fail": 1, "ver": 1, "zbd": 1, "zba": 0, "zs": 0, "n3": 0, "crash": 1, "week": 0, "sig": 1}
+NDEF = {"fail": 1, "ver": 1, "lb": 1, "ls": 1, "zbd": 1, "zba": 0, "zs": 0, "n3": 0, "crash": 1, "week": 0, "sig": 1}
 
 
 def notify_cfg():
@@ -2172,6 +2198,29 @@ def tg_aktien(rows, strat_out):
             tg.once(f"zn-{sym}-{today}", f"✅ {nm} ({sym}): alle 3 Kauf-Hürden erfüllt (Qualität, günstig, stabilisiert) bei {px:,.2f} €".replace(",", "X").replace(".", ",").replace("X", "."), "n3")
         else:
             tg.once(f"zs-{sym}-{today}", f"🔴 {nm} ({sym}) ist in die Verkaufszone gelaufen (teuer bewertet)" + (f", KGV {str(fs['pe']).replace('.', ',')}" if fs.get("pe") else "") + ".", "zs")
+    # v49: gestaffelte Limits – Kauf-Limits für Depot und Favoriten, Verkaufs-Limits nur für Aktien im Depot („hold“)
+    try:
+        hh = set(tg.cfg.get("hold") or []); ishold = lambda sym: bool(hh) and notify_hash(sym) in hh
+        first = "lim" not in tg.st; LS_ = tg.st.setdefault("lim", {}); fmt = lambda v: f"{v:,.2f} €".replace(",", "X").replace(".", ",").replace("X", ".")
+        for r in rows:
+            f = r.get("f") or {}; px = r.get("p"); sym = r.get("sym")
+            if not px or not sym or r.get("susp"): continue
+            for side, L, ok, typ in (("b", f.get("lb") or [], isdep(sym), "lb"), ("s", f.get("ls") or [], ishold(sym), "ls")):
+                if not ok: continue
+                for i, x in enumerate(L):
+                    lim = x[0]; k = f"{sym}|{side}{i}"; st0 = LS_.get(k, 0)
+                    hit = px <= lim if side == "b" else px >= lim; near = (px <= lim * 1.03) if side == "b" else (px >= lim * 0.97)
+                    far = (px > lim * 1.08) if side == "b" else (px < lim * 0.92)
+                    lv = 2 if hit else 1 if near else 0
+                    if first: LS_[k] = lv; continue        # erster Lauf: nur merken, nicht alles auf einmal melden
+                    if lv > st0:
+                        what = ("Kauf" if side == "b" else "Verkauf") + f"-Limit {i + 1}"
+                        tg.once(f"lim-{k}-{lv}-{today}", (("🟢 " if side == "b" else "🔴 ") + f"{r['n']} ({sym}): {what} {fmt(lim)} " + ("erreicht" if hit else "fast erreicht") + f" – Kurs {fmt(px)}."), typ)
+                        LS_[k] = lv
+                    elif far and st0:
+                        LS_[k] = 0
+    except Exception as e:
+        log(f"Limit-Meldungen: {e}")
     w = next((r for r in rows if r["sym"] == "VWCE.DE"), None)
     if w and w.get("sig"):
         a = w["sig"]["a"]; prev = tg.st.get("allw")
@@ -2446,6 +2495,13 @@ def main():
                   "rg": round(rg, 1) if rg is not None and rg == rg else None, "de": round(float(v["li"][-1] / v["assets"][-1]) * 100) if v["assets"][-1] > 0 and v["li"][-1] == v["li"][-1] else None,
                   "eps": sig(float(v["eps"][-1])) if v["eps"][-1] == v["eps"][-1] else None, "cur": (F[sym].get("pcur") if v.get("note") else F[sym].get("cur")), "note": v.get("note"),
                   "since": int(t[np.flatnonzero(v["pe"] > 0)[0]]) if (v["pe"] > 0).any() else None}
+            # v49: alte Zone (nur eigenes KGV, 10 Jahre gleich gewichtet) zum Vergleich, Wachstum und ob es eingerechnet wurde
+            try:
+                zl0 = es * v["lo0"] * v["conv"]; zh0 = es * v["hi0"] * v["conv"]
+                fs.update({"lo0": sig(zl0[-1]) if zl0[-1] > 0 else None, "hi0": sig(zh0[-1]) if zh0[-1] > 0 else None,
+                           "g3": round(float(v["g3"][-1]) * 100, 1) if v["g3"][-1] == v["g3"][-1] else None, "gok": 1 if v["gok"][-1] else 0})
+            except Exception as e:
+                log(f"Zone alt {sym}: {e}")
             try:
                 mm, qs, qp = fmetrics(F[sym], float(v["px"][-1]) if v["px"][-1] == v["px"][-1] else None, float(pe) if pe > 0 else None, float(v["ps"][-1]) if v.get("ps") is not None and v["ps"][-1] > 0 else None)
                 fs.update({"m": mm, "qs": qs, "qp": qp})
@@ -2454,6 +2510,21 @@ def main():
             if kuv:
                 fs.update({"kuv": 1, "ps": round(float(v["ps"][-1]), 2), "pslo": round(float(v["pslo"][-1]), 2), "pshi": round(float(v["pshi"][-1]), 2) if v["pshi"][-1] > 0 else None,
                            "pct": round(v["ps_pct"]) if v["ps_pct"] is not None else None})
+            # v49: je drei gestaffelte Kauf- und Verkaufs-Limits; „erreicht“ = in wie vielen der letzten 10 Jahre der Kurs mind. einmal so tief (bzw. hoch) relativ zur damaligen Zone stand
+            try:
+                lk = v.get("lk") if not kuv else None; lk = lk if lk and all(x == x and x > 0 for x in lk) else (0.9, 0.8, 1.1, 1.2)
+                kb = (1.0, min(0.97, max(0.6, lk[0])), min(0.94, max(0.45, lk[1]))); ks = (1.0, max(1.03, min(1.6, lk[2])), max(1.06, min(2.2, lk[3])))
+                yr = (t // 365.25).astype(int); last10 = yr >= yr[-1] - 9; ny = len(set(yr[last10]))
+                def hits(zz, k, below):
+                    m = last10 & (zz > 0) & (c <= zz * k if below else c >= zz * k); return [len(set(yr[m])), ny]
+                LB = []; LS = []
+                if fs.get("lo"):
+                    for k in kb: LB.append([sig(fs["lo"] * k)] + hits(zl, k, True))
+                if fs.get("hi"):
+                    for k in ks: LS.append([sig(fs["hi"] * k)] + hits(zh, k, False))
+                fs.update({"lb": LB, "ls": LS})
+            except Exception as e:
+                log(f"Limits {sym}: {e}")
         # Eintritte in Kauf- und Verkaufszone mit Ergebnis nach 1 und 3 Jahren
         if sym in VS:
             ev = []; st = {}
@@ -3103,23 +3174,26 @@ html.shotwide *{overflow-x:visible!important}html.shotwide .wrap{max-width:none!
   // ---------- Benachrichtigungen
   const NT = {
     Aktien: [['fail', 'Lauf fehlgeschlagen', 1], ['ver', 'Update fertig (neue Version online)', 1], ['zbd', 'Depotwert oder Favorit in der Kaufzone', 1], ['crash', 'Crash-Barometer „hoch“, Trendbruch, Welt-ETF unter 10-Monats-Linie', 1],
-      ['zba', 'Andere Aktie in der Kaufzone', 0], ['zs', 'Aktie in der Verkaufszone', 0], ['n3', 'Alle 3 Kauf-Hürden erfüllt', 0], ['week', 'Wochenbericht', 0]],
+      ['lb', 'Kauf-Limit erreicht oder nah (Depot und Favoriten)', 1], ['ls', 'Verkaufs-Limit erreicht oder nah (nur Depot)', 1], ['zba', 'Andere Aktie in der Kaufzone', 0], ['zs', 'Aktie in der Verkaufszone', 0], ['n3', 'Alle 3 Kauf-Hürden erfüllt', 0], ['week', 'Wochenbericht', 0]],
     Krypto: [['fail', 'Lauf fehlgeschlagen', 1], ['ver', 'Update fertig (neue Version online)', 1], ['sig', 'Bitcoin-Signal der Haupt-Strategie (Kauf, Verkauf, Stop, Nachkauf)', 1], ['week', 'Wochenbericht', 0]]};
   const NC = {}, NS = {};   // geladene Einstellungen je Sparte, Speicher-Status
   async function nLoad(app){ if (!tok()) return; NS[app] = 'lädt …'; paint();
-    try { const j = await gh(`/repos/${OW}/${REPOS[app]}/contents/notify.json`); NC[app] = Object.assign({tg: 1, push: 1, t: {}}, JSON.parse(ub64(j.content))); NC[app]._sha = j.sha; NS[app] = ''; }
+    try { const j = await gh(`/repos/${OW}/${REPOS[app]}/contents/notify.json`); NC[app] = Object.assign({tg: 1, push: 1, t: {}}, JSON.parse(ub64(j.content))); NC[app]._sha = j.sha; NS[app] = '';
+      // v49: in der Aktien-App Depot und Favoriten still nachtragen, wenn sie sich geändert haben (nur Prüfsummen, keine Beträge)
+      if (app === 'Aktien' && typeof window.OPS_HOLD === 'function' && (JSON.parse(LG('ops_vapid') || 'null') || {}).d) { const a = await depHashes(), b = await depHashes(window.OPS_HOLD), c = NC[app];
+        if (a && b && (JSON.stringify(a.slice().sort()) !== JSON.stringify((c.dep || []).slice().sort()) || JSON.stringify(b.slice().sort()) !== JSON.stringify((c.hold || []).slice().sort()))) setTimeout(() => nSave(app), 0); } }
     catch (e) { if (e.status === 404) { NC[app] = {tg: 1, push: 1, t: {}}; NS[app] = ''; } else NS[app] = errTxt(e); }
     paint(); }
   const nGet = (app, k) => { const c = NC[app] || {}; if (k === 'tg' || k === 'push') return c[k] !== 0; const d = (NT[app].find(x => x[0] === k) || [])[2]; return (c.t || {})[k] != null ? !!c.t[k] : !!d; };
   function nSet(app, k, v){ const c = NC[app]; if (!c) return; if (k === 'tg' || k === 'push') c[k] = v ? 1 : 0; else { c.t = c.t || {}; c.t[k] = v ? 1 : 0; } c._dirty = 1; paint(); }
-  async function depHashes(){ const d = (JSON.parse(LG('ops_vapid') || 'null') || {}).d; if (!d || typeof window.OPS_DEP !== 'function') return null;
+  async function depHashes(fn){ fn = fn || window.OPS_DEP; const d = (JSON.parse(LG('ops_vapid') || 'null') || {}).d; if (!d || typeof fn !== 'function') return null;
     try { const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(d), {name: 'HMAC', hash: 'SHA-256'}, false, ['sign']), out = [];
-      for (const s of window.OPS_DEP()) { const sg = new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(s))); out.push(Array.from(sg.slice(0, 8)).map(x => x.toString(16).padStart(2, '0')).join('')); }
+      for (const s of fn()) { const sg = new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(s))); out.push(Array.from(sg.slice(0, 8)).map(x => x.toString(16).padStart(2, '0')).join('')); }
       return out; } catch (e) { return null; } }
   async function nSave(app, extra){ const c = NC[app]; if (!c) return; NS[app] = 'speichert …'; paint();
     try { const o = {tg: c.tg !== 0 ? 1 : 0, push: c.push !== 0 ? 1 : 0, t: c.t || {}, subs: c.subs || [], dep: c.dep || []};
       if (extra) Object.assign(o, extra(o));
-      if (app === 'Aktien') { const h = await depHashes(); if (h) o.dep = h; }
+      if (app === 'Aktien') { const h = await depHashes(); if (h) o.dep = h; const hh = await depHashes(window.OPS_HOLD); if (hh) o.hold = hh; else if (c.hold) o.hold = c.hold; }   // v49: „hold“ = nur Depot (für Verkaufs-Limits)
       const body = {message: 'Benachrichtigungen geändert (über die App)', content: b64(JSON.stringify(o, null, 1))}; if (c._sha) body.sha = c._sha;
       const r = await gh(`/repos/${OW}/${REPOS[app]}/contents/notify.json`, {method: 'PUT', body});
       Object.assign(c, o, {_sha: r.content && r.content.sha, _dirty: 0}); NS[app] = 'gespeichert ✓ – gilt ab dem nächsten Lauf'; }
@@ -3201,7 +3275,9 @@ html.shotwide *{overflow-x:visible!important}html.shotwide .wrap{max-width:none!
     return `<div id="opsbox">${up}${no}</div>`; }
   function paint(){ if (window.__opsPicking && Date.now() - window.__opsPicking < 120000) return; const b = document.getElementById('opsbox'); if (b) { const y = window.scrollY; b.outerHTML = html(); window.scrollTo(0, y);
       if (tok()) ['Aktien', 'Krypto'].forEach(a => { if (!NC[a] && NS[a] == null) setTimeout(() => nLoad(a), 0); }); if (window.MORE_RE) window.MORE_RE(); } pill(); }
-  function pill(){ let p = document.getElementById('opsPill'); const act = jobs().filter(j => j.st === 'up' || j.st === 'pushed' || j.st === 'run'), rec = jobs().filter(j => (j.st === 'ok' || j.st === 'bad') && Date.now() - (j.te || j.t) < 3 * 60e3);
+  // v49/121/39: keine Statusleiste mehr auf allen Seiten – was läuft, steht nur unter „Mehr“ → „Update einspielen“
+  function pill(){ const q = document.getElementById('opsPill'); if (q) q.remove(); return; }
+  function pill0(){ let p = document.getElementById('opsPill'); const act = jobs().filter(j => j.st === 'up' || j.st === 'pushed' || j.st === 'run'), rec = jobs().filter(j => (j.st === 'ok' || j.st === 'bad') && Date.now() - (j.te || j.t) < 3 * 60e3);
     if (!p) { p = document.createElement('div'); p.id = 'opsPill'; document.body.appendChild(p); }
     if (act.length) { p.textContent = `⏳ Update: ${act.map(j => j.app + ' ' + (ST[j.st] || [''])[0] + (etaTxt(j) ? ' ' + etaTxt(j) : '')).join(' · ')}`; p.className = 'on'; }
     else if (rec.length) { p.textContent = rec.map(j => `${j.st === 'ok' ? '✅' : '❌'} ${j.app} ${j.st === 'ok' ? 'fertig' : 'Fehler'}`).join(' · '); p.className = 'on'; }
@@ -3727,11 +3803,11 @@ async function rep2(){ await strLoad(); const nm = x => (D.names && D.names[x]) 
     const m = S.max; if (m && m.hold) o += 'Depot heute: ' + (Object.entries(m.hold).sort((a, b) => b[1] - a[1]).map(([x, w]) => `${nm(x)} ${Math.round(w * 100)} %`).join(', ') || 'nur Bargeld') + '\n';
     if (m && m.tl && m.tl.length) { o += 'Letzte Trades:\n'; m.tl.slice(-25).forEach(([d, x, b, a, px, r]) => { o += `  ${dstr(d)} ${b ? 'Kauf' : 'Verkauf'} ${nm(x)} ${Math.round(a)} € @ ${f1(px)}${r == null ? '' : ' (' + f1(r) + ' %)'}\n`; }); } }
   return o; }
-function rep3(){ const A = D.rows.filter(r => r.art === 'A'), W = A.filter(r => r.f), SN = D.sectn || {}; let o = `\n== BEWERTUNGEN & KAUFZONEN ==\n${W.length} von ${A.length} Aktien mit Kennzahlen. Kaufzone = KGV in den günstigsten 20 % der eigenen Historie, teuer = teuerste 20 %.\nZonen ab 5 Jahren KGV-Historie (außerhalb der USA vorläufig ab gut 2½ Jahren), aus geglättetem Gewinn (Mittel 3 Jahre), ohne Tage mit Gewinneinbruch; liegt „teuer“ über dem 5-Fachen der Kaufzone, gibt es keine Zone. Note = Qualitäts-Note 0–100, Hürden = Kauf-Hürden erfüllt.\nName | Kürzel | Sektor | Kurs € | KGV | KUV | KGV-Rang % | Kaufzone bis € | teuer ab € | Abstand % | Note | Hürden | Brutto-M. % | Op.-M. % | Netto-M. % | EK-Rendite % | Schulden/Bilanz % | Schulden/EK | Zinsdeckung | FCF-M. % | Div. % | profitabel Jahre | Quelle | KGV-Daten seit\n`;
+function rep3(){ const A = D.rows.filter(r => r.art === 'A'), W = A.filter(r => r.f), SN = D.sectn || {}; let o = `\n== BEWERTUNGEN & KAUFZONEN ==\n${W.length} von ${A.length} Aktien mit Kennzahlen. Kaufzone = KGV in den günstigsten 20 % der eigenen Historie, teuer = teuerste 20 %.\nZonen ab 5 Jahren KGV-Historie (außerhalb der USA vorläufig ab gut 2½ Jahren), aus geglättetem Gewinn (Mittel 3 Jahre), ohne Tage mit Gewinneinbruch; liegt „teuer“ über dem 5-Fachen der Kaufzone, gibt es keine Zone. Note = Qualitäts-Note 0–100, Hürden = Kauf-Hürden erfüllt.\nv49: Zone mit Wachstum (Gewinnwachstum 3 J., KGV ÷ (1+g)^5, jüngere Jahre zählen mehr, Halbwertszeit 3 J.) – „alt“ = bisherige Zone nur nach eigenem KGV. Methode „alt“ = Wachstum unsicher. Limits = Preis/erreicht in x von y Jahren.\nName | Kürzel | Sektor | Kurs € | KGV | KUV | KGV-Rang % | Kaufzone bis € | teuer ab € | Abstand % | alt: Kaufzone € | alt: teuer € | Wachstum % p. a. | Methode | Kauf-Limits | Verkaufs-Limits | Note | Hürden | Brutto-M. % | Op.-M. % | Netto-M. % | EK-Rendite % | Schulden/Bilanz % | Schulden/EK | Zinsdeckung | FCF-M. % | Div. % | profitabel Jahre | Quelle | KGV-Daten seit\n`;
   const st = r => r.f.lo && r.p <= r.f.lo ? 0 : r.f.hi && r.p >= r.f.hi ? 2 : 1;
   const GH = ['-- In der Kaufzone (Kurs unter „Kaufzone bis“) --', '-- Dazwischen (und ohne Zone) --', '-- Über der Teuer-Grenze (Kurs über „teuer ab“) --']; let lastG = -1;
   W.sort((a, b) => st(a) - st(b) || (a.f.lo ? a.p / a.f.lo : 9) - (b.f.lo ? b.p / b.f.lo : 9)).forEach(r => { const f = r.f; const g_ = st(r); if (g_ !== lastG) { o += GH[g_] + '\n'; lastG = g_; }
-    const m = f.m || {}, h = f.hd, H = m.hist; o += `${r.n} | ${r.sym} | ${SN[r.sec] || '–'} | ${f1(r.p)} | ${f1(f.pe)} | ${f1(fVal(r, 'ps'))} | ${f.pct ?? '–'} | ${f.lo ? f1(f.lo) + (f.prov ? ' (vorläufig)' : '') : f.wild ? '– (Gewinn schwankt zu stark)' : '– (Historie zu kurz)'} | ${f.hi ? f1(f.hi) : '–'} | ${f.lo ? f1((f.lo / r.p - 1) * 100) : '–'} | ${f.qs ?? '–'} | ${h ? (h.q ? 1 : 0) + (h.g ? 1 : 0) + (h.s ? 1 : 0) + '/3' : '–'} | ${f1(m.gm)} | ${f1(m.om)} | ${f1(m.nm)} | ${f1(m.roe)} | ${f1(m.la)} | ${f1(m.de)} | ${f1(m.ic)} | ${f1(m.fcfm)} | ${f1(m.dy)} | ${H ? H.filter(x => x[2]).length + '/' + H.length + ' (' + H[0][0] + '–' + H[H.length - 1][0] + ')' : '–'} | ${f.src} | ${f.since ? new Date(f.since * 864e5).getFullYear() : '–'}\n`; });
+    const m = f.m || {}, h = f.hd, H = m.hist; o += `${r.n} | ${r.sym} | ${SN[r.sec] || '–'} | ${f1(r.p)} | ${f1(f.pe)} | ${f1(fVal(r, 'ps'))} | ${f.pct ?? '–'} | ${f.lo ? f1(f.lo) + (f.prov ? ' (vorläufig)' : '') : f.wild ? '– (Gewinn schwankt zu stark)' : '– (Historie zu kurz)'} | ${f.hi ? f1(f.hi) : '–'} | ${f.lo ? f1((f.lo / r.p - 1) * 100) : '–'} | ${f1(f.lo0)} | ${f1(f.hi0)} | ${f1(f.g3)} | ${f.kuv ? 'KUV' : f.gok ? 'Wachstum' : 'alt'} | ${(f.lb || []).map(x => f1(x[0]) + ' (' + x[1] + '/' + x[2] + ')').join(' · ') || '–'} | ${(f.ls || []).map(x => f1(x[0]) + ' (' + x[1] + '/' + x[2] + ')').join(' · ') || '–'} | ${f.qs ?? '–'} | ${h ? (h.q ? 1 : 0) + (h.g ? 1 : 0) + (h.s ? 1 : 0) + '/3' : '–'} | ${f1(m.gm)} | ${f1(m.om)} | ${f1(m.nm)} | ${f1(m.roe)} | ${f1(m.la)} | ${f1(m.de)} | ${f1(m.ic)} | ${f1(m.fcfm)} | ${f1(m.dy)} | ${H ? H.filter(x => x[2]).length + '/' + H.length + ' (' + H[0][0] + '–' + H[H.length - 1][0] + ')' : '–'} | ${f.src} | ${f.since ? new Date(f.since * 864e5).getFullYear() : '–'}\n`; });
   o += '\nOhne Kennzahlen: ' + A.filter(r => !r.f).map(r => r.sym).join(', ') + '\n'; return o; }
 function rep4(){ let o = `\n== DATEN & FEHLER ==\nWerte geladen: ${D.rows.length} · mit Bewertung: ${D.nval} · Laufzeit ${D.secs} s\nMesslatte: ${D.bmsrc} · Zins: ${D.rfsrc} · Inflation: ${D.inflsrc}\nWunschliste: ${(D.wish || []).join(' · ') || '–'}\n`;
   const bad = (D.log || []).filter(x => !/: ok \(|Strategie .*fertig/.test(x)); o += `\nProtokoll (ohne erfolgreiche Werte), ${bad.length} Zeilen:\n` + bad.join('\n') + '\n';
@@ -3774,6 +3850,20 @@ let vper = store('vper') || '1', vmode = store('vmode') || 'line', VAL = null; i
 const VINTS = [['auto', 'Automatisch'], ['d', 'Tag'], ['w', 'Woche'], ['m', 'Monat']], VINT = () => store('vint') || 'auto', VINTL = {d: 'Tag', w: 'Woche', m: 'Monat'};
 const vintEff = days => { const v = VINT(); return v !== 'auto' ? v : days <= 200 ? 'd' : days <= 1100 ? 'w' : 'm'; };   // v35: automatisch etwa 50–150 Kerzen bzw. Punkte im Bild
 document.addEventListener('click', e => { const b = e.target.closest('[data-vint]'); if (!b) return; store('vint', b.dataset.vint); window.__VWO = null; reopen(); });
+// v49: drei gestaffelte Kauf- und Verkaufs-Limits je Aktie, zum Einstellen als Limit-Order (z. B. bei Trade Republic)
+function lim3Html(r){ const f = r.f || {}, B = f.lb || [], S = f.ls || []; if (!B.length && !S.length) return '';
+  const k = 'lim_' + r.id; let old = null; try { old = JSON.parse(store(k) || 'null'); } catch (e) {}
+  const cur = {b: B.map(x => x[0]), s: S.map(x => x[0]), d: new Date().toLocaleDateString('de-DE')}; if (!old) { store(k, JSON.stringify(cur)); old = cur; }
+  let mv = 0; ['b', 's'].forEach(q => (cur[q] || []).forEach((v, i) => { const o = (old[q] || [])[i]; if (o > 0 && v > 0) mv = Math.max(mv, Math.abs(v / o - 1) * 100); }));
+  const pf = v => v.toLocaleString('de-DE', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+  const row = (x, i, buy) => { const d = (x[0] / r.p - 1) * 100, hit = buy ? r.p <= x[0] : r.p >= x[0];
+    return `<tr><td>${buy ? 'Kauf' : 'Verkauf'} ${i + 1}</td><td class="v"><b class="${buy ? 'up' : 'dn'}">${eur(x[0])}</b></td><td class="v">${hit ? '<b>erreicht</b>' : pc1(d)}</td><td class="v mut">${x[2] ? x[1] + ' von ' + x[2] + ' J.' : '–'}</td><td class="v"><button class="chip sm" data-limcp="${pf(x[0])}">Kopieren</button></td></tr>`; };
+  const gtx = f.kuv ? '' : f.gok ? `Wachstum eingerechnet: Gewinn je Aktie zuletzt ${f.g3 >= 0 ? '+' : ''}${(f.g3 ?? 0).toLocaleString('de-DE')} % pro Jahr (3 Jahre); jüngere Jahre zählen stärker.${f.lo0 ? ' Nach der alten Methode (nur eigenes KGV) läge die Kaufzone bei ' + eur(f.lo0) + (f.hi0 ? ', teuer ab ' + eur(f.hi0) : '') + '.' : ''}` : '<span class="susp">Wachstum unsicher</span> Zone nach der bisherigen Methode (nur eigenes KGV der letzten 10 Jahre).';
+  return `<h2>Limits zum Einstellen</h2><div class="card">${mv > 3 ? `<p class="note" style="margin:0 0 8px"><span class="warn" style="color:#fbbf24;font-weight:700">⚠ Limits verschoben:</span> seit ${esc(old.d || '')} um bis zu ${Math.round(mv)} % – eingestellte Orders anpassen. <button class="chip sm" data-limok="${esc(r.id)}">Angepasst</button></p>` : ''}
+    <div class="tw"><table class="tbl" style="font-size:12.5px"><tr><th>Stufe</th><th class="v">Limit</th><th class="v">Abstand</th><th class="v">früher erreicht</th><th></th></tr>${B.map((x, i) => row(x, i, true)).join('')}${S.map((x, i) => row(x, i, false)).join('')}</table></div>
+    <p class="note">Kauf 1 liegt an der Kaufzone, Kauf 2 und 3 tiefer darin – je tiefer der Kurs fällt, desto mehr Orders werden ausgeführt. Verkauf 1 liegt an der Verkaufszone, Verkauf 2 und 3 darüber. „Früher erreicht“ = in wie vielen der letzten Jahre der Kurs mindestens einmal so tief (bzw. hoch) im Verhältnis zur damaligen Zone stand. Die Limits wandern mit dem Gewinn – nach jedem Lauf neu berechnet. ${gtx} Keine Anlageberatung.</p></div>`; }
+document.addEventListener('click', e => { const c = e.target.closest && e.target.closest('[data-limcp]'); if (c) { const v = c.dataset.limcp; try { const pr = navigator.clipboard && navigator.clipboard.writeText(v); if (pr && pr.catch) pr.catch(() => {}); } catch (x) {} c.textContent = 'Kopiert ✓'; setTimeout(() => { c.textContent = 'Kopieren'; }, 1500); return; }
+  const o = e.target.closest && e.target.closest('[data-limok]'); if (o) { const r = D.rows.find(x => x.id === o.dataset.limok); if (r && r.f) { store('lim_' + r.id, JSON.stringify({b: (r.f.lb || []).map(x => x[0]), s: (r.f.ls || []).map(x => x[0]), d: new Date().toLocaleDateString('de-DE')})); const y = window.scrollY; try { reopen(); } catch (x) { render(); } window.scrollTo(0, y); } } });
 function fundHtml(r){ const f = r.f; if (!f) return `<div class="card note">Für diesen Wert gibt es keine kostenlosen Bewertungszahlen${r.art === 'A' ? ' (z. B. ADRs, deren Gewinne in anderer Währung berichtet werden)' : ''}.</div>`;
   const pos = f.pct == null ? null : Math.max(0, Math.min(100, f.pct)), zone = f.lo && r.p <= f.lo, dear = f.hi && r.p >= f.hi, dist = f.lo ? (f.lo / r.p - 1) * 100 : null, cur = f.cur || '';
   const ok = v => v == null ? '<span class="mut">unbekannt</span>' : v ? '<b class="up">✓</b>' : '<b class="dn">✗</b>', big = v => v == null ? '–' : Math.abs(v) >= 1e9 ? (v / 1e9).toLocaleString('de-DE', {maximumFractionDigits: 1}) + ' Mrd.' : Math.abs(v) >= 1e6 ? (v / 1e6).toLocaleString('de-DE', {maximumFractionDigits: 0}) + ' Mio.' : v.toLocaleString('de-DE');
@@ -3785,6 +3875,7 @@ function fundHtml(r){ const f = r.f; if (!f) return `<div class="card note">Für
     ${pos != null ? `<div class="zbar"><i style="left:${pos}%"></i></div><div class="ctl note"><span>günstig</span><span>${f.kuv ? 'KUV' : 'KGV'} billiger als in ${100 - pos} % der letzten 10 Jahre</span><span>teuer</span></div>` : ''}
     ${f.kuv ? `<p class="note">Kaufzone = Kurs, bei dem das KUV (Kurs ÷ Umsatz je Aktie) so niedrig ist wie in den günstigsten 20 % der letzten 10 Jahre${f.pslo ? ' (KUV ' + f.pslo.toLocaleString('de-DE') + ')' : ''}; teuer = teuerste 20 %${f.pshi ? ' (KUV ' + f.pshi.toLocaleString('de-DE') + ')' : ''}. Ein bereinigter Gewinn steht in den kostenlosen Quellen nicht zur Verfügung.</p>` : ''}
     <p class="note"${f.kuv ? ' style="display:none"' : ''}>Kaufzone = Kurs, bei dem das KGV (Kurs ÷ Gewinn der letzten 12 Monate) so niedrig ist wie in den günstigsten 20 % der letzten 10 Jahre${f.pelo ? ' (KGV ' + f.pelo.toLocaleString('de-DE') + ')' : ''}; teuer = teuerste 20 %${f.pehi ? ' (KGV ' + f.pehi.toLocaleString('de-DE') + ')' : ''}. Die Zone wandert mit dem Gewinn: Sinkt der Gewinn, rutscht sie nach unten.</p>
+    ${lim3Html(r)}
     ${f.ev ? `<div class="tw"><table><tr><th>Eintritt in …</th><th class="v">Anzahl</th><th class="v">Ø nach 1 J.</th><th class="v">davon im Plus</th><th class="v">Ø nach 3 J.</th></tr>${[['b', 'Kaufzone'], ['s', 'Verkaufszone']].map(([k, l]) => { const x = f.ev[k] || {}; return `<tr><td>${l}</td><td class="v">${x.n ?? 0}</td><td class="v ${cls(x.r1)}">${x.r1 == null ? '–' : pc1(x.r1)}</td><td class="v">${x.h1 == null ? '–' : x.h1 + ' %'}</td><td class="v ${cls(x.r3)}">${x.r3 == null ? '–' : pc1(x.r3)}</td></tr>`; }).join('')}</table></div><p class="note">Im Chart markiert (▲ Kaufzone, ▼ Verkaufszone) mit dem Kursergebnis ein Jahr später. Die ersten Monate einer Zone beruhen auf wenigen Vergleichswerten.</p>` : ''}</div>
     ${hurdHtml(f, r)}
     <h2>Qualitäts-Check</h2><div class="card"><div class="ql"><span>Gewinn der letzten 12 Monate positiv</span>${ok(f.ni == null ? null : f.ni > 0)}</div>
@@ -3917,7 +4008,11 @@ async function openVal(id){ const r = D.rows.find(x => x.id === id); if (!r) ret
     const a = chh.addAreaSeries({lineColor: up + 'aa', topColor: up + '26', bottomColor: up + '00', lineWidth: 1, lineStyle: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false, autoscaleInfoProvider: () => null});
     a.setData(Z.map(z => ({time: z[0] * 86400, value: z[1] * fz(z[0])})));
     const h = chh.addAreaSeries({autoscaleInfoProvider: () => null, lineColor: dn + 'aa', topColor: dn + '00', bottomColor: dn + '22', invertFilledArea: true, lineWidth: 1, lineStyle: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false});
-    h.setData(Z.map(z => ({time: z[0] * 86400, value: z[2] * fz(z[0])}))); }
+    h.setData(Z.map(z => ({time: z[0] * 86400, value: z[2] * fz(z[0])})));
+    // v49: je drei gestaffelte Kauf- und Verkaufs-Limits (nach heutiger Zone) als gestrichelte Linien
+    try { const ff = r.f || {}, ft = fz(t[n - 1]), nt = VLBL() === 'aus';
+      (ff.lb || []).forEach((x, i) => a.createPriceLine({price: x[0] * ft, color: up, lineWidth: 1, lineStyle: 2, axisLabelVisible: !nt, title: nt ? '' : 'Kauf ' + (i + 1)}));
+      (ff.ls || []).forEach((x, i) => h.createPriceLine({price: x[0] * ft, color: dn, lineWidth: 1, lineStyle: 2, axisLabelVisible: !nt, title: nt ? '' : 'Verk. ' + (i + 1)})); } catch (e) {} }
 }
 // ---------- Ampel und eigene Tranchen
 const SIGT = {kaufen: ['Kaufen', 'z'], halten: ['Halten', ''], verkaufen: ['Verkaufen', 'r']};
@@ -4136,6 +4231,7 @@ function alertBox(m){ const x = document.createElement('div'); x.className = 'to
 // ---------- Sichern / Wiederherstellen (Aktien + Krypto-Positionen, gleiche Adresse) und Scalable-Import
 // v42: Kürzel für „Depotwert oder Favorit in der Kaufzone“ – gehen nur als Prüfsumme ins Repo (ohne Stückzahl und Beträge)
 window.OPS_DEP = () => { try { return D.rows.filter(r => favs.has(r.id) || POSA[r.sym] || POSA[r.id]).map(r => r.sym).filter(Boolean); } catch (e) { return []; } };
+window.OPS_HOLD = () => { try { return D.rows.filter(r => { try { return (POSA[r.id] || []).length && posCalc(r).S.n > 1e-9; } catch (e) { return false; } }).map(r => r.sym).filter(Boolean); } catch (e) { return []; } };   // v49: nur, was du gerade besitzt
 const KEYS = ['ak_pos', 'ak_imp', 'ak_tx', 'ak_favs', 'pos', 'ksig', 'kimp'];
 function backupSave(){ const o = {app: 'Aktien Score', v: D.v, at: new Date().toISOString(), data: {}}; KEYS.forEach(k => { const v = localStorage.getItem(k); if (v != null) o.data[k] = v; });
   const b = new Blob([JSON.stringify(o, null, 1)], {type: 'application/json'}), a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = `depot-sicherung-${new Date().toISOString().slice(0, 10)}.json`; document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000); alertBox('Sicherung gespeichert'); }
