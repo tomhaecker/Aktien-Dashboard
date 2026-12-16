@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 45 – 16.12.2026 21:57
-APP_VERSION = "45 (16.12.2026 21:57)"
+# Aktien-Dashboard – Version 47 – 16.12.2026 22:20
+APP_VERSION = "47 (16.12.2026 22:20)"
 import os, sys, json, time, math, re, datetime as dt
 import numpy as np
 import pandas as pd
