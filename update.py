@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 44 – 16.12.2026 20:25
-APP_VERSION = "44 (16.12.2026 20:25)"
+# Aktien-Dashboard – Version 45 – 16.12.2026 21:57
+APP_VERSION = "45 (16.12.2026 21:57)"
 import os, sys, json, time, math, re, datetime as dt
 import numpy as np
 import pandas as pd
@@ -2875,8 +2875,11 @@ a#tv-attr-logo,.tv-lightweight-charts a[href*="tradingview"]{display:none!import
   window.vwBtn = (key, label, inner) => { const o = window.__VWO === key; return `<span class="vwrap"><button class="vbtn" data-vw="${key}" aria-expanded="${o}">${label} ▾</button><div class="vpan"${o ? '' : ' hidden'}>${inner}</div></span>`; };
   window.vwTog = (attr, on, label, sub) => `<div class="vrow tg" ${attr}><span>${label}${sub ? `<small>${sub}</small>` : ''}</span><i class="vsw${on ? ' on' : ''}"></i></div>`;
   window.vwRow = (label, html) => `<div class="vrow"><span>${label}</span>${html}</div>`;
+  document.addEventListener('pointerdown', e => { window.__VWDN = e.target.closest && e.target.closest('.vpan') ? Date.now() : 0; }, true);
   document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('[data-vw]');
     if (b) { const p = b.parentNode.querySelector('.vpan'), op = p.hidden; document.querySelectorAll('.vpan').forEach(x => x.hidden = true); document.querySelectorAll('[data-vw]').forEach(x => x.setAttribute('aria-expanded', 'false')); p.hidden = !op; b.setAttribute('aria-expanded', String(op)); window.__VWO = op ? b.dataset.vw : null; return; }
+    // v45/118: nicht schließen, wenn der Finger in der Ansicht aufgesetzt hat (Ansicht wurde zwischendurch neu gezeichnet) oder das Ziel schon weg ist
+    if (!document.contains(e.target) || Date.now() - (window.__VWDN || 0) < 900) return;
     if (!(e.target.closest && e.target.closest('.vpan'))) { document.querySelectorAll('.vpan').forEach(x => x.hidden = true); document.querySelectorAll('[data-vw]').forEach(x => x.setAttribute('aria-expanded', 'false')); window.__VWO = null; } }, true);
   // Infozeile und Messen. S = [{nm, col, d: [[Tag, Wert], …]}], die erste Linie ist die Hauptlinie
   window.gMeasure = function(el, ch, o){ if (!el || !ch || !o || !o.S) return null; const S = o.S.filter(x => x && x.d && x.d.length), M = S[0]; if (!M) return null;
@@ -2954,7 +2957,10 @@ html.shotwide *{overflow-x:visible!important}html.shotwide .wrap{max-width:none!
     el.querySelectorAll('input').forEach(i => { const ty = (i.type || '').toLowerCase(); if (!(ty === 'number' || /decimal|numeric/.test(i.inputMode || '') || (ty === 'text' && /\d{3}/.test(i.value)))) return; if (!i.value) return; const v = i.value; i.type = 'text'; i.value = '••••'; undo.push(() => { i.type = ty; i.value = v; }); });
     if (ex) { document.documentElement.classList.add('shotwide');
       // v40: Eltern der Tabellen dürfen nichts abschneiden – „overflow-x: visible“ allein reicht nicht, wenn oben/unten „hidden“ steht (Apple „Meine Transaktionen“)
-      el.querySelectorAll('table').forEach(tb => { if (!tb.getClientRects().length) return; for (let n = tb.parentElement; n && n !== el.parentElement; n = n.parentElement) { const cs = getComputedStyle(n); if (cs.overflowX !== 'visible' || cs.overflowY !== 'visible' || cs.maxWidth !== 'none') { const o0 = n.style.overflow, m0 = n.style.maxWidth; n.style.setProperty('overflow', 'visible', 'important'); n.style.setProperty('max-width', 'none', 'important'); undo.push(() => { n.style.overflow = o0; n.style.maxWidth = m0; }); } } }); }
+      el.querySelectorAll('table').forEach(tb => { if (!tb.getClientRects().length) return; for (let n = tb.parentElement; n && n !== el.parentElement; n = n.parentElement) { const cs = getComputedStyle(n); if (cs.overflowX !== 'visible' || cs.overflowY !== 'visible' || cs.maxWidth !== 'none') { const o0 = n.style.overflow, m0 = n.style.maxWidth, h0 = n.style.maxHeight, hh = n.style.height; n.style.setProperty('overflow', 'visible', 'important'); n.style.setProperty('max-width', 'none', 'important');
+        // v45/118: auch keine feste Höhe – sonst ragt die Tabelle über den Text darunter (Krypto „Meine Transaktionen“)
+        if (cs.maxHeight !== 'none') n.style.setProperty('max-height', 'none', 'important'); if (n.style.height || /px$/.test(cs.height) && n.scrollHeight > n.clientHeight + 2) n.style.setProperty('height', 'auto', 'important');
+        undo.push(() => { n.style.overflow = o0; n.style.maxWidth = m0; n.style.maxHeight = h0; n.style.height = hh; }); } } }); }
     try { await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
     const H = full ? document.documentElement.scrollHeight : el.scrollHeight, W = (full ? document.documentElement.clientWidth : el.clientWidth) + Math.min(900, ex);
     const pr = Math.max(0.6, Math.min(1.5, 15000 / Math.max(1, H)));
@@ -2969,7 +2975,7 @@ html.shotwide *{overflow-x:visible!important}html.shotwide .wrap{max-width:none!
     const st = t => { const e = document.getElementById('shst'); if (e) e.textContent = t; }, out = [];
     try { await lib(); const steps = (window.SHOT_STEPS || (() => [{nm: 'Seite'}]))();
       for (let i = 0; i < steps.length; i++) { const s = steps[i]; st(`Bild ${i + 1} von ${steps.length}: ${s.nm} …`); ov.style.visibility = 'hidden';
-        try { if (s.go) await s.go(); await sleep(s.wait || 1600); window.scrollTo(0, 0); const el = (s.el && s.el()) || document.body; out.push({nm: s.nm, url: await snap(el)}); } catch (e) { out.push({nm: s.nm, err: String(e && (e.message || (e.type && 'Bild konnte nicht geladen werden: ' + ((e.target && e.target.src) || e.type).slice(0, 60))) || e).slice(0, 140)}); }
+        try { if (s.go) await s.go(); if (s.ready) { const t0 = Date.now(); await sleep(250); while (!s.ready() && Date.now() - t0 < (s.max || 20000)) await sleep(200); await sleep(150); } else await sleep(s.wait || 900);   /* v45/118: warten, bis der Inhalt da ist, statt fest 1,6 s */ window.scrollTo(0, 0); const el = (s.el && s.el()) || document.body; out.push({nm: s.nm, url: await snap(el)}); } catch (e) { out.push({nm: s.nm, err: String(e && (e.message || (e.type && 'Bild konnte nicht geladen werden: ' + ((e.target && e.target.src) || e.type).slice(0, 60))) || e).slice(0, 140)}); }
         ov.style.visibility = ''; }
       try { const s0 = (window.SHOT_DONE || (() => {})); await s0(); } catch (e) {}
     } catch (e) { out.push({nm: 'Start', err: String(e && e.message || e)}); }
@@ -3040,7 +3046,13 @@ html.shotwide *{overflow-x:visible!important}html.shotwide .wrap{max-width:none!
   let pick = [];   // ausgewählte Dateien, noch nicht hochgeladen
 
   async function onFiles(list){ pick = []; paint();
-    for (const f of list) { const im = f.name.match(/^(finanzen|aktien|krypto)-icon-(192|512|maskable-512)(?: ?\(\d+\))?\.png$/i);
+    for (const f of list) { let im = f.name.match(/^(finanzen|aktien|krypto)-icon-(192|512|maskable-512)(?: ?\(\d+\))?\.png$/i);
+      // v45/118: Bilder am Inhalt erkennen (PNG-Kennung und Größe), nicht am Namen – Handys benennen Dateien beim Auswählen oft um
+      if (!im) { try { const h = new Uint8Array(await f.slice(0, 32).arrayBuffer()); if (h[0] === 0x89 && h[1] === 0x50 && h[2] === 0x4E && h[3] === 0x47) { const w = (h[16] << 24 | h[17] << 16 | h[18] << 8 | h[19]) >>> 0, hh = (h[20] << 24 | h[21] << 16 | h[22] << 8 | h[23]) >>> 0;
+          const app = (f.name.match(/aktien|krypto|finanzen/i) || ['finanzen'])[0];
+          if (w === hh && (w === 192 || w === 512)) { let sz = String(w); if (w === 512) { let mask = /mask/i.test(f.name); if (!/mask|icon-512/i.test(f.name)) { try { const bm = await createImageBitmap(f), cv = document.createElement('canvas'); cv.width = cv.height = 8; const cx = cv.getContext('2d'); cx.drawImage(bm, 0, 0, 8, 8); mask = cx.getImageData(0, 0, 1, 1).data[3] > 200; } catch (e) {} } if (mask) sz = 'maskable-512'; }
+            im = [f.name, app, sz]; }
+          else { pick.push({name: f.name, bad: `Bild ${w}×${hh} – kein App-Symbol (192 oder 512)`}); continue; } } } catch (e) {} }
       if (im) { const app = im[1][0].toUpperCase() + im[1].slice(1).toLowerCase(), bin = new Uint8Array(await f.arrayBuffer()); let s = ''; for (let i = 0; i < bin.length; i += 0x8000) s += String.fromCharCode.apply(null, bin.subarray(i, i + 0x8000));
         pick.push({app, repo: REPOS[app], path: `${im[1].toLowerCase()}-icon-${im[2]}.png`, v: 0, what: 'App-Symbol ' + im[2], name: f.name, b64: btoa(s), cur: 0, chk: 'Bild', go: true, img: 1}); continue; }
       const txt = await f.text(), id = ident(txt);
@@ -3141,7 +3153,7 @@ html.shotwide *{overflow-x:visible!important}html.shotwide .wrap{max-width:none!
       catch (e) { out.push(app + ': ' + errTxt(e)); } }
     ymlMsg = out.join(' · '); paint(); }
   async function pushTest(){ try { const reg = await navigator.serviceWorker.getRegistration('/'); if (!reg) throw new Error('erst einrichten');
-      await reg.showNotification('Test', {body: 'So sieht eine App-Benachrichtigung aus.', icon: '/icon-192.png'}); pushMsg = 'Testmeldung gezeigt (nur auf diesem Handy, ohne GitHub).'; }
+      await reg.showNotification('Test', {body: 'So sieht eine App-Benachrichtigung aus.', icon: '/finanzen-icon-192.png'}); pushMsg = 'Testmeldung gezeigt (nur auf diesem Handy, ohne GitHub).'; }
     catch (e) { pushMsg = String(e.message || e).slice(0, 120); } paint(); }
 
   // ---------- Darstellung
@@ -3151,7 +3163,7 @@ html.shotwide *{overflow-x:visible!important}html.shotwide .wrap{max-width:none!
   function html(){ const has = !!tok(), J = jobs().slice().reverse(), K = JSON.parse(LG('ops_vapid') || 'null');
     const up = `<h2>Update einspielen</h2><div class="card ops">
       ${has ? `<p class="note" style="margin-top:0">Neue Dateien von Claude hier auswählen – auch mehrere auf einmal. Die App erkennt an der ersten Zeile, wohin jede Datei gehört, und lädt nur neuere Versionen hoch.</p>
-        <div class="obar"><label class="obtn pri">Dateien auswählen<input type="file" multiple data-opsfile style="display:none"></label></div>
+        <div class="obar"><label class="obtn pri">Dateien auswählen<input type="file" multiple data-opsfile accept=".py,.html,.js,.json,.webmanifest,.yml,.txt,.png,text/plain,application/octet-stream,application/json,text/html,image/png" style="display:none"></label></div>
         ${pick.length ? pick.map(p => `<div class="orow"><div class="grow"><b>${E(p.app || p.name)}</b>${p.what ? ' · ' + E(p.what) : ''}<small>${E(p.name)}</small></div><span class="ost ${p.bad || p.err || (p.cur && p.v <= p.cur) ? 'bad' : p.go ? 'ok' : ''}">${E(p.bad || p.chk || '')}</span></div>`).join('')
           + `<div class="obar"><button class="obtn pri" data-opsgo ${pick.some(p => p.go) ? '' : 'disabled'}>Hochladen (${pick.filter(p => p.go).length})</button><button class="obtn" data-opsclr>Abbrechen</button></div>` : ''}
         ${J.length ? `<div class="ohd">Stand</div>${J.slice(0, 6).map(jobRow).join('')}<div class="obar"><button class="obtn" data-opsjc>Liste leeren</button></div>` : ''}`
@@ -3598,7 +3610,7 @@ const logoImg = (r, cls) => { if (r.art !== 'A') return ''; const a = r.isin ? `
   return `<img class="${cls || 'lgi'}" src="${a || b}" ${a && b ? `data-alt="${b}"` : ''} alt="" loading="lazy" referrerpolicy="no-referrer" onerror="if(this.dataset.alt){this.src=this.dataset.alt;this.removeAttribute('data-alt')}else this.remove()">`; };
 function rowHtml(r){ return `<div class="row" data-id="${r.id}"><button class="star${favs.has(r.id) ? ' on' : ''}" data-fav="${r.id}" aria-label="Favorit">★</button><div class="nm"><b>${logoImg(r)}${esc(r.n)}</b><small>${esc(r.sym)}${r.art !== 'A' ? ' · <span class="pill">' + (r.art === 'G' ? 'ETC' : 'ETF · Sparplan möglich') + '</span>' : ''}${inZone(r) ? ' · <span class="pill z">Kaufzone</span>' : r.f && r.f.hi && r.p >= r.f.hi ? ' · <span class="pill r">teuer</span>' : ''}</small></div><div class="rt"><b>${eur(r.p)}</b><small class="${cls(r.ch)}">${pc1(r.ch)}</small></div></div>`; }
 // v44: ETF-Vergleich – alle ETFs/ETCs der App: Rendite über 1/5/10 Jahre, größter Rückgang, gegen All-World; ausgewählte als Chart übereinander (Start = 0 %)
-const ECMP = {per: store('ecper') || '5', sort: store('ecsort') || 'r', sel: new Set(JSON.parse(store('ecsel') || 'null') || ['VWCE_DE', 'SXR8_DE', 'SXRV_DE', 'EXS1_DE', 'IS3N_DE']), H: {}, busy: false};
+const ECMP = {per: store('ecper') || '5', sort: store('ecsort') || 'r', sel: new Set(JSON.parse(store('ecsel') || 'null') || ['VWCE_DE', 'SXR8_DE', 'SXRV_DE', 'EXS1_DE', 'IS3N_DE']), H: {}, busy: false, unsel: new Set(JSON.parse(store('ecunsel') || '[]'))};
 const ECOL = ['#60a5fa', '#f59e0b', '#a78bfa', '#34d399', '#f472b6', '#f87171', '#22d3ee', '#facc15', '#fb923c', '#c084fc'];
 const eRows = () => D.rows.filter(r => r.art !== 'A');
 function eStats(id, yrs){ const j = ECMP.H[id]; if (!j || !j.t || !j.t.length) return null; const t = j.t, c = j.c, n = t.length, d1 = t[n - 1], d0 = yrs ? d1 - Math.round(yrs * 365.25) : t[0];
@@ -3608,18 +3620,20 @@ function eStats(id, yrs){ const j = ECMP.H[id]; if (!j || !j.t || !j.t.length) r
 async function eLoad(){ if (ECMP.busy) return; const need = eRows().filter(r => !ECMP.H[r.id]); if (!need.length) return; ECMP.busy = true;
   await Promise.all(need.map(async r => { const j = await pxOf(r.id); ECMP.H[r.id] = j || {t: []}; })); ECMP.busy = false; if (tileSel === 'etfcmp') render(); }
 function etfCmpHtml(){ const L = eRows(), yrs = {'1': 1, '3': 3, '5': 5, '10': 10, max: 0}[ECMP.per]; if (L.some(r => !ECMP.H[r.id])) setTimeout(eLoad, 0);
+  // v45: als Favorit markierte ETFs sind automatisch im Chart – außer du hast sie hier bewusst abgewählt
+  L.forEach(r => { if (favs.has(r.id) && !ECMP.unsel.has(r.id) && !ECMP.sel.has(r.id) && ECMP.sel.size < 10) ECMP.sel.add(r.id); });
   const bw = eStats('VWCE_DE', yrs) || eStats('EUNL_DE', yrs);
   const rows = L.map(r => { const a = eStats(r.id, 1), b = eStats(r.id, 5), c = eStats(r.id, 10), q = eStats(r.id, yrs); return {r, a, b, c, q, vs: q && bw ? q.r - bw.r : null}; });
-  const key = {n: x => x.r.n, a: x => x.a ? x.a.r : -1e9, b: x => x.b ? x.b.r : -1e9, c: x => x.c ? x.c.r : -1e9, r: x => x.q ? x.q.r : -1e9, dd: x => x.q ? x.q.dd : -1e9, vs: x => x.vs == null ? -1e9 : x.vs}[ECMP.sort] || (x => 0);
+  const key = {f: x => (favs.has(x.r.id) ? 1e6 : 0) + (x.q ? x.q.r : -1e5), n: x => x.r.n, a: x => x.a ? x.a.r : -1e9, b: x => x.b ? x.b.r : -1e9, c: x => x.c ? x.c.r : -1e9, r: x => x.q ? x.q.r : -1e9, dd: x => x.q ? x.q.dd : -1e9, vs: x => x.vs == null ? -1e9 : x.vs}[ECMP.sort] || (x => 0);
   rows.sort((x, y) => ECMP.sort === 'n' ? String(key(x)).localeCompare(key(y)) : key(y) - key(x));
   const th = (k, l) => `<th data-ecs="${k}" class="${ECMP.sort === k ? 'on' : ''}" style="cursor:pointer">${l}${ECMP.sort === k ? ' ▾' : ''}</th>`, pl = PER.find(p => p[0] === ECMP.per)[1];
   const selL = [...ECMP.sel].filter(id => L.some(r => r.id === id)); const loaded = !L.some(r => !ECMP.H[r.id]);
   return `<button class="back" data-tile="">‹ Übersicht</button><h2 style="margin-top:4px">ETF-Vergleich</h2>
     <div class="card"><div class="chips">${PER.map(([k, l]) => `<button class="chip${ECMP.per === k ? ' on' : ''}" data-ecp="${k}">${l}</button>`).join('')}</div>
       <p class="note">Alle ausgewählten ETFs starten am selben Tag bei 0 %. Antippen in der Tabelle = in den Chart aufnehmen oder entfernen (höchstens 10).</p>
-      ${loaded ? `<div class="chart" id="ecc"></div><div class="tstrip" id="eccs">${HINT()}</div><div class="legend lg">${selL.map((id, i) => `<button data-ect="${id}"><i style="background:${ECOL[i % ECOL.length]}"></i>${esc((L.find(r => r.id === id) || {}).n || id)}</button>`).join('')}</div>` : '<p class="note">Kurse werden geladen …</p>'}</div>
-    <div class="card"><div class="tw"><table class="tbl" style="font-size:12.5px"><thead><tr>${th('n', 'ETF')}${th('a', '1 J')}${th('b', '5 J')}${th('c', '10 J')}${th('dd', `größter Rückgang (${pl})`)}${th('vs', `gegen All-World (${pl})`)}</tr></thead><tbody>
-      ${rows.map(x => { const on = ECMP.sel.has(x.r.id), ci = selL.indexOf(x.r.id); return `<tr data-ect="${x.r.id}" style="cursor:pointer${on ? ';background:rgba(255,255,255,.05)' : ''}"><td style="min-width:130px;max-width:150px;white-space:normal;line-height:1.25">${on ? `<i style="display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;background:${ECOL[ci % ECOL.length]}"></i>` : ''}${esc(x.r.n)}<small class="mut" style="display:block">${esc(x.r.sym)}${x.r.tf != null ? ' · ' + String(x.r.tf).replace('.', ',') + ' % Kosten' : ''}</small></td>
+      ${loaded && !selL.length ? '<div class="chart" style="display:flex;align-items:center;justify-content:center;text-align:center;padding:20px;color:var(--mut,#8b919c)">Noch nichts ausgewählt – unten in der Tabelle ETFs antippen, dann erscheinen sie hier im Vergleich.<br>Als Favorit markierte ETFs (★) sind automatisch dabei.</div>' : loaded ? `<div class="chart" id="ecc"></div><div class="tstrip" id="eccs">${HINT()}</div><div class="legend lg">${selL.map((id, i) => `<button data-ect="${id}"><i style="background:${ECOL[i % ECOL.length]}"></i>${esc((L.find(r => r.id === id) || {}).n || id)}</button>`).join('')}</div>` : '<p class="note">Kurse werden geladen …</p>'}</div>
+    <div class="card"><div class="tw"><table class="tbl" style="font-size:12.5px"><thead><tr>${th('f', '★')}${th('n', 'ETF')}${th('a', '1 J')}${th('b', '5 J')}${th('c', '10 J')}${th('dd', `größter Rückgang (${pl})`)}${th('vs', `gegen All-World (${pl})`)}</tr></thead><tbody>
+      ${rows.map(x => { const on = ECMP.sel.has(x.r.id), ci = selL.indexOf(x.r.id); return `<tr data-ect="${x.r.id}" style="cursor:pointer${on ? ';background:rgba(255,255,255,.05)' : ''}"><td style="text-align:center;padding-left:4px;padding-right:2px;color:${favs.has(x.r.id) ? '#facc15' : 'rgba(255,255,255,.18)'}">★</td><td style="min-width:130px;max-width:150px;white-space:normal;line-height:1.25">${on ? `<i style="display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;background:${ECOL[ci % ECOL.length]}"></i>` : ''}${esc(x.r.n)}<small class="mut" style="display:block">${esc(x.r.sym)}${x.r.tf != null ? ' · ' + String(x.r.tf).replace('.', ',') + ' % Kosten' : ''}</small></td>
         <td class="${cls(x.a && x.a.r)}">${x.a ? pc1(x.a.r) : '–'}</td><td class="${cls(x.b && x.b.r)}">${x.b ? pc(x.b.r) : '–'}</td><td class="${cls(x.c && x.c.r)}">${x.c ? pc(x.c.r) : '–'}</td><td class="dn">${x.q ? pc1(x.q.dd) : '–'}</td><td class="${cls(x.vs)}">${x.vs == null ? '–' : (x.vs >= 0 ? '+' : '−') + Math.abs(Math.round(x.vs)).toLocaleString('de-DE') + ' %-Pkt.'}</td></tr>`; }).join('')}
     </tbody></table></div><p class="note">Kurse in Euro, ohne Dividenden-Ausschüttungen (bei ausschüttenden ETFs fehlt die Dividende). „–“ = Historie zu kurz. Keine Anlageberatung.</p></div>`; }
 function etfCmpChart(){ const el = $('ecc'); if (!el) return; const L = eRows(), yrs = {'1': 1, '3': 3, '5': 5, '10': 10, max: 0}[ECMP.per];
@@ -3633,7 +3647,7 @@ function etfCmpChart(){ const el = $('ecc'); if (!el) return; const L = eRows(),
 document.addEventListener('click', e => { const g = s => e.target.closest && e.target.closest(s); let b;
   if ((b = g('[data-ecp]'))) { ECMP.per = b.dataset.ecp; store('ecper', ECMP.per); render(); return; }
   if ((b = g('[data-ecs]'))) { ECMP.sort = b.dataset.ecs; store('ecsort', ECMP.sort); render(); return; }
-  if ((b = g('[data-ect]'))) { const id = b.dataset.ect; if (ECMP.sel.has(id)) ECMP.sel.delete(id); else if (ECMP.sel.size < 10) ECMP.sel.add(id); store('ecsel', JSON.stringify([...ECMP.sel])); const y = window.scrollY; render(); window.scrollTo(0, y); return; } });
+  if ((b = g('[data-ect]'))) { const id = b.dataset.ect; if (ECMP.sel.has(id)) { ECMP.sel.delete(id); ECMP.unsel.add(id); } else if (ECMP.sel.size < 10) { ECMP.sel.add(id); ECMP.unsel.delete(id); } store('ecsel', JSON.stringify([...ECMP.sel])); store('ecunsel', JSON.stringify([...ECMP.unsel])); const y = window.scrollY; render(); window.scrollTo(0, y); return; } });
 function mktHtml(){ if (tileSel === 'etfcmp') return etfCmpHtml();
   if (tileSel === 'sector') { const SN = D.sectn || {};
     return `<button class="back" data-tile="">‹ Übersicht</button><h2 style="margin-top:4px">Sektoren</h2>` + Object.keys(SN).map(sc => { const L = D.rows.filter(r => r.sec === sc), E = L.filter(r => r.art !== 'A'), A = L.filter(r => r.art === 'A');
@@ -3869,7 +3883,9 @@ async function openVal(id){ const r = D.rows.find(x => x.id === id); if (!r) ret
     const M = (VOPT().s ? (VAL.ev || []) : []).filter(e => e[0] >= t[0]).map(([d, k, p, r1]) => ({time: snap(d) * 86400, position: k === 'b' ? 'belowBar' : 'aboveBar', shape: k === 'b' ? 'arrowUp' : 'arrowDown', color: k === 'b' ? '#86efac' : '#fca5a5', text: (k === 'b' ? 'Kaufen?' : 'Verkaufen?') + (r1 == null ? '' : ' ' + pc1(r1))}));
     // v41: liegen Vorschläge dicht beieinander, bekommt nur der erste je Abschnitt einen Text – sonst überlappen die Beschriftungen (Apple, Max)
     if (VLBL() === 'aus') M.forEach(m => { m.text = ''; });
-    else if (VLBL() === 'wenig') { const minGap = Math.max(10, (t[n - 1] - t[i0]) / 7) * 86400, last = {}; M.slice().sort((a, b) => a.time - b.time).forEach(m => { const side = m.position; if (last[side] != null && m.time - last[side] < minGap) m.text = ''; else last[side] = m.time; }); }
+    else if (VLBL() === 'wenig') {   // v45: Abstand in Bildpunkten – Text-Breite gegen die Breite des Charts, damit sich auch bei „Max“ nichts überlappt
+      const W = Math.max(200, ((document.querySelector('#vc') || {}).clientWidth || innerWidth) - 70), sec = Math.max(1, (t[n - 1] - t[i0]) * 86400) / W, tw = m => 7 * (m.text || '').length + 14, last = {};
+      M.slice().sort((a, b) => a.time - b.time).forEach(m => { const side = m.position, L = last[side]; if (L && (m.time - L.time) / sec < (tw(L) + tw(m)) / 2) m.text = ''; else last[side] = m; }); }
     // v29: deine Käufe/Verkäufe immer sichtbar – kurz „K“/„V“; dicht beieinander (z. B. Sparplan) wird zu „3 K“ zusammengefasst. Details beim Drüberfahren/Antippen
     const gap = Math.max(3, Math.round((t[n - 1] - t[i0]) / 60)), CL = [];
     txList(r).E.filter(e => e.d && Math.floor(Date.parse(e.d + 'T12:00:00Z') / 864e5) >= t[0]).map(e => ({d: Math.floor(Date.parse(e.d + 'T12:00:00Z') / 864e5), b: e.n > 0, e})).sort((x, y) => x.d - y.d)
