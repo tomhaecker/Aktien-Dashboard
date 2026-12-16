@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 47 – 16.12.2026 22:20
-APP_VERSION = "47 (16.12.2026 22:20)"
+# Aktien-Dashboard – Version 48 – 16.12.2026 22:29
+APP_VERSION = "48 (16.12.2026 22:29)"
 import os, sys, json, time, math, re, datetime as dt
 import numpy as np
 import pandas as pd
@@ -3088,7 +3088,14 @@ html.shotwide *{overflow-x:visible!important}html.shotwide .wrap{max-width:none!
     if (!act.length || !tok()) return;
     for (const j of act) { try { const r = await gh(`/repos/${OW}/${j.repo}/actions/runs?head_sha=${j.sha}&per_page=5`), run = (r.workflow_runs || [])[0];
         if (!run) { if (Date.now() - (j.tp || j.t) > 6 * 60e3) setJob(j.id, {st: 'ok', msg: 'kein Lauf nötig'}); continue; }
-        if (run.status !== 'completed') setJob(j.id, {st: 'run', url: run.html_url});
+        if (run.status !== 'completed') { const o = {st: 'run', url: run.html_url, rs: Date.parse(run.run_started_at || run.created_at) || null};
+          // v47/120/38: geschätzte Restzeit aus der Dauer der letzten erfolgreichen Läufe desselben Ablaufs (Median)
+          try { const k = j.repo + '|' + run.workflow_id, C = JSON.parse(LG('ops_dur') || '{}'); let d = C[k];
+            if (!d || Date.now() - d.at > 6 * 3600e3) { const q = await gh(`/repos/${OW}/${j.repo}/actions/workflows/${run.workflow_id}/runs?status=success&per_page=8`);
+              const L = (q.workflow_runs || []).map(x => (Date.parse(x.updated_at) - Date.parse(x.run_started_at || x.created_at)) / 1000).filter(x => x > 20 && x < 4 * 3600).sort((a, b) => a - b);
+              d = {s: L.length ? L[Math.floor(L.length / 2)] : null, at: Date.now()}; C[k] = d; localStorage.setItem('ops_dur', JSON.stringify(C)); }
+            if (d && d.s) o.dur = d.s; } catch (e) {}
+          setJob(j.id, o); }
         else setJob(j.id, {st: run.conclusion === 'success' ? 'ok' : 'bad', url: run.html_url, msg: run.conclusion === 'success' ? '' : 'Lauf: ' + run.conclusion, te: Date.now()});
       } catch (e) {} }
     pt = setTimeout(poll, 10000); }
@@ -3158,12 +3165,15 @@ html.shotwide *{overflow-x:visible!important}html.shotwide .wrap{max-width:none!
 
   // ---------- Darstellung
   let showKey = false, tokMsg = '';
-  function jobRow(j){ const s = ST[j.st] || ['', '']; const age = Math.round((Date.now() - (j.te || j.t)) / 60000);
+  const etaTxt = j => { if (j.st !== 'run' || !j.dur || !j.rs) return ''; const left = (j.rs + j.dur * 1000 - Date.now()) / 60000;
+    return left > 1.5 ? `noch ca. ${Math.round(left)} Min.` : left > -Math.max(3, j.dur / 60 * 0.25) ? 'gleich fertig' : 'dauert länger als üblich'; };
+  window.OPS_ETA = etaTxt;
+  function jobRow(j){ const s0 = ST[j.st] || ['', ''], et = etaTxt(j), s = et ? [s0[0] + ' · ' + et, s0[1]] : s0; const age = Math.round((Date.now() - (j.te || j.t)) / 60000);
     return `<div class="orow"><div class="grow"><b>${E(j.app)}</b> · ${E(j.what)}<small>${new Date(j.t).toLocaleString('de-DE', {day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'})}${j.msg ? ' · ' + E(j.msg) : ''}${j.url ? ` · <a href="${E(j.url)}" target="_blank" rel="noopener">Lauf ansehen</a>` : ''}</small></div><span class="ost ${s[1]}">${s[0]}</span></div>`; }
   function html(){ const has = !!tok(), J = jobs().slice().reverse(), K = JSON.parse(LG('ops_vapid') || 'null');
     const up = `<h2>Update einspielen</h2><div class="card ops">
       ${has ? `<p class="note" style="margin-top:0">Neue Dateien von Claude hier auswählen – auch mehrere auf einmal. Die App erkennt an der ersten Zeile, wohin jede Datei gehört, und lädt nur neuere Versionen hoch.</p>
-        <div class="obar"><label class="obtn pri">Dateien auswählen<input type="file" multiple data-opsfile accept=".py,.html,.js,.json,.webmanifest,.yml,.txt,.png,text/plain,application/octet-stream,application/json,text/html,image/png" style="display:none"></label></div>
+        <div class="obar"><button class="obtn pri" data-opspick>Dateien auswählen</button></div>
         ${pick.length ? pick.map(p => `<div class="orow"><div class="grow"><b>${E(p.app || p.name)}</b>${p.what ? ' · ' + E(p.what) : ''}<small>${E(p.name)}</small></div><span class="ost ${p.bad || p.err || (p.cur && p.v <= p.cur) ? 'bad' : p.go ? 'ok' : ''}">${E(p.bad || p.chk || '')}</span></div>`).join('')
           + `<div class="obar"><button class="obtn pri" data-opsgo ${pick.some(p => p.go) ? '' : 'disabled'}>Hochladen (${pick.filter(p => p.go).length})</button><button class="obtn" data-opsclr>Abbrechen</button></div>` : ''}
         ${J.length ? `<div class="ohd">Stand</div>${J.slice(0, 6).map(jobRow).join('')}<div class="obar"><button class="obtn" data-opsjc>Liste leeren</button></div>` : ''}`
@@ -3189,16 +3199,21 @@ html.shotwide *{overflow-x:visible!important}html.shotwide .wrap{max-width:none!
           <p class="note">Android kann App-Benachrichtigungen im Stromsparmodus verzögern – Telegram läuft deshalb vorerst parallel weiter.</p>` : ''}`}
     </div>`;
     return `<div id="opsbox">${up}${no}</div>`; }
-  function paint(){ const b = document.getElementById('opsbox'); if (b) { const y = window.scrollY; b.outerHTML = html(); window.scrollTo(0, y);
+  function paint(){ if (window.__opsPicking && Date.now() - window.__opsPicking < 120000) return; const b = document.getElementById('opsbox'); if (b) { const y = window.scrollY; b.outerHTML = html(); window.scrollTo(0, y);
       if (tok()) ['Aktien', 'Krypto'].forEach(a => { if (!NC[a] && NS[a] == null) setTimeout(() => nLoad(a), 0); }); if (window.MORE_RE) window.MORE_RE(); } pill(); }
   function pill(){ let p = document.getElementById('opsPill'); const act = jobs().filter(j => j.st === 'up' || j.st === 'pushed' || j.st === 'run'), rec = jobs().filter(j => (j.st === 'ok' || j.st === 'bad') && Date.now() - (j.te || j.t) < 3 * 60e3);
     if (!p) { p = document.createElement('div'); p.id = 'opsPill'; document.body.appendChild(p); }
-    if (act.length) { p.textContent = `⏳ Update: ${act.map(j => j.app + ' ' + (ST[j.st] || [''])[0]).join(' · ')}`; p.className = 'on'; }
+    if (act.length) { p.textContent = `⏳ Update: ${act.map(j => j.app + ' ' + (ST[j.st] || [''])[0] + (etaTxt(j) ? ' ' + etaTxt(j) : '')).join(' · ')}`; p.className = 'on'; }
     else if (rec.length) { p.textContent = rec.map(j => `${j.st === 'ok' ? '✅' : '❌'} ${j.app} ${j.st === 'ok' ? 'fertig' : 'Fehler'}`).join(' · '); p.className = 'on'; }
     else p.className = ''; }
   window.OPS_HTML = () => { setTimeout(() => { if (tok()) { ['Aktien', 'Krypto'].forEach(a => { if (!NC[a] && !NS[a]) nLoad(a); }); poll(); } }, 0); return html(); };
 
-  document.addEventListener('change', e => { const t = e.target; if (t && t.matches && t.matches('[data-opsfile]') && t.files && t.files.length) onFiles([...t.files]); });
+  // v46/119/37: das Auswahlfeld liegt fest außerhalb des Bereichs, der alle 10 s neu gezeichnet wird – sonst geht die Auswahl verloren, während ein Upload läuft
+  const fin = () => { let i = document.getElementById('opsFileG'); if (!i) { i = document.createElement('input'); i.type = 'file'; i.multiple = true; i.id = 'opsFileG'; i.setAttribute('data-opsfile', '');
+      i.accept = '.py,.html,.js,.json,.webmanifest,.yml,.txt,.png,text/plain,application/octet-stream,application/json,text/html,image/png'; i.style.cssText = 'position:fixed;left:-9999px;width:1px;height:1px;opacity:0';
+      i.addEventListener('change', () => { window.__opsPicking = 0; if (i.files && i.files.length) onFiles([...i.files]); i.value = ''; }); document.body.appendChild(i); } return i; };
+  document.addEventListener('click', e => { if (e.target.closest && e.target.closest('[data-opspick]')) { window.__opsPicking = Date.now(); fin().click(); } });
+  window.addEventListener('focus', () => setTimeout(() => { window.__opsPicking = 0; }, 1500));
   document.addEventListener('click', async e => { const t = e.target.closest && e.target.closest('[data-opsgo],[data-opsclr],[data-opsjc],[data-opssave],[data-opsdel],[data-opschk],[data-ont],[data-onsave],[data-opush],[data-optest],[data-opkey],[data-opcopy],[data-opyml]'); if (!t || !t.closest('.ops')) return;
     const d = t.dataset;
     if (d.opsgo != null) upload();
@@ -3762,10 +3777,11 @@ document.addEventListener('click', e => { const b = e.target.closest('[data-vint
 function fundHtml(r){ const f = r.f; if (!f) return `<div class="card note">Für diesen Wert gibt es keine kostenlosen Bewertungszahlen${r.art === 'A' ? ' (z. B. ADRs, deren Gewinne in anderer Währung berichtet werden)' : ''}.</div>`;
   const pos = f.pct == null ? null : Math.max(0, Math.min(100, f.pct)), zone = f.lo && r.p <= f.lo, dear = f.hi && r.p >= f.hi, dist = f.lo ? (f.lo / r.p - 1) * 100 : null, cur = f.cur || '';
   const ok = v => v == null ? '<span class="mut">unbekannt</span>' : v ? '<b class="up">✓</b>' : '<b class="dn">✗</b>', big = v => v == null ? '–' : Math.abs(v) >= 1e9 ? (v / 1e9).toLocaleString('de-DE', {maximumFractionDigits: 1}) + ' Mrd.' : Math.abs(v) >= 1e6 ? (v / 1e6).toLocaleString('de-DE', {maximumFractionDigits: 0}) + ' Mio.' : v.toLocaleString('de-DE');
-  return `<h2>Bewertung</h2><div class="card"><div class="ctl"><b>${zone ? '<span class="pill z" style="font-size:13px">In der Kaufzone</span>' : dear ? '<span class="pill r" style="font-size:13px">Teuer</span>' : '<span class="pill" style="font-size:13px">Normal bewertet</span>'}</b><small class="mut">Quelle: ${esc(f.src)}${f.note ? ' · ' + esc(f.note) : ''}</small></div>
+  return `<h2>Bewertung</h2><div class="card"><div class="ctl"><b>${r.susp ? '<span class="pill" style="font-size:13px">Handel ausgesetzt</span>' : zone ? '<span class="pill z" style="font-size:13px">In der Kaufzone</span>' : dear ? '<span class="pill r" style="font-size:13px">Teuer</span>' : '<span class="pill" style="font-size:13px">Normal bewertet</span>'}</b><small class="mut">Quelle: ${esc(f.src)}${f.note ? ' · ' + esc(f.note) : ''}</small></div>
+    ${r.susp ? `<p class="note" style="margin:10px 0 0"><span class="susp">ausgesetzt</span> Für diesen Wert kommt kein aktueller Kurs mehr${r.lastd ? ' (letzter vom ' + esc(r.lastd) + ')' : ''}. Kaufzone und Abstand beziehen sich auf den letzten Kurs vor der Aussetzung – kaufen oder verkaufen kannst du ihn gerade wahrscheinlich nicht.</p>` : ''}
     ${f.kuv ? '<p class="note" style="margin:10px 0 0"><span class="warn" style="color:#fbbf24;font-weight:700">⚠ Achtung, kein Gewinn:</span> Die Firma macht Verlust, ein KGV gibt es nicht. Bewertet wird deshalb nach dem Kurs-Umsatz-Verhältnis (KUV) – ungenauer, weil Umsatz noch kein Gewinn ist.</p>' : ''}
     <div class="grid" style="margin-top:12px"><div class="kv"><small>${f.kuv ? 'KUV heute' : 'KGV heute'}</small><b>${f.kuv ? (f.ps == null ? '–' : f.ps.toLocaleString('de-DE')) : f.pe == null ? (f.ni != null && f.ni <= 0 ? '<span class="mut" style="font-size:13px">Verlust – kein KGV</span>' : '–') : f.pe.toLocaleString('de-DE')}</b></div><div class="kv"><small>Kaufzone bis</small><b class="up">${f.lo ? eur(f.lo) : '–'}</b></div>
-      <div class="kv"><small>Abstand zur Kaufzone</small><b class="${zone ? 'up' : ''}">${zone ? 'erreicht' : dist == null ? '–' : pc1(dist)}</b></div><div class="kv"><small>Teuer ab</small><b class="dn">${f.hi ? eur(f.hi) : '–'}</b></div></div>${f.prov && (f.lo || f.hi) ? '<p class="note"><span class="susp">vorläufig</span> Kurze Historie: Die kostenlose Quelle liefert bei dieser Aktie erst gut 3 Jahre Gewinne. Die Zone ist deshalb wackliger und wird mit jedem Jahr genauer (die App speichert die Jahre mit).</p>' : ''}${!f.lo && !f.hi && f.wild ? '<p class="note">Keine Kauf-/Verkaufszone: Der Gewinn dieser Firma schwankt so stark, dass das KGV der Vergangenheit kein ehrlicher Maßstab ist (teuerste und günstigste Zeiten liegen mehr als Faktor 5 auseinander).</p>' : ''}${!f.lo && !f.hi && !f.wild ? '<p class="note">Keine Kauf-/Verkaufszone: Dafür braucht es mindestens 5 Jahre KGV-Historie (bei Aktien außerhalb der USA vorläufig gut 2½ Jahre) – die kostenlose Quelle liefert bei dieser Aktie weniger.</p>' : ''}
+      <div class="kv"><small>Abstand zur Kaufzone</small><b class="${zone ? 'up' : ''}">${zone ? 'erreicht' : dist == null ? '–' : pc1(dist)}</b>${r.susp && dist != null ? `<small class="mut" style="display:block;margin-top:2px">vom letzten Kurs vor der Aussetzung${r.lastd ? ' (' + esc(r.lastd) + ')' : ''}</small>` : ''}</div><div class="kv"><small>Teuer ab</small><b class="dn">${f.hi ? eur(f.hi) : '–'}</b></div></div>${f.prov && (f.lo || f.hi) ? '<p class="note"><span class="susp">vorläufig</span> Kurze Historie: Die kostenlose Quelle liefert bei dieser Aktie erst gut 3 Jahre Gewinne. Die Zone ist deshalb wackliger und wird mit jedem Jahr genauer (die App speichert die Jahre mit).</p>' : ''}${!f.lo && !f.hi && f.wild ? '<p class="note">Keine Kauf-/Verkaufszone: Der Gewinn dieser Firma schwankt so stark, dass das KGV der Vergangenheit kein ehrlicher Maßstab ist (teuerste und günstigste Zeiten liegen mehr als Faktor 5 auseinander).</p>' : ''}${!f.lo && !f.hi && !f.wild ? '<p class="note">Keine Kauf-/Verkaufszone: Dafür braucht es mindestens 5 Jahre KGV-Historie (bei Aktien außerhalb der USA vorläufig gut 2½ Jahre) – die kostenlose Quelle liefert bei dieser Aktie weniger.</p>' : ''}
     ${pos != null ? `<div class="zbar"><i style="left:${pos}%"></i></div><div class="ctl note"><span>günstig</span><span>${f.kuv ? 'KUV' : 'KGV'} billiger als in ${100 - pos} % der letzten 10 Jahre</span><span>teuer</span></div>` : ''}
     ${f.kuv ? `<p class="note">Kaufzone = Kurs, bei dem das KUV (Kurs ÷ Umsatz je Aktie) so niedrig ist wie in den günstigsten 20 % der letzten 10 Jahre${f.pslo ? ' (KUV ' + f.pslo.toLocaleString('de-DE') + ')' : ''}; teuer = teuerste 20 %${f.pshi ? ' (KUV ' + f.pshi.toLocaleString('de-DE') + ')' : ''}. Ein bereinigter Gewinn steht in den kostenlosen Quellen nicht zur Verfügung.</p>` : ''}
     <p class="note"${f.kuv ? ' style="display:none"' : ''}>Kaufzone = Kurs, bei dem das KGV (Kurs ÷ Gewinn der letzten 12 Monate) so niedrig ist wie in den günstigsten 20 % der letzten 10 Jahre${f.pelo ? ' (KGV ' + f.pelo.toLocaleString('de-DE') + ')' : ''}; teuer = teuerste 20 %${f.pehi ? ' (KGV ' + f.pehi.toLocaleString('de-DE') + ')' : ''}. Die Zone wandert mit dem Gewinn: Sinkt der Gewinn, rutscht sie nach unten.</p>
