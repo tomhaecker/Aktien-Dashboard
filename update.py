@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 40 – 16.12.2026 12:50
-APP_VERSION = "40 (16.12.2026 12:50)"
+# Aktien-Dashboard – Version 41 – 16.12.2026 15:40
+APP_VERSION = "41 (16.12.2026 15:40)"
 import os, sys, json, time, math, re, datetime as dt
 import numpy as np
 import pandas as pd
@@ -1440,7 +1440,7 @@ def val_series(f, t, raw_unsplit, raw_split, minh=None):
             h = pe_h[max(0, j - 2520):j + 1]; h = h[~np.isnan(h)]          # Maßstab: die letzten 10 Jahre
             if len(h) >= minh:                      # v27: erst ab 5 Jahren KGV-Historie – vorher gibt es keine ehrliche Zone
                 h = np.clip(h, 0, 200); cur_lo, cur_hi, cur_md = np.percentile(h, 20), np.percentile(h, 80), np.percentile(h, 50); short = len(h) < MINH
-                if cur_hi > 4 * cur_lo:             # v40: Spanne über Faktor 4 = Gewinn schwankt zu stark für eine ehrliche Zone
+                if cur_hi > 5 * cur_lo:             # v40/v41: Spanne über Faktor 5 = Gewinn schwankt zu stark für eine ehrliche Zone (4 war für Amazon/Salesforce zu streng)
                     cur_lo = cur_hi = np.nan; wild = True
                 else:
                     wild = False
@@ -1460,6 +1460,7 @@ def val_series(f, t, raw_unsplit, raw_split, minh=None):
             h = ps[max(0, j - 2520):j + 1]; h = h[~np.isnan(h)]
             if len(h) >= minh:
                 h = np.clip(h, 0, 200); a_lo, a_hi = np.percentile(h, 20), np.percentile(h, 80)
+                if a_hi > 5 * a_lo: a_lo = a_hi = np.nan; wild = True   # v41: dieselbe Grenze auch fürs KUV (10x Genomics)
         pslo[j], pshi[j] = a_lo, a_hi
     okp = ~np.isnan(ps)
     ps_pct = None
@@ -3297,7 +3298,7 @@ async function rep2(){ await strLoad(); const nm = x => (D.names && D.names[x]) 
     const m = S.max; if (m && m.hold) o += 'Depot heute: ' + (Object.entries(m.hold).sort((a, b) => b[1] - a[1]).map(([x, w]) => `${nm(x)} ${Math.round(w * 100)} %`).join(', ') || 'nur Bargeld') + '\n';
     if (m && m.tl && m.tl.length) { o += 'Letzte Trades:\n'; m.tl.slice(-25).forEach(([d, x, b, a, px, r]) => { o += `  ${dstr(d)} ${b ? 'Kauf' : 'Verkauf'} ${nm(x)} ${Math.round(a)} € @ ${f1(px)}${r == null ? '' : ' (' + f1(r) + ' %)'}\n`; }); } }
   return o; }
-function rep3(){ const A = D.rows.filter(r => r.art === 'A'), W = A.filter(r => r.f), SN = D.sectn || {}; let o = `\n== BEWERTUNGEN & KAUFZONEN ==\n${W.length} von ${A.length} Aktien mit Kennzahlen. Kaufzone = KGV in den günstigsten 20 % der eigenen Historie, teuer = teuerste 20 %.\nZonen ab 5 Jahren KGV-Historie (außerhalb der USA vorläufig ab gut 2½ Jahren), aus geglättetem Gewinn (Mittel 3 Jahre), ohne Tage mit Gewinneinbruch; liegt „teuer“ über dem 4-Fachen der Kaufzone, gibt es keine Zone. Note = Qualitäts-Note 0–100, Hürden = Kauf-Hürden erfüllt.\nName | Kürzel | Sektor | Kurs € | KGV | KUV | KGV-Rang % | Kaufzone bis € | teuer ab € | Abstand % | Note | Hürden | Brutto-M. % | Op.-M. % | Netto-M. % | EK-Rendite % | Schulden/Bilanz % | Schulden/EK | Zinsdeckung | FCF-M. % | Div. % | profitabel Jahre | Quelle | KGV-Daten seit\n`;
+function rep3(){ const A = D.rows.filter(r => r.art === 'A'), W = A.filter(r => r.f), SN = D.sectn || {}; let o = `\n== BEWERTUNGEN & KAUFZONEN ==\n${W.length} von ${A.length} Aktien mit Kennzahlen. Kaufzone = KGV in den günstigsten 20 % der eigenen Historie, teuer = teuerste 20 %.\nZonen ab 5 Jahren KGV-Historie (außerhalb der USA vorläufig ab gut 2½ Jahren), aus geglättetem Gewinn (Mittel 3 Jahre), ohne Tage mit Gewinneinbruch; liegt „teuer“ über dem 5-Fachen der Kaufzone, gibt es keine Zone. Note = Qualitäts-Note 0–100, Hürden = Kauf-Hürden erfüllt.\nName | Kürzel | Sektor | Kurs € | KGV | KUV | KGV-Rang % | Kaufzone bis € | teuer ab € | Abstand % | Note | Hürden | Brutto-M. % | Op.-M. % | Netto-M. % | EK-Rendite % | Schulden/Bilanz % | Schulden/EK | Zinsdeckung | FCF-M. % | Div. % | profitabel Jahre | Quelle | KGV-Daten seit\n`;
   const st = r => r.f.lo && r.p <= r.f.lo ? 0 : r.f.hi && r.p >= r.f.hi ? 2 : 1;
   const GH = ['-- In der Kaufzone (Kurs unter „Kaufzone bis“) --', '-- Dazwischen (und ohne Zone) --', '-- Über der Teuer-Grenze (Kurs über „teuer ab“) --']; let lastG = -1;
   W.sort((a, b) => st(a) - st(b) || (a.f.lo ? a.p / a.f.lo : 9) - (b.f.lo ? b.p / b.f.lo : 9)).forEach(r => { const f = r.f; const g_ = st(r); if (g_ !== lastG) { o += GH[g_] + '\n'; lastG = g_; }
@@ -3350,7 +3351,7 @@ function fundHtml(r){ const f = r.f; if (!f) return `<div class="card note">Für
   return `<h2>Bewertung</h2><div class="card"><div class="ctl"><b>${zone ? '<span class="pill z" style="font-size:13px">In der Kaufzone</span>' : dear ? '<span class="pill r" style="font-size:13px">Teuer</span>' : '<span class="pill" style="font-size:13px">Normal bewertet</span>'}</b><small class="mut">Quelle: ${esc(f.src)}${f.note ? ' · ' + esc(f.note) : ''}</small></div>
     ${f.kuv ? '<p class="note" style="margin:10px 0 0"><span class="warn" style="color:#fbbf24;font-weight:700">⚠ Achtung, kein Gewinn:</span> Die Firma macht Verlust, ein KGV gibt es nicht. Bewertet wird deshalb nach dem Kurs-Umsatz-Verhältnis (KUV) – ungenauer, weil Umsatz noch kein Gewinn ist.</p>' : ''}
     <div class="grid" style="margin-top:12px"><div class="kv"><small>${f.kuv ? 'KUV heute' : 'KGV heute'}</small><b>${f.kuv ? (f.ps == null ? '–' : f.ps.toLocaleString('de-DE')) : f.pe == null ? (f.ni != null && f.ni <= 0 ? '<span class="mut" style="font-size:13px">Verlust – kein KGV</span>' : '–') : f.pe.toLocaleString('de-DE')}</b></div><div class="kv"><small>Kaufzone bis</small><b class="up">${f.lo ? eur(f.lo) : '–'}</b></div>
-      <div class="kv"><small>Abstand zur Kaufzone</small><b class="${zone ? 'up' : ''}">${zone ? 'erreicht' : dist == null ? '–' : pc1(dist)}</b></div><div class="kv"><small>Teuer ab</small><b class="dn">${f.hi ? eur(f.hi) : '–'}</b></div></div>${f.prov && (f.lo || f.hi) ? '<p class="note"><span class="susp">vorläufig</span> Kurze Historie: Die kostenlose Quelle liefert bei dieser Aktie erst gut 3 Jahre Gewinne. Die Zone ist deshalb wackliger und wird mit jedem Jahr genauer (die App speichert die Jahre mit).</p>' : ''}${!f.lo && !f.hi && f.wild ? '<p class="note">Keine Kauf-/Verkaufszone: Der Gewinn dieser Firma schwankt so stark, dass das KGV der Vergangenheit kein ehrlicher Maßstab ist (teuerste und günstigste Zeiten liegen mehr als Faktor 4 auseinander).</p>' : ''}${!f.lo && !f.hi && !f.wild ? '<p class="note">Keine Kauf-/Verkaufszone: Dafür braucht es mindestens 5 Jahre KGV-Historie (bei Aktien außerhalb der USA vorläufig gut 2½ Jahre) – die kostenlose Quelle liefert bei dieser Aktie weniger.</p>' : ''}
+      <div class="kv"><small>Abstand zur Kaufzone</small><b class="${zone ? 'up' : ''}">${zone ? 'erreicht' : dist == null ? '–' : pc1(dist)}</b></div><div class="kv"><small>Teuer ab</small><b class="dn">${f.hi ? eur(f.hi) : '–'}</b></div></div>${f.prov && (f.lo || f.hi) ? '<p class="note"><span class="susp">vorläufig</span> Kurze Historie: Die kostenlose Quelle liefert bei dieser Aktie erst gut 3 Jahre Gewinne. Die Zone ist deshalb wackliger und wird mit jedem Jahr genauer (die App speichert die Jahre mit).</p>' : ''}${!f.lo && !f.hi && f.wild ? '<p class="note">Keine Kauf-/Verkaufszone: Der Gewinn dieser Firma schwankt so stark, dass das KGV der Vergangenheit kein ehrlicher Maßstab ist (teuerste und günstigste Zeiten liegen mehr als Faktor 5 auseinander).</p>' : ''}${!f.lo && !f.hi && !f.wild ? '<p class="note">Keine Kauf-/Verkaufszone: Dafür braucht es mindestens 5 Jahre KGV-Historie (bei Aktien außerhalb der USA vorläufig gut 2½ Jahre) – die kostenlose Quelle liefert bei dieser Aktie weniger.</p>' : ''}
     ${pos != null ? `<div class="zbar"><i style="left:${pos}%"></i></div><div class="ctl note"><span>günstig</span><span>${f.kuv ? 'KUV' : 'KGV'} billiger als in ${100 - pos} % der letzten 10 Jahre</span><span>teuer</span></div>` : ''}
     ${f.kuv ? `<p class="note">Kaufzone = Kurs, bei dem das KUV (Kurs ÷ Umsatz je Aktie) so niedrig ist wie in den günstigsten 20 % der letzten 10 Jahre${f.pslo ? ' (KUV ' + f.pslo.toLocaleString('de-DE') + ')' : ''}; teuer = teuerste 20 %${f.pshi ? ' (KUV ' + f.pshi.toLocaleString('de-DE') + ')' : ''}. Ein bereinigter Gewinn steht in den kostenlosen Quellen nicht zur Verfügung.</p>` : ''}
     <p class="note"${f.kuv ? ' style="display:none"' : ''}>Kaufzone = Kurs, bei dem das KGV (Kurs ÷ Gewinn der letzten 12 Monate) so niedrig ist wie in den günstigsten 20 % der letzten 10 Jahre${f.pelo ? ' (KGV ' + f.pelo.toLocaleString('de-DE') + ')' : ''}; teuer = teuerste 20 %${f.pehi ? ' (KGV ' + f.pehi.toLocaleString('de-DE') + ')' : ''}. Die Zone wandert mit dem Gewinn: Sinkt der Gewinn, rutscht sie nach unten.</p>
@@ -3449,7 +3450,10 @@ async function openVal(id){ const r = D.rows.find(x => x.id === id); if (!r) ret
   const KI = []; for (let k = 0; k < n; k++) { if (k === n - 1 || pk(t[k + 1]) !== pk(t[k])) KI.push(k); }
   const snapK = tm => { let b = KI.length ? t[KI[0]] * 86400 : tm; for (const k of KI) { if (t[k] * 86400 <= tm) b = t[k] * 86400; else { if (b < tm && t[k] * 86400 - tm < tm - b) b = t[k] * 86400; break; } } return b; };
   const main = KI.map(k => [t[k], c[k] * F(k)]), VLG = (() => { try { return JSON.parse(store('vleg') || '{}'); } catch (e) { return {}; } })(), showBM = bok && VLG.bm === 1;
-  const vfit = chh => { try { chh.timeScale().setVisibleRange({from: t[i0] * 86400, to: t[n - 1] * 86400}); } catch (e) {} };
+  const vfit = chh => { try { chh.timeScale().setVisibleRange({from: t[i0] * 86400, to: t[n - 1] * 86400}); } catch (e) {} noNeg(chh); };
+  // v41: ein Kurs ist nie negativ – Skala beginnt bei 0, keine Beschriftung unter null
+  function noNeg(chh){ try { chh.applyOptions({localization: {locale: 'de-DE', priceFormatter: v => v < -1e-9 ? '' : eurAx(v)}});
+    const m = chh._main; if (m) m.applyOptions({autoscaleInfoProvider: o => { const r = o(); if (r && r.priceRange) r.priceRange.minValue = Math.max(0, r.priceRange.minValue); return r; }}); } catch (e) {} }
   if (!cand) { const chh = lineChart(el, [{col: ACC(), nm: r.n, d: main}].concat(showBM ? [{col: BMCOL, nm: 'All-World', w: 1.5, d: KI.map(k => [t[k], ba[k] > 0 ? ba[k] / ba[i0] * c[i0] * F(k) : null]).filter(z => z[1] != null)}] : []), {pre: zoneSeries, strip: $('vcs')});
     if (chh && chh._main) { const MM = evMarks(); chh._main.setMarkers(ie === 'd' ? MM : MM.map(m => Object.assign(m, {time: snapK(m.time)})).sort((a, b) => a.time - b.time)); } vfit(chh); myTip(el, chh); sugClick(chh); }
   else if (L && el) { const cs = getComputedStyle(document.documentElement), up = cs.getPropertyValue('--up').trim(), dn = cs.getPropertyValue('--dn').trim();
@@ -3463,6 +3467,8 @@ async function openVal(id){ const r = D.rows.find(x => x.id === id); if (!r) ret
   function evMarks(){ const cs = getComputedStyle(document.documentElement), up = cs.getPropertyValue('--up').trim(), dn = cs.getPropertyValue('--dn').trim();
     const snap = d => { let lo = 0, hi = n - 1; if (d <= t[0]) return t[0]; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (t[m] <= d) lo = m; else hi = m - 1; } return t[lo]; };
     const M = (VOPT().s ? (VAL.ev || []) : []).filter(e => e[0] >= t[0]).map(([d, k, p, r1]) => ({time: snap(d) * 86400, position: k === 'b' ? 'belowBar' : 'aboveBar', shape: k === 'b' ? 'arrowUp' : 'arrowDown', color: k === 'b' ? '#86efac' : '#fca5a5', text: (k === 'b' ? 'Kaufen?' : 'Verkaufen?') + (r1 == null ? '' : ' ' + pc1(r1))}));
+    // v41: liegen Vorschläge dicht beieinander, bekommt nur der erste je Abschnitt einen Text – sonst überlappen die Beschriftungen (Apple, Max)
+    { const minGap = Math.max(10, (t[n - 1] - t[i0]) / 7) * 86400, last = {}; M.slice().sort((a, b) => a.time - b.time).forEach(m => { const side = m.position; if (last[side] != null && m.time - last[side] < minGap) m.text = ''; else last[side] = m.time; }); }
     // v29: deine Käufe/Verkäufe immer sichtbar – kurz „K“/„V“; dicht beieinander (z. B. Sparplan) wird zu „3 K“ zusammengefasst. Details beim Drüberfahren/Antippen
     const gap = Math.max(3, Math.round((t[n - 1] - t[i0]) / 60)), CL = [];
     txList(r).E.filter(e => e.d && Math.floor(Date.parse(e.d + 'T12:00:00Z') / 864e5) >= t[0]).map(e => ({d: Math.floor(Date.parse(e.d + 'T12:00:00Z') / 864e5), b: e.n > 0, e})).sort((x, y) => x.d - y.d)
@@ -3475,9 +3481,9 @@ async function openVal(id){ const r = D.rows.find(x => x.id === id); if (!r) ret
   function sugClick(chh){ if (!chh) return; chh.subscribeClick(p => { if (!p || p.time == null) return; const d = Math.round(p.time / 86400), wk = ie === 'm' ? 20 : ie === 'w' ? 8 : 4;
       const ev = (VAL.ev || []).filter(e => Math.abs(e[0] - d) <= wk).sort((a, b) => Math.abs(a[0] - d) - Math.abs(b[0] - d))[0]; if (ev) sugDialog(r, ev); }); }
   function zoneSeries(chh){ if (!Z.length || !VOPT().z) return; const cs = getComputedStyle(document.documentElement), up = cs.getPropertyValue('--up').trim(), dn = cs.getPropertyValue('--dn').trim(), fz = d => real ? cpiAt(t[i0]) / cpiAt(Math.min(d, t[n - 1])) : 1;
-    const a = chh.addAreaSeries({lineColor: up + '99', topColor: up + '40', bottomColor: up + '08', lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false, autoscaleInfoProvider: () => null});
+    const a = chh.addAreaSeries({lineColor: up + 'aa', topColor: up + '26', bottomColor: up + '00', lineWidth: 1, lineStyle: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false, autoscaleInfoProvider: () => null});
     a.setData(Z.map(z => ({time: z[0] * 86400, value: z[1] * fz(z[0])})));
-    const h = chh.addAreaSeries({autoscaleInfoProvider: () => null, lineColor: dn + '99', topColor: dn + '08', bottomColor: dn + '38', invertFilledArea: true, lineWidth: 1, lineStyle: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false});
+    const h = chh.addAreaSeries({autoscaleInfoProvider: () => null, lineColor: dn + 'aa', topColor: dn + '00', bottomColor: dn + '22', invertFilledArea: true, lineWidth: 1, lineStyle: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false});
     h.setData(Z.map(z => ({time: z[0] * 86400, value: z[2] * fz(z[0])}))); }
 }
 // ---------- Ampel und eigene Tranchen
