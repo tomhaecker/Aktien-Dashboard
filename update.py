@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 43 – 16.12.2026 18:50
-APP_VERSION = "43 (16.12.2026 18:50)"
+# Aktien-Dashboard – Version 44 – 16.12.2026 20:25
+APP_VERSION = "44 (16.12.2026 20:25)"
 import os, sys, json, time, math, re, datetime as dt
 import numpy as np
 import pandas as pd
@@ -1259,10 +1259,14 @@ def keep_old_years(f, oldf):
             f[key] = sorted(add + [tuple(r) for r in new], key=lambda r: r[2])
     return f
 
+FUND_FMT = 44   # Format der Kennzahlen; nur erhöhen, wenn sich die Abfrage ändert (dann holt der nächste Lauf alles neu)
+
+
 def load_fund(stocks):
     """stocks: [(sym, tile, cur)] → {sym: Fundamentaldaten}. Einmal am Tag frisch, sonst aus dem letzten Lauf."""
     old = prev_site("fund.json") or {}
-    if old.get("day") == str(dt.date.today()) and old.get("v") == APP_VERSION and old.get("f"):
+    # v44: frisch nur beim ersten Lauf des Tages – auch eine neue Version holt nicht alles neu, solange sich das Format der Kennzahlen nicht ändert
+    if old.get("day") == str(dt.date.today()) and old.get("fmt", old.get("v")) in (FUND_FMT, APP_VERSION) and old.get("f"):
         log(f"Fundamentaldaten: aus dem letzten Lauf ({len(old['f'])} Werte) – Diagnose dieses Abrufs:")
         for m in old.get("log") or []:
             log("  " + m)
@@ -1997,7 +2001,7 @@ def _tg_prev(name):
 
 
 # ------------------------------------------------------------------ v42/v115: Benachrichtigungen – Einstellungen aus notify.json im Repo (schreibt die App), Telegram und App-Meldungen
-NDEF = {"fail": 1, "ver": 1, "done": 0, "zbd": 1, "zba": 0, "zs": 0, "n3": 0, "crash": 1, "week": 0, "sig": 1}
+NDEF = {"fail": 1, "ver": 1, "zbd": 1, "zba": 0, "zs": 0, "n3": 0, "crash": 1, "week": 0, "sig": 1}
 
 
 def notify_cfg():
@@ -2107,7 +2111,7 @@ class TG:
         if self.st.get("ver") != APP_VERSION and not notify_on("ver", self.cfg):
             self.st["ver"] = APP_VERSION
         if self.st.get("ver") != APP_VERSION:          # neue Version online → Bestätigung mit Mustern (wird erst nach dem Veröffentlichen gesendet)
-            self.msgs.insert(0, f"✅ Version online · {title} Version {APP_VERSION}\nSo sehen die Meldungen aus (Beispiele, keine echten Signale):\n\n" + "\n\n".join(samples))
+            self.msgs.insert(0, f"✅ Update fertig: {title} Version {APP_VERSION} ist online." + ("" if self.st.get("hello") else "\nSo sehen die Meldungen aus (Beispiele, keine echten Signale):\n\n" + "\n\n".join(samples)))
             self.st["ver"] = APP_VERSION; self.st["hello"] = 1
         # nicht sofort senden: erst der letzte Schritt der Steuerdatei schickt die Meldungen, wenn alles veröffentlicht ist
         try:
@@ -2327,7 +2331,7 @@ def main():
             log(f"{sym}: Bewertung fehlgeschlagen ({str(e)[:80]})")
     log(f"Bewertung: {len(VS)} von {len(stocks)} Aktien mit Kennzahlen")
     with open("site/data/fund.json", "w") as f:
-        json.dump({"day": str(dt.date.today()), "v": APP_VERSION, "f": F, "log": FUNDLOG}, f, separators=(",", ":"), default=jdef)
+        json.dump({"day": str(dt.date.today()), "v": APP_VERSION, "fmt": FUND_FMT, "f": F, "log": FUNDLOG}, f, separators=(",", ":"), default=jdef)
     # Bewertungs-Schnappschuss je Lauf (wächst mit der Zeit, auch für Europa)
     vh = prev_site("valhist.json") or {}
     today = str(dt.date.today()); vh[today] = {k: [round(float(v["pe"][-1]), 2) if v["pe"][-1] > 0 else None, sig(float(v["eps"][-1])) if v["eps"][-1] == v["eps"][-1] else None] for k, v in VS.items()}
@@ -2591,7 +2595,7 @@ def tg_send(title):
     steps0 = [os.environ.get("S_BUILD", ""), os.environ.get("S_UPLOAD", ""), os.environ.get("S_DEPLOY", "")]
     bad0 = any(o and o != "success" for o in steps0)
     pm = ([f"❌ Lauf fehlgeschlagen · Version {APP_VERSION}"] if bad0 and notify_on("fail", cfg) else
-          ((q.get("msgs") or [])[:8] + ([f"✅ Lauf fertig · Version {APP_VERSION}"] if notify_on("done", cfg) else [])) if not bad0 else [])
+          (q.get("msgs") or [])[:8] if not bad0 else [])
     try:
         print(push_send(pm, title))
     except Exception as e:
@@ -2627,8 +2631,6 @@ def tg_send(title):
         print("Telegram Fehlermeldung:", r.get("ok"))
         return
     sent = 0
-    if notify_on("done", cfg):
-        q.setdefault("msgs", []).append(f"✅ {title}: Lauf fertig · Version {APP_VERSION}")
     for m in (q.get("msgs") or [])[:8]:
         try:
             sent += 1 if api("sendMessage", chat_id=chat, text=m[:4000], disable_web_page_preview="true").get("ok") else 0
@@ -3027,6 +3029,7 @@ html.shotwide *{overflow-x:visible!important}html.shotwide .wrap{max-width:none!
     if ((m = h.match(/^#\s*(Aktien|Krypto)-Dashboard Steuerdatei(?:\s+–\s+Version\s+(\d+))?/m))) return {app: m[1], repo: REPOS[m[1]], path: '.github/workflows/update.yml', v: +(m[2] || 0), what: 'Steuerdatei'};
     if ((m = h.match(/<meta name="app-version" content="Finanzen Version (\d+)/))) return {app: 'Finanzen', repo: REPOS.Finanzen, path: 'index.html', v: +m[1], what: 'index.html'};
     if ((m = h.match(/^\/\/ Finanzen Service Worker – Version (\d+)/m))) return {app: 'Finanzen', repo: REPOS.Finanzen, path: 'sw.js', v: +m[1], what: 'sw.js'};
+    if ((m = h.match(/"name":\s*"(Finanzen|Aktien|Krypto)"[\s\S]*"x_version":\s*(\d+)/))) return {app: m[1], repo: REPOS[m[1]], path: 'manifest.webmanifest', v: +m[2], what: 'App-Symbol-Einstellung'};
     return null; }
 
   // ---------- Aufträge (bleiben gespeichert, damit jede App den Stand zeigt)
@@ -3037,10 +3040,13 @@ html.shotwide *{overflow-x:visible!important}html.shotwide .wrap{max-width:none!
   let pick = [];   // ausgewählte Dateien, noch nicht hochgeladen
 
   async function onFiles(list){ pick = []; paint();
-    for (const f of list) { const txt = await f.text(), id = ident(txt);
+    for (const f of list) { const im = f.name.match(/^(finanzen|aktien|krypto)-icon-(192|512|maskable-512)(?: ?\(\d+\))?\.png$/i);
+      if (im) { const app = im[1][0].toUpperCase() + im[1].slice(1).toLowerCase(), bin = new Uint8Array(await f.arrayBuffer()); let s = ''; for (let i = 0; i < bin.length; i += 0x8000) s += String.fromCharCode.apply(null, bin.subarray(i, i + 0x8000));
+        pick.push({app, repo: REPOS[app], path: `${im[1].toLowerCase()}-icon-${im[2]}.png`, v: 0, what: 'App-Symbol ' + im[2], name: f.name, b64: btoa(s), cur: 0, chk: 'Bild', go: true, img: 1}); continue; }
+      const txt = await f.text(), id = ident(txt);
       pick.push(id ? Object.assign(id, {name: f.name, txt, cur: null, chk: 'prüfe …'}) : {name: f.name, bad: 'unbekannte Datei'}); }
     paint();
-    for (const p of pick) { if (p.bad) continue;
+    for (const p of pick) { if (p.bad || p.img) continue;
       try { const cur = await gh(`/repos/${OW}/${p.repo}/contents/${p.path}`, {raw: true}); const c = ident(cur); p.cur = c ? c.v : 0; }
       catch (e) { p.cur = e.status === 404 ? 0 : null; if (p.cur === null) p.err = errTxt(e); }
       p.chk = p.err ? p.err : p.cur == null ? '' : p.v < p.cur ? `älter als im Repo (${p.cur})` : p.v === p.cur && p.cur ? 'gleiche Version schon im Repo' : `${p.cur || '–'} → ${p.v}`;
@@ -3049,14 +3055,14 @@ html.shotwide *{overflow-x:visible!important}html.shotwide .wrap{max-width:none!
   async function upload(){ const todo = pick.filter(p => p.go); if (!todo.length) return;
     const J = jobs(), byRepo = {}; todo.forEach(p => { (byRepo[p.repo] = byRepo[p.repo] || []).push(p); });
     pick = []; const now = Date.now();
-    Object.entries(byRepo).forEach(([repo, L]) => J.push({id: now + repo, repo, app: L[0].app, what: L.map(p => p.what + ' ' + p.v).join(' + '), st: 'up', t: now, files: L.map(p => ({path: p.path, v: p.v}))}));
+    Object.entries(byRepo).forEach(([repo, L]) => J.push({id: now + repo, repo, app: L[0].app, what: L.map(p => p.what + (p.img ? '' : ' ' + p.v)).join(' + '), st: 'up', t: now, files: L.map(p => ({path: p.path, v: p.v}))}));
     saveJobs(J);
     for (const [repo, L] of Object.entries(byRepo)) { const jid = now + repo;
       try {   // alle Dateien eines Repos in einem Schritt → nur ein GitHub-Lauf
         const info = await gh(`/repos/${OW}/${repo}`), br = info.default_branch || 'main';
         const ref = await gh(`/repos/${OW}/${repo}/git/ref/heads/${br}`), head = ref.object.sha, cm = await gh(`/repos/${OW}/${repo}/git/commits/${head}`);
         const tree = [];
-        for (const p of L) { const bl = await gh(`/repos/${OW}/${repo}/git/blobs`, {method: 'POST', body: {content: b64(p.txt), encoding: 'base64'}}); tree.push({path: p.path, mode: '100644', type: 'blob', sha: bl.sha}); }
+        for (const p of L) { const bl = await gh(`/repos/${OW}/${repo}/git/blobs`, {method: 'POST', body: {content: p.b64 || b64(p.txt), encoding: 'base64'}}); tree.push({path: p.path, mode: '100644', type: 'blob', sha: bl.sha}); }
         const tr = await gh(`/repos/${OW}/${repo}/git/trees`, {method: 'POST', body: {base_tree: cm.tree.sha, tree}});
         const nc = await gh(`/repos/${OW}/${repo}/git/commits`, {method: 'POST', body: {message: `Update über die App: ${L.map(p => p.what + ' ' + p.v).join(', ')}`, tree: tr.sha, parents: [head]}});
         await gh(`/repos/${OW}/${repo}/git/refs/heads/${br}`, {method: 'PATCH', body: {sha: nc.sha}});
@@ -3077,9 +3083,9 @@ html.shotwide *{overflow-x:visible!important}html.shotwide .wrap{max-width:none!
 
   // ---------- Benachrichtigungen
   const NT = {
-    Aktien: [['fail', 'Lauf fehlgeschlagen', 1], ['ver', 'Neue Version online', 1], ['zbd', 'Depotwert oder Favorit in der Kaufzone', 1], ['crash', 'Crash-Barometer „hoch“, Trendbruch, Welt-ETF unter 10-Monats-Linie', 1],
-      ['zba', 'Andere Aktie in der Kaufzone', 0], ['zs', 'Aktie in der Verkaufszone', 0], ['n3', 'Alle 3 Kauf-Hürden erfüllt', 0], ['week', 'Wochenbericht', 0], ['done', 'Jeder Lauf fertig', 0]],
-    Krypto: [['fail', 'Lauf fehlgeschlagen', 1], ['ver', 'Neue Version online', 1], ['sig', 'Bitcoin-Signal der Haupt-Strategie (Kauf, Verkauf, Stop, Nachkauf)', 1], ['week', 'Wochenbericht', 0], ['done', 'Jeder Lauf fertig', 0]]};
+    Aktien: [['fail', 'Lauf fehlgeschlagen', 1], ['ver', 'Update fertig (neue Version online)', 1], ['zbd', 'Depotwert oder Favorit in der Kaufzone', 1], ['crash', 'Crash-Barometer „hoch“, Trendbruch, Welt-ETF unter 10-Monats-Linie', 1],
+      ['zba', 'Andere Aktie in der Kaufzone', 0], ['zs', 'Aktie in der Verkaufszone', 0], ['n3', 'Alle 3 Kauf-Hürden erfüllt', 0], ['week', 'Wochenbericht', 0]],
+    Krypto: [['fail', 'Lauf fehlgeschlagen', 1], ['ver', 'Update fertig (neue Version online)', 1], ['sig', 'Bitcoin-Signal der Haupt-Strategie (Kauf, Verkauf, Stop, Nachkauf)', 1], ['week', 'Wochenbericht', 0]]};
   const NC = {}, NS = {};   // geladene Einstellungen je Sparte, Speicher-Status
   async function nLoad(app){ if (!tok()) return; NS[app] = 'lädt …'; paint();
     try { const j = await gh(`/repos/${OW}/${REPOS[app]}/contents/notify.json`); NC[app] = Object.assign({tg: 1, push: 1, t: {}}, JSON.parse(ub64(j.content))); NC[app]._sha = j.sha; NS[app] = ''; }
@@ -3224,13 +3230,19 @@ html.shotwide *{overflow-x:visible!important}html.shotwide .wrap{max-width:none!
     let menu = host.querySelector(':scope > .mmenu'); if (!menu) { menu = document.createElement('div'); menu.className = 'mmenu'; host.prepend(menu); }
     if (SS('shots') === '1' || !secs.length) { menu.innerHTML = ''; return; }
     const sel = SS('more_' + key), cur = secs.find(s => s.t === sel);
-    if (cur) { menu.innerHTML = `<button class="mback" data-mback="${key}">‹ Mehr</button>`; secs.forEach(s => { if (s !== cur) s.els.forEach(e => e.classList.add('mhid')); });
+    if (cur) { menu.innerHTML = ''; secs.forEach(s => { if (s !== cur) s.els.forEach(e => e.classList.add('mhid')); });
       cur.els.forEach(e => { const d = e.matches('details') ? e : e.querySelector(':scope > details'); if (d && !d.open) d.open = true; }); }
     else { menu.innerHTML = secs.map(s => `<button class="mi" data-mopen="${key}" data-mt="${s.t.replace(/"/g, '&quot;')}">${s.t}</button>`).join(''); all.forEach(e => e.classList.add('mhid')); } };
   window.MORE_RE = () => { if (last && typeof window.MORE_REBUILD === 'function') window.MORE_REBUILD(); else if (last) window.MORE_MENU(...last); };
-  document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('[data-mopen],[data-mback]'); if (!b) return;
-    if (b.dataset.mopen) SS('more_' + b.dataset.mopen, b.dataset.mt); else SS('more_' + b.dataset.mback, null);
-    window.MORE_RE(); window.scrollTo(0, 0); const ov = b.closest('.ov,#detail,.detail'); if (ov) ov.scrollTop = 0; });
+  // Zurück geht über die Zurück-Taste des Handys: beim Öffnen einer Unterseite kommt ein eigener Schritt in den Verlauf
+  document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('[data-mopen]'); if (!b) return;
+    SS('more_' + b.dataset.mopen, b.dataset.mt); try { history.pushState(Object.assign({}, history.state || {}, {moreSub: b.dataset.mopen}), ''); } catch (x) {}
+    window.MORE_RE(); window.scrollTo(0, 0); const ov = b.closest('.ov,#detail,.detail,#dmain'); if (ov) ov.scrollTop = 0; });
+  window.MORE_POP = e => { if (!last) return false; const key = last[2]; if (!SS('more_' + key)) return false; if (e && e.state && e.state.moreSub === key) return false;
+    SS('more_' + key, null); window.MORE_RE(); window.scrollTo(0, 0); return true; };
+  window.addEventListener('popstate', e => { if (!window.MORE_POP_EXT) window.MORE_POP(e); });
+  // Wer „Mehr“ über die Leiste verlässt, landet beim nächsten Mal wieder auf der Liste
+  window.MORE_LEAVE = key => { SS('more_' + key, null); };
 })();
 </script><!--/GLOSS--><style>html.locked body>*:not(#lockov){visibility:hidden!important}
 .dctl{margin:12px 0 0;gap:10px;flex-wrap:wrap}.dfl{display:inline-flex;align-items:center;gap:8px;font-size:13px;font-weight:700;color:var(--mut)}.dfl input{background:var(--card);color:var(--txt);border:1px solid var(--line2);border-radius:10px;padding:7px 10px;font:inherit;font-weight:600;color-scheme:dark}
@@ -3562,7 +3574,8 @@ const curveOf = (k, p) => { const o = STR && STR[k] && STR[k][p]; if (!o) return
 function render(){ clearCharts(); document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab || ((tab === 'fav' || tab === 'mkt') && b.dataset.tab === 'home'))); store('tab', tab);
   const M = $('main'); if (tab === 'home') M.innerHTML = homeHtml(); else if (tab === 'mkt') M.innerHTML = mktHtml(); else if (tab === 'strat') M.innerHTML = stratListHtml(); else if (tab === 'fav') M.innerHTML = favPage(); else if (tab === 'dep') M.innerHTML = depotHtml(); else if (tab === 'paper') M.innerHTML = paperHtml(); else M.innerHTML = moreHtml();
   if (!$('ov').classList.contains('open')) document.body.style.overflow = ''; if (window.deskGroup) deskGroup(M);
-  if (window.MORE_MENU) { if (['home', 'mkt', 'strat', 'fav', 'dep', 'paper'].includes(tab)) window.MORE_REBUILD = null; else { window.MORE_REBUILD = () => MORE_MENU(M, MORE_H2(M), 'aktien'); MORE_REBUILD(); } }
+  if (tab === 'mkt' && tileSel === 'etfcmp') try { etfCmpChart(); } catch (e) { console.log('etf', e); }
+  if (window.MORE_MENU) { if (['home', 'mkt', 'strat', 'fav', 'dep', 'paper'].includes(tab)) { window.MORE_REBUILD = null; if (window.MORE_LEAVE) MORE_LEAVE('aktien'); } else { window.MORE_REBUILD = () => MORE_MENU(M, MORE_H2(M), 'aktien'); MORE_REBUILD(); } }
   if (tab === 'dep') depotChart(); if (tab === 'strat' && STR) { homeChart(); renderLT(); } if (tab === 'mkt') { const q = $('q'); if (q) { q.value = query; q.oninput = e => { query = e.target.value.trim(); $('mlist').innerHTML = mktList(); }; } } }
 function favPage(){ const L = D.rows.filter(r => favs.has(r.id)); const bk = '<button class="back" data-tab="home">‹ Übersicht</button>';
   return `${bk}<h2 style="margin-top:4px">Favoriten</h2>${L.length ? `<div class="card" style="padding:4px 12px">${L.map(r => rowHtml(r).replace('<div class="rt">', `<div class="rt">${r.sig ? sgBadge(r.sig.a) : ''}`)).join('')}</div>` : '<div class="card note">Noch keine Favoriten. Tippe bei einem Wert auf den Stern ★ – dann erscheint er hier.</div>'}`; }
@@ -3584,7 +3597,45 @@ const logoUrl = r => { const s = String(r.sym || '').toUpperCase(); if (!s || r.
 const logoImg = (r, cls) => { if (r.art !== 'A') return ''; const a = r.isin ? `https://assets.parqet.com/logos/isin/${encodeURIComponent(r.isin)}?format=png` : '', b = logoUrl(r); if (!a && !b) return '';
   return `<img class="${cls || 'lgi'}" src="${a || b}" ${a && b ? `data-alt="${b}"` : ''} alt="" loading="lazy" referrerpolicy="no-referrer" onerror="if(this.dataset.alt){this.src=this.dataset.alt;this.removeAttribute('data-alt')}else this.remove()">`; };
 function rowHtml(r){ return `<div class="row" data-id="${r.id}"><button class="star${favs.has(r.id) ? ' on' : ''}" data-fav="${r.id}" aria-label="Favorit">★</button><div class="nm"><b>${logoImg(r)}${esc(r.n)}</b><small>${esc(r.sym)}${r.art !== 'A' ? ' · <span class="pill">' + (r.art === 'G' ? 'ETC' : 'ETF · Sparplan möglich') + '</span>' : ''}${inZone(r) ? ' · <span class="pill z">Kaufzone</span>' : r.f && r.f.hi && r.p >= r.f.hi ? ' · <span class="pill r">teuer</span>' : ''}</small></div><div class="rt"><b>${eur(r.p)}</b><small class="${cls(r.ch)}">${pc1(r.ch)}</small></div></div>`; }
-function mktHtml(){ if (tileSel === 'sector') { const SN = D.sectn || {};
+// v44: ETF-Vergleich – alle ETFs/ETCs der App: Rendite über 1/5/10 Jahre, größter Rückgang, gegen All-World; ausgewählte als Chart übereinander (Start = 0 %)
+const ECMP = {per: store('ecper') || '5', sort: store('ecsort') || 'r', sel: new Set(JSON.parse(store('ecsel') || 'null') || ['VWCE_DE', 'SXR8_DE', 'SXRV_DE', 'EXS1_DE', 'IS3N_DE']), H: {}, busy: false};
+const ECOL = ['#60a5fa', '#f59e0b', '#a78bfa', '#34d399', '#f472b6', '#f87171', '#22d3ee', '#facc15', '#fb923c', '#c084fc'];
+const eRows = () => D.rows.filter(r => r.art !== 'A');
+function eStats(id, yrs){ const j = ECMP.H[id]; if (!j || !j.t || !j.t.length) return null; const t = j.t, c = j.c, n = t.length, d1 = t[n - 1], d0 = yrs ? d1 - Math.round(yrs * 365.25) : t[0];
+  if (yrs && t[0] > d0 + 20) return null; let i = 0; while (i < n - 1 && t[i] < d0) i++;
+  let pk = c[i], dd = 0; for (let k = i; k < n; k++) { if (c[k] > pk) pk = c[k]; const x = c[k] / pk - 1; if (x < dd) dd = x; }
+  return {r: (c[n - 1] / c[i] - 1) * 100, dd: dd * 100, i}; }
+async function eLoad(){ if (ECMP.busy) return; const need = eRows().filter(r => !ECMP.H[r.id]); if (!need.length) return; ECMP.busy = true;
+  await Promise.all(need.map(async r => { const j = await pxOf(r.id); ECMP.H[r.id] = j || {t: []}; })); ECMP.busy = false; if (tileSel === 'etfcmp') render(); }
+function etfCmpHtml(){ const L = eRows(), yrs = {'1': 1, '3': 3, '5': 5, '10': 10, max: 0}[ECMP.per]; if (L.some(r => !ECMP.H[r.id])) setTimeout(eLoad, 0);
+  const bw = eStats('VWCE_DE', yrs) || eStats('EUNL_DE', yrs);
+  const rows = L.map(r => { const a = eStats(r.id, 1), b = eStats(r.id, 5), c = eStats(r.id, 10), q = eStats(r.id, yrs); return {r, a, b, c, q, vs: q && bw ? q.r - bw.r : null}; });
+  const key = {n: x => x.r.n, a: x => x.a ? x.a.r : -1e9, b: x => x.b ? x.b.r : -1e9, c: x => x.c ? x.c.r : -1e9, r: x => x.q ? x.q.r : -1e9, dd: x => x.q ? x.q.dd : -1e9, vs: x => x.vs == null ? -1e9 : x.vs}[ECMP.sort] || (x => 0);
+  rows.sort((x, y) => ECMP.sort === 'n' ? String(key(x)).localeCompare(key(y)) : key(y) - key(x));
+  const th = (k, l) => `<th data-ecs="${k}" class="${ECMP.sort === k ? 'on' : ''}" style="cursor:pointer">${l}${ECMP.sort === k ? ' ▾' : ''}</th>`, pl = PER.find(p => p[0] === ECMP.per)[1];
+  const selL = [...ECMP.sel].filter(id => L.some(r => r.id === id)); const loaded = !L.some(r => !ECMP.H[r.id]);
+  return `<button class="back" data-tile="">‹ Übersicht</button><h2 style="margin-top:4px">ETF-Vergleich</h2>
+    <div class="card"><div class="chips">${PER.map(([k, l]) => `<button class="chip${ECMP.per === k ? ' on' : ''}" data-ecp="${k}">${l}</button>`).join('')}</div>
+      <p class="note">Alle ausgewählten ETFs starten am selben Tag bei 0 %. Antippen in der Tabelle = in den Chart aufnehmen oder entfernen (höchstens 10).</p>
+      ${loaded ? `<div class="chart" id="ecc"></div><div class="tstrip" id="eccs">${HINT()}</div><div class="legend lg">${selL.map((id, i) => `<button data-ect="${id}"><i style="background:${ECOL[i % ECOL.length]}"></i>${esc((L.find(r => r.id === id) || {}).n || id)}</button>`).join('')}</div>` : '<p class="note">Kurse werden geladen …</p>'}</div>
+    <div class="card"><div class="tw"><table class="tbl" style="font-size:12.5px"><thead><tr>${th('n', 'ETF')}${th('a', '1 J')}${th('b', '5 J')}${th('c', '10 J')}${th('dd', `größter Rückgang (${pl})`)}${th('vs', `gegen All-World (${pl})`)}</tr></thead><tbody>
+      ${rows.map(x => { const on = ECMP.sel.has(x.r.id), ci = selL.indexOf(x.r.id); return `<tr data-ect="${x.r.id}" style="cursor:pointer${on ? ';background:rgba(255,255,255,.05)' : ''}"><td style="min-width:130px;max-width:150px;white-space:normal;line-height:1.25">${on ? `<i style="display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;background:${ECOL[ci % ECOL.length]}"></i>` : ''}${esc(x.r.n)}<small class="mut" style="display:block">${esc(x.r.sym)}${x.r.tf != null ? ' · ' + String(x.r.tf).replace('.', ',') + ' % Kosten' : ''}</small></td>
+        <td class="${cls(x.a && x.a.r)}">${x.a ? pc1(x.a.r) : '–'}</td><td class="${cls(x.b && x.b.r)}">${x.b ? pc(x.b.r) : '–'}</td><td class="${cls(x.c && x.c.r)}">${x.c ? pc(x.c.r) : '–'}</td><td class="dn">${x.q ? pc1(x.q.dd) : '–'}</td><td class="${cls(x.vs)}">${x.vs == null ? '–' : (x.vs >= 0 ? '+' : '−') + Math.abs(Math.round(x.vs)).toLocaleString('de-DE') + ' %-Pkt.'}</td></tr>`; }).join('')}
+    </tbody></table></div><p class="note">Kurse in Euro, ohne Dividenden-Ausschüttungen (bei ausschüttenden ETFs fehlt die Dividende). „–“ = Historie zu kurz. Keine Anlageberatung.</p></div>`; }
+function etfCmpChart(){ const el = $('ecc'); if (!el) return; const L = eRows(), yrs = {'1': 1, '3': 3, '5': 5, '10': 10, max: 0}[ECMP.per];
+  const ids = [...ECMP.sel].filter(id => ECMP.H[id] && ECMP.H[id].t && ECMP.H[id].t.length); if (!ids.length) return;
+  const d1 = Math.max(...ids.map(id => { const t = ECMP.H[id].t; return t[t.length - 1]; })), firsts = ids.map(id => ECMP.H[id].t[0]);
+  const d0 = Math.max(yrs ? d1 - Math.round(yrs * 365.25) : 0, ...firsts);
+  const ser = ids.map((id, i) => { const j = ECMP.H[id]; let k = 0; while (k < j.t.length - 1 && j.t[k] < d0) k++; const b = j.c[k], d = [];
+    for (let m = k; m < j.t.length; m++) d.push([j.t[m], (j.c[m] / b - 1) * 100]);
+    return {col: ECOL[i % ECOL.length], nm: (L.find(r => r.id === id) || {}).n || id, d, area: false, w: i === 0 ? 2.2 : 1.6}; });
+  ser[0].area = false; lineChart(el, ser, {strip: $('eccs'), unit: '%', fmt: v => (v >= 0 ? '+' : '−') + Math.abs(Math.round(v)) + ' %'}); }
+document.addEventListener('click', e => { const g = s => e.target.closest && e.target.closest(s); let b;
+  if ((b = g('[data-ecp]'))) { ECMP.per = b.dataset.ecp; store('ecper', ECMP.per); render(); return; }
+  if ((b = g('[data-ecs]'))) { ECMP.sort = b.dataset.ecs; store('ecsort', ECMP.sort); render(); return; }
+  if ((b = g('[data-ect]'))) { const id = b.dataset.ect; if (ECMP.sel.has(id)) ECMP.sel.delete(id); else if (ECMP.sel.size < 10) ECMP.sel.add(id); store('ecsel', JSON.stringify([...ECMP.sel])); const y = window.scrollY; render(); window.scrollTo(0, y); return; } });
+function mktHtml(){ if (tileSel === 'etfcmp') return etfCmpHtml();
+  if (tileSel === 'sector') { const SN = D.sectn || {};
     return `<button class="back" data-tile="">‹ Übersicht</button><h2 style="margin-top:4px">Sektoren</h2>` + Object.keys(SN).map(sc => { const L = D.rows.filter(r => r.sec === sc), E = L.filter(r => r.art !== 'A'), A = L.filter(r => r.art === 'A');
       return L.length ? `<div class="card" style="padding:4px 12px"><small class="mut" style="display:block;padding-top:10px">${esc(SN[sc])} · ${A.length} Aktien</small>${E.concat(A).map(rowHtml).join('')}</div>` : ''; }).join(''); }
   if (tileSel) { const t = TILES.find(x => x[0] === tileSel), L = tileRows(tileSel), E = L.filter(r => r.art !== 'A'), A = L.filter(r => r.art === 'A');
@@ -3594,8 +3645,10 @@ function mktHtml(){ if (tileSel === 'sector') { const SN = D.sectn || {};
 function paperHtml(){ return `<h2>Papierdepot</h2><div class="card"><p class="note" style="margin-top:0">Hier laufen später die Aktien-Strategien live mit, mit je 10.000 € auf dem Papier, ohne Rückblick, genau wie bei Krypto.</p>
     <p class="note">Das Papierdepot startet, sobald die Strategien eingefroren sind. Vorher wäre der Vergleich nicht ehrlich, weil sich die Regeln noch ändern.</p></div>`; }
 function mktList(){ if (query) { const q = query.toLowerCase(), L = D.rows.filter(r => [r.n, r.isin, r.wkn, r.sym].some(x => String(x || '').toLowerCase().includes(q))); return `<div class="card" style="padding:4px 12px">${L.map(rowHtml).join('') || '<p class="note">Nichts gefunden – unter „Mehr“ steht, wie du einen Wert ergänzt.</p>'}</div>`; }
+  const nE = D.rows.filter(r => r.art !== 'A').length;
   return `<div class="tiles">${TILES.map(([k, ic, nm, d]) => { const L = tileRows(k); if (!L.length) return ''; const avg = L.reduce((a, r) => a + r.ch, 0) / L.length;
-    return `<div class="tile" data-tile="${k}"><div><span class="ic">${ic}</span><b>${esc(nm)}</b><small>${esc(d)}</small></div><small>${L.length} ${k === 'zone' ? 'Aktien' : 'Werte'} · heute <b class="${cls(avg)}" style="display:inline;font-size:12.5px">${pc1(avg)}</b></small></div>`; }).join('')}</div>`; }
+    return `<div class="tile" data-tile="${k}"><div><span class="ic">${ic}</span><b>${esc(nm)}</b><small>${esc(d)}</small></div><small>${L.length} ${k === 'zone' ? 'Aktien' : 'Werte'} · heute <b class="${cls(avg)}" style="display:inline;font-size:12.5px">${pc1(avg)}</b></small></div>`; }).join('')}
+    <div class="tile" data-tile="etfcmp"><div><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 20h18"/><path d="M4 16l5-5 3 3 7-7"/><path d="M4 12l5-2 3 1 7-5" opacity=".5"/></svg></span><b>ETF-Vergleich</b><small>Rendite, größter Rückgang, gegen All-World – als Chart übereinander</small></div><small>${nE} ETFs und ETCs</small></div></div>`; }
 let ltSel = store('lt') || 'shiller', LT = null;
 const LTC = {mkt: '#9aa1ad', hold: '#9aa1ad', cheap: '#0e9f6e', dear: '#e5484d', los: '#0f9d8a', win: '#6366f1', mom: '#f59e0b', strict: '#0f9d8a', benner: '#a855f7', multi: '#0e9f6e', soft: '#6366f1', cape: '#f59e0b', mix: '#0e9f6e'};
 function ltHtml(){ return `<h2>Langzeit-Check: funktioniert die Idee überhaupt?</h2><div class="card" id="ltc"><p class="note">lädt …</p></div>`; }
