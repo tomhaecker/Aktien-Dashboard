@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 51 – 17.12.2026 00:38
-APP_VERSION = "51 (17.12.2026 00:38)"
+# Aktien-Dashboard – Version 52 – 17.12.2026 01:09
+APP_VERSION = "52 (17.12.2026 01:09)"
 import os, sys, json, time, math, re, datetime as dt
 import numpy as np
 import pandas as pd
@@ -3157,7 +3157,11 @@ html.shotwide *{overflow-x:visible!important}html.shotwide .wrap{max-width:none!
   let pt = null;
   async function poll(){ clearTimeout(pt); const J = jobs(), act = J.filter(j => j.sha && (j.st === 'pushed' || j.st === 'run'));
     if (!act.length || !tok()) return;
-    for (const j of act) { try { const r = await gh(`/repos/${OW}/${j.repo}/actions/runs?head_sha=${j.sha}&per_page=5`), run = (r.workflow_runs || [])[0];
+    for (const j of act) { try { const r = await gh(`/repos/${OW}/${j.repo}/actions/runs?head_sha=${j.sha}&per_page=10`), RR = r.workflow_runs || [];
+        // v52/124/40: alle Abläufe zu diesem Upload beachten – der Hauptlauf (update.yml) zählt; „fertig“ erst, wenn keiner mehr läuft
+        const main = RR.find(x => /update\.ya?ml$/.test(x.path || '')) || RR.find(x => !/pages/i.test(x.name || '')) || RR[0], busy = RR.find(x => x.status !== 'completed');
+        let run = main; if (run && run.status === 'completed' && busy) run = Object.assign({}, busy);
+        if (run && run.status === 'completed' && run.conclusion === 'cancelled') { setJob(j.id, {st: 'bad', url: run.html_url, msg: 'von GitHub abgebrochen – unter „Daten neu holen“ bzw. bei GitHub neu starten', te: Date.now()}); continue; }
         if (!run) { if (Date.now() - (j.tp || j.t) > 6 * 60e3) setJob(j.id, {st: 'ok', msg: 'kein Lauf nötig'}); continue; }
         if (run.status !== 'completed') { const o = {st: 'run', url: run.html_url, rs: Date.parse(run.run_started_at || run.created_at) || null};
           // v47/120/38: geschätzte Restzeit aus der Dauer der letzten erfolgreichen Läufe desselben Ablaufs (Median)
@@ -3400,7 +3404,7 @@ h2{font-size:18px;font-weight:800;margin:24px 2px 10px;letter-spacing:-.015em}
 .row .rt{text-align:right}.row .rt b{display:block;font-variant-numeric:tabular-nums}.row .rt small{font-size:12.5px;font-weight:650}
 .star{border:0;background:none;font-size:18px;color:var(--line2);cursor:pointer;padding:0}.star.on{color:#f5b301}
 .back{border:0;background:none;color:var(--acc);font-weight:700;font-size:15px;padding:8px 0;cursor:pointer}
-.ov{position:fixed;inset:0;z-index:20;background:var(--bg);overflow-y:auto;display:none}.ov.open{display:block}
+.ov{position:fixed;inset:0;z-index:20;background:var(--bg);overflow-y:auto;display:none}.ov.open{display:block}nav#nav{z-index:30}.ov.open{padding-bottom:calc(72px + env(safe-area-inset-bottom))}/* v52: Menüleiste unten bleibt auch in der Einzelansicht sichtbar */
 html:has(#ov.open),html:has(#ov.open) body{overflow:hidden!important}   /* v29: nur eine Scrollleiste, solange eine Aktie offen ist */
 .otop{position:sticky;top:0;z-index:6;background:color-mix(in srgb,var(--bg) 92%,transparent);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);padding:10px 16px;display:flex;gap:10px;align-items:center}
 .otop{padding-right:40px!important}.otop .t{flex:1;min-width:0}.otop .t b{display:block;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.otop .t small{color:var(--mut);font-size:12px}
