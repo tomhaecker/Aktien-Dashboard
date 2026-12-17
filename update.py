@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 59 – 17.12.2026 17:38
-APP_VERSION = "59 (17.12.2026 17:38)"
+# Aktien-Dashboard – Version 60 – 17.12.2026 18:13
+APP_VERSION = "60 (17.12.2026 18:13)"
 import os, sys, json, time, math, re, datetime as dt
 import numpy as np
 import pandas as pd
@@ -2150,7 +2150,7 @@ def kq_backtest(calD, mkt, syms):
             continue
     if len(A) < 20: return out
     yr = np.array([x.year for x in cal]); mid = n // 2
-    def sim(use_b, use_e, use_amp, i0, i1, keys=None, pess=False):
+    def sim(use_b, use_e, use_amp, i0, i1, keys=None, pess=0.0):
         AA = A if keys is None else {k: A[k] for k in keys if k in A}
         eq_cash = 10000.0; pos = {}; curve = np.full(n, np.nan); trades = []; yg = 0.0; carry = 0.0; taxp = 0.0
         def value(j):
@@ -2169,7 +2169,7 @@ def kq_backtest(calD, mkt, syms):
                 p["last"] = c; p["age"] += 1
                 if l <= p["stop"]:
                     px = min(o, p["stop"]) if o == o else p["stop"]
-                    if pess and p["stop"] < p["e"]: px = max(0.01, px - (p["e"] - p["stop"]))      # Härtetest: jeder Stopp-Verlust doppelt so teuer
+                    if pess and p["stop"] < p["e"]: px = max(0.01, px - float(pess) * (p["e"] - p["stop"]))      # Härtetest: Zusatzverlust je Stopp in R (1 = doppelt so teuer; v60: auch 0,25 / 0,5)
                     proc = p["q"] * px * 0.999 - 1; eq_cash += proc; g = proc - p["q"] * p["e"]
                     yg += g; p["pnl"] += g; trades.append((j, p["pnl"] / p["risk0"])); del pos[sy]; continue
                 if p["age"] >= 3 and not p["part"] and c > p["e"]:
@@ -2223,7 +2223,7 @@ def kq_backtest(calD, mkt, syms):
             c = A[k]["c"]; ok = np.flatnonzero(np.isfinite(c)); return c[ok[-1]] / c[ok[0]] if len(ok) > 1 else 1
         ks = sorted(A, key=perf); keep = ks[:int(round(len(ks) * 0.9))]
         rng = np.random.default_rng(59); sh = list(A); rng.shuffle(sh); h1k, h2k = sh[:len(sh) // 2], sh[len(sh) // 2:]
-        for key, kk, ps in (("x10", keep, False), ("pess", None, True), ("r1", h1k, False), ("r2", h2k, False), ("x10p", keep, True)):
+        for key, kk, ps in (("x10", keep, 0.0), ("pess", None, 1.0), ("r1", h1k, 0.0), ("r2", h2k, 0.0), ("x10p", keep, 1.0), ("s25", None, 0.25), ("s50", None, 0.5), ("x10s25", keep, 0.25)):
             cv, trs, tx = sim(1, 1, 0, 0, n - 1, kk, ps); out["BE_" + key] = {k: stats(cv, trs, *v) for k, v in per.items()}; out["BE_" + key]["tax"] = round(tx)
     except Exception as e:
         log(f"Ausbruchs-Härtetest: {e}")
@@ -2314,6 +2314,166 @@ def turtle_test():
     for key, ks, lev in (("L", all5, True), ("N", all5, False), ("Nx", no_btc, False)):
         cv, trs, tx = sim(ks, lev); out[key] = {k: stats(cv, trs, *v) for k, v in per.items()}; out[key]["tax"] = round(tx)
     out["H"] = {k: hold(all5, *v) for k, v in per.items()}; out["Hx"] = {k: hold(no_btc, *v) for k, v in per.items()}
+    return out
+
+
+# ------------------------------------------------------------------ v60/v129: Price-Action-Test (Video „Price Action“, nur Auswertung, keine Signale)
+#   Regeln (vorher festgelegt, nur Kauf):
+#   Trend: Umkehrpunkte mit je 3 Kerzen links/rechts. Aufwärtstrend, wenn die letzten zwei bestätigten Hochs UND Tiefs steigen („Break of Structure“).
+#   Fair Value Gap (FVG): im Aufwärtstrend Tief von Kerze 3 über dem Hoch von Kerze 1. Gültig 20 Kerzen, bis der Kurs sie erstmals berührt.
+#   Einstieg: Rücksetzer bis zur Mitte der Lücke (Kauf zur Mitte bzw. Eröffnung, wenn tiefer). Stopp unter dem Tief der mittleren Kerze.
+#   Ausstieg: Ziel 3R (Variante 4R bzw. ohne Ziel), Stopp, oder Schluss unter dem letzten bestätigten Tief („Change of Character“).
+#   Kurs öffnet unter dem Stopp → Verkauf zur Eröffnung. Stopp und Ziel in derselben Kerze → Stopp (vorsichtig). Am Kauftag kein Ziel.
+#   Ein Topf: 1 % Risiko je Trade, höchstens 20 % je Position, höchstens 10 Positionen; bei mehr Signalen zuerst die mit dem stärksten Anstieg (63 Kerzen).
+#   1 € + 0,1 % je Order, Abgeltungsteuer 26,375 % jährlich über 1.000 € (Verluste vorgetragen), freies Geld mit Tagesgeld-Zins.
+def pa_prep(o, h, l, c, N=3, life=20):
+    n = len(c); se = np.full(n, np.nan); ss = np.full(n, np.nan); ls = np.full(n, np.nan); up = np.zeros(n, bool)
+    SH = []; SL = []; pend = None; trend = False; lsl = np.nan
+    ok = np.isfinite(o) & np.isfinite(h) & np.isfinite(l) & np.isfinite(c)
+    for j in range(n):
+        ls[j] = lsl; up[j] = trend
+        if not ok[j]: continue
+        # 1) Einstieg aus offener Lücke (Stand vor dieser Kerze)
+        if pend is not None:
+            mid, st, k = pend
+            if j - k > life or not trend: pend = None
+            elif l[j] <= mid:
+                e = min(o[j], mid)
+                if e > st and (e - st) / e >= 0.003: se[j] = e; ss[j] = st
+                pend = None
+        # 2) Umkehrpunkt bei j-N bestätigen
+        i = j - N
+        if i - N >= 0 and ok[i - N:j + 1].all():
+            if h[i] >= h[i - N:j + 1].max(): SH.append(h[i]); SH = SH[-2:]
+            if l[i] <= l[i - N:j + 1].min(): SL.append(l[i]); SL = SL[-2:]; lsl = l[i]
+            trend = len(SH) == 2 and len(SL) == 2 and SH[1] > SH[0] and SL[1] > SL[0]
+        # 3) neue Lücke nach Schluss dieser Kerze
+        if trend and j >= 2 and ok[j - 2] and ok[j - 1] and l[j] > h[j - 2]:
+            pend = ((h[j - 2] + l[j]) / 2, l[j - 1] * 0.999, j)
+    sc = c / pd.Series(c).shift(63).values - 1
+    return {"se": se, "ss": ss, "ls": ls, "sc": sc}
+
+
+def pa_sim(A, keys, yr, rfb, i0, i1, tgt=3.0, slip=0.0, risk=0.01, maxpos=10, taxr=0.26375):
+    """A: sym → dict o,h,l,c,se,ss,ls,sc (gleicher Kalender). rfb: Zins je Kerze (Anteil). tgt None = ohne Ziel. slip = Zusatzverlust je Stopp in R."""
+    n = len(yr); keys = [k for k in keys if k in A]
+    sig = {}
+    for k in keys:
+        for j in np.flatnonzero(np.isfinite(A[k]["se"][i0:i1 + 1])) + i0:
+            sig.setdefault(int(j), []).append((A[k]["sc"][j] if np.isfinite(A[k]["sc"][j]) else -9, k))
+    cash = 10000.0; pos = {}; curve = np.full(n, np.nan); trades = []; yg = 0.0; carry = 0.0; taxp = 0.0
+    def close(sy, px, j):
+        nonlocal cash, yg
+        p = pos.pop(sy); proc = p["q"] * px * 0.999 - 1; cash += proc; g = proc - p["q"] * p["e"]; yg += g; trades.append((j, g / p["r"], g))
+    def stopx(p, px):
+        return max(0.01 * p["e"], px - slip * (p["e"] - p["st"])) if px < p["e"] else px
+    for j in range(i0, i1 + 1):
+        if j > i0 and yr[j] != yr[j - 1]:
+            base = yg + carry; tax = max(0.0, base - 1000.0) * taxr if base > 0 else 0.0; carry = min(0.0, base); cash -= tax; taxp += tax; yg = 0.0
+        if cash > 0: cash *= 1 + rfb[j]
+        for sy in list(pos):
+            a = A[sy]; p = pos[sy]; o, h, l, c = a["o"][j], a["h"][j], a["l"][j], a["c"][j]
+            if not (c == c and o == o and l == l and h == h): continue
+            p["last"] = c
+            if o <= p["st"]: close(sy, stopx(p, o), j); continue
+            if l <= p["st"]: close(sy, stopx(p, p["st"]), j); continue
+            if p["tg"] is not None and h >= p["tg"]: close(sy, max(o, p["tg"]), j); continue
+            if a["ls"][j] == a["ls"][j] and c < a["ls"][j]: close(sy, c, j)
+        eqv = cash + sum(p["q"] * p["last"] for p in pos.values()); curve[j] = eqv
+        if j in sig and len(pos) < maxpos:
+            for _, sy in sorted(sig[j], reverse=True):
+                if len(pos) >= maxpos: break
+                if sy in pos: continue
+                a = A[sy]; e = a["se"][j]; st = a["ss"][j]; rk = e - st
+                q = min(risk * eqv / rk, 0.20 * eqv / e); cost = q * e * 1.001 + 1
+                if cost > cash or q * e < 100: continue
+                cash -= cost; ee = e * 1.001 + 1 / q
+                pos[sy] = {"q": q, "e": ee, "st": st, "tg": (e + tgt * rk) if tgt else None, "r": max(1e-9, q * (ee - st)), "last": a["c"][j]}
+                if a["l"][j] <= st: close(sy, stopx(pos[sy], st), j)
+            curve[j] = cash + sum(p["q"] * p["last"] for p in pos.values())
+    return curve, trades, taxp
+
+
+def pa_stats(curve, trades, days, a0, a1):
+    v = curve[a0:a1 + 1]; v = v[np.isfinite(v)]
+    yrs = (days[a1] - days[a0]) / 365.25
+    if len(v) < 50 or yrs < 0.4: return None
+    cagr = (v[-1] / v[0]) ** (1 / yrs) - 1 if v[-1] > 0 else -1
+    dd = float((1 - v / np.maximum.accumulate(v)).max()); T = [x for j, x, _ in trades if a0 <= j <= a1]; t = np.array(T) if T else np.array([0.0])
+    G = np.array([g for j, _, g in trades if a0 <= j <= a1] or [0.0]); pf = float(G[G > 0].sum() / -G[G < 0].sum()) if (G < 0).any() else None
+    return {"cagr": round(cagr * 100, 2), "dd": round(dd * 100, 1), "n": len(T), "py": round(len(T) / max(0.1, yrs), 1), "win": round(float((t > 0).mean() * 100)) if T else None,
+            "avgw": round(float(t[t > 0].mean()), 2) if (t > 0).any() else None, "avgl": round(float(t[t <= 0].mean()), 2) if (t <= 0).any() else None, "pf": round(pf, 2) if pf else None}
+
+
+def pa_hold(px, days, a0, a1):
+    v = np.asarray(px, float)[a0:a1 + 1]; ok = np.isfinite(v) & (v > 0); v = v[ok]
+    yrs = (days[a1] - days[a0]) / 365.25
+    if len(v) < 20 or yrs < 0.4: return None
+    return {"cagr": round(((v[-1] / v[0]) ** (1 / yrs) - 1) * 100, 2), "dd": round(float((1 - v / np.maximum.accumulate(v)).max()) * 100, 1)}
+
+
+PA_VARS = [("T3", 3.0, 0.0, None), ("T4", 4.0, 0.0, None), ("TC", None, 0.0, None), ("T3s25", 3.0, 0.25, None), ("T3s50", 3.0, 0.5, None), ("T3x10", 3.0, 0.0, "x10")]
+
+
+def pa_run(A, days, yr, rfb, bench, variants=PA_VARS, taxr=0.26375):
+    """Alle Varianten über beide Hälften; bench = Kursreihe der Messlatte auf demselben Kalender."""
+    n = len(days); i0 = 70; mid = (i0 + n - 1) // 2
+    per = {"h1": (i0, mid), "h2": (mid, n - 1), "all": (i0, n - 1)}
+    def perf(k):
+        c = A[k]["c"]; ok = np.flatnonzero(np.isfinite(c)); return c[ok[-1]] / c[ok[0]] if len(ok) > 1 else 1
+    ks = sorted(A, key=perf); x10 = ks[:int(round(len(ks) * 0.9))]
+    out = {"from": float(days[i0]), "mid": float(days[mid]), "to": float(days[-1]), "n": len(A), "hold": {k: pa_hold(bench, days, *v) for k, v in per.items()}}
+    for key, tg, sl, sub in variants:
+        cv, tr, tx = pa_sim(A, x10 if sub == "x10" else list(A), yr, rfb, i0, n - 1, tg, sl, taxr=taxr)
+        out[key] = {k: pa_stats(cv, tr, days, *v) for k, v in per.items()}; out[key]["tax"] = round(tx)
+    return out
+
+def pa_aktien(calD, mkt, rfd, syms):
+    """v60: Price-Action-Test auf Tageskursen (alle Aktien, 2010–heute) und Stundenkursen (letzte ~2 Jahre)."""
+    out = {}; n = len(calD)
+    cal = pd.to_datetime(np.asarray(calD, dtype="int64") * 86400, unit="s").normalize()
+    A = {}
+    for sym in syms:
+        if sym not in YX: continue
+        try:
+            df = YX[sym][0]; f = (df["adj"] / df["c"]).values
+            d = pd.DataFrame({"o": df["o"].values * f, "h": df["h"].values * f, "l": df["l"].values * f, "c": df["adj"].values}, index=df.index)
+            d = d[~d.index.duplicated(keep="last")].reindex(cal)
+            if d["c"].notna().sum() < 400: continue
+            o, h, l, c = (d[k].values.astype(float) for k in "ohlc"); A[sym] = {"o": o, "h": h, "l": l, "c": c, **pa_prep(o, h, l, c)}
+        except Exception:
+            continue
+    if len(A) >= 20:
+        yr = np.array([x.year for x in cal]); rfb = np.asarray(rfd, float) / 100 / 252
+        out["d"] = pa_run(A, np.asarray(calD, float), yr, rfb, mkt)
+    # Stundenkurse (Yahoo: höchstens ~730 Tage)
+    if OFFLINE: return out
+    H = {}
+    for sym in syms:
+        try:
+            j = get(f"https://query1.finance.yahoo.com/v8/finance/chart/{sym}", {"range": "730d", "interval": "1h"})
+            r = j["chart"]["result"][0]; ts = r.get("timestamp") or []; q = r["indicators"]["quote"][0]
+            if len(ts) < 1500: continue
+            H[sym] = pd.DataFrame({k: q.get(x) for k, x in (("o", "open"), ("h", "high"), ("l", "low"), ("c", "close"))}, index=pd.to_datetime(ts, unit="s"), dtype="float64")
+            H[sym] = H[sym][~H[sym].index.duplicated(keep="last")]
+        except Exception:
+            continue
+    if len(H) < 20: return out
+    hc = pd.DatetimeIndex(sorted(set().union(*[set(x.index) for x in H.values()])))
+    cnt = pd.Series(0, index=hc)
+    for x in H.values(): cnt[x.index] += 1
+    hc = hc[(cnt >= len(H) * 0.3).values]          # nur Handelsstunden, in denen die meisten Aktien Kurse haben
+    B = {}
+    for sym, x in H.items():
+        x = x.reindex(hc); o, h, l, c = (x[k].values.astype(float) for k in "ohlc")
+        if np.isfinite(c).sum() < 1500: continue
+        B[sym] = {"o": o, "h": h, "l": l, "c": c, **pa_prep(o, h, l, c)}
+    if len(B) < 20: return out
+    days = np.array([x.timestamp() / 86400 for x in hc]); yr = np.array([x.year for x in hc])
+    di = np.clip(np.searchsorted(np.asarray(calD, float), np.floor(days), side="right") - 1, 0, n - 1)
+    rfb = np.asarray(rfd, float)[di] / 100 / 252 / max(1.0, len(hc) / max(1, len(set(np.floor(days)))))
+    bench = np.asarray(mkt, float)[di]
+    out["h"] = pa_run(B, days, yr, rfb, bench, [v for v in PA_VARS if v[0] in ("T3", "T4", "TC", "T3s25", "T3x10")])
     return out
 
 
@@ -2511,6 +2671,7 @@ BARO_G = {}
 DEPS = set()   # v42: Kürzel aus dem Depot (Depot-Werte + Wunschliste); genauer über die Prüfsummen der App in notify.json
 ZBT = {}   # v23: Rückblick alte gegen neue Kauf-Regel über alle Aktien
 TT5 = {}   # v59: Turtle-Test
+PA = {}    # v60: Price-Action-Test
 KQ = {}    # v58: Ausbruchs-Test
 TVI = {}   # v57: Trend-Varianten Index (spx, aw)
 TVS = []   # v57: Trend-Varianten je Einzelaktie
@@ -3042,11 +3203,15 @@ def main():
         t0_ = time.time(); TT5.update(turtle_test()); log(f"Turtle-Test: {round(time.time() - t0_)} s, {', '.join(TT5.get('assets', []))}")
     except Exception as e:
         log(f"Turtle-Test: {e}")
+    try:   # v60: Price-Action-Test (Tages- und Stundenkurse)
+        t0_ = time.time(); PA.update(pa_aktien(calD, np.asarray(P["ALLW"], float), rfd, [k for k in S if meta.get(k, {}).get("art") == "A"])); log(f"Price-Action-Test: {round(time.time() - t0_)} s, Tag {(PA.get('d') or {}).get('n')} / Stunde {(PA.get('h') or {}).get('n')} Aktien")
+    except Exception as e:
+        log(f"Price-Action-Test: {e}")
     now = dt.datetime.now(dt.timezone.utc)
     names = {k: meta[k]["n"] for k in meta}
     payload = {"v": APP_VERSION, "updated": now.isoformat(timespec="seconds"), "rows": rows, "strats": STRATS, "pstrats": PSTRATS, "prules": PRULES, "names": names,
                "rf": rf, "rfsrc": rf_src, "infl": infl, "inflsrc": infl_src, "bmsrc": " → ".join(src), "repo": os.environ.get("GITHUB_REPOSITORY", ""),
-               "kq": KQ, "tt5": TT5, "tv": tv_out(), "zts": zt_surv(), "zt": {k: {"syms": v["syms"], "n1": len(v["x1"]), "n3": len(v["x3"]), "r1": round(float(np.mean(v["r1"])), 1) if v["r1"] else None, "r3": round(float(np.mean(v["r3"])), 1) if v["r3"] else None,
+               "kq": KQ, "tt5": TT5, "pa": PA, "tv": tv_out(), "zts": zt_surv(), "zt": {k: {"syms": v["syms"], "n1": len(v["x1"]), "n3": len(v["x3"]), "r1": round(float(np.mean(v["r1"])), 1) if v["r1"] else None, "r3": round(float(np.mean(v["r3"])), 1) if v["r3"] else None,
                           "x1": round(float(np.mean(v["x1"])), 1) if v["x1"] else None, "x3": round(float(np.mean(v["x3"])), 1) if v["x3"] else None,
                           "m1": round(float(np.median(v["x1"])), 1) if v["x1"] else None, "m3": round(float(np.median(v["x3"])), 1) if v["x3"] else None,
                           "w1": round(sum(1 for x in v["x1"] if (x > 0) == (k[1] == "b")) / len(v["x1"]) * 100) if v["x1"] else None,
@@ -4267,12 +4432,19 @@ function rep3(){ const A = D.rows.filter(r => r.art === 'A'), W = A.filter(r => 
       const st = x => x ? `${f1(x.cagr)} % p.a., Rückgang ${f1(x.dd)} %, ${x.n} Trades (${f1(x.py)}/J.), Treffer ${x.win ?? '–'} %, Ø Gewinn ${f1(x.avgw)} R / Ø Verlust ${f1(x.avgl)} R` : '–';
       o += `\n== AUSBRUCHS-TEST nach Kullamägi (v58, nur Auswertung) ==\n${K.n} Aktien (Volumen bei ${K.volok}), ${Y(K.from)}–${Y(K.to)}, Teilung ${Y(K.mid)}. 0,5 % Risiko je Trade, max. 10 Positionen, ⅓ nach 3 Tagen, Rest bis Schluss unter 10-Tage-Linie. 1 € + 0,1 % je Order, Steuer jährlich. R = Vielfaches des Anfangsrisikos.\nAll-World halten: 1. Hälfte ${f1(K.hold.h1.cagr)} % p.a. (Rückgang ${f1(K.hold.h1.dd)} %) | 2. Hälfte ${f1(K.hold.h2.cagr)} % p.a. (Rückgang ${f1(K.hold.h2.dd)} %)\n`
         + ['B', 'Ba', 'E', 'Ea', 'BE', 'BEa'].filter(k => K[k]).map(k => `${N[k]}: 1. Hälfte ${st(K[k].h1)} | 2. Hälfte ${st(K[k].h2)} | Steuer gesamt ${K[k].tax} €`).join('\n') + '\n';
-      const HT = {x10: 'ohne die 10 % erfolgreichsten Aktien', pess: 'Stopp-Verluste doppelt so teuer', r1: 'nur zufällige Hälfte A der Aktien', r2: 'nur zufällige Hälfte B der Aktien', x10p: 'ohne Top 10 % UND doppelte Stopp-Verluste'};
+      const HT = {x10: 'ohne die 10 % erfolgreichsten Aktien', pess: 'Stopp-Verluste doppelt so teuer', r1: 'nur zufällige Hälfte A der Aktien', r2: 'nur zufällige Hälfte B der Aktien', x10p: 'ohne Top 10 % UND doppelte Stopp-Verluste', s25: 'v60: Stopp-Verluste +0,25 R', s50: 'v60: Stopp-Verluste +0,5 R', x10s25: 'v60: ohne Top 10 % UND Stopp-Verluste +0,25 R'};
       if (K.BE_x10) o += `-- Härtetests „beide Setups“ (v59) --\n` + Object.keys(HT).filter(k => K['BE_' + k]).map(k => `${HT[k]}: 1. Hälfte ${st(K['BE_' + k].h1)} | 2. Hälfte ${st(K['BE_' + k].h2)}`).join('\n') + '\n'; } }
   { const T = D.tt5 || {}; if (T.H) { const Y = d => new Date(d * 864e5).getFullYear(), st = x => x ? `${f1(x.cagr)} % p.a., Rückgang ${f1(x.dd)} %${x.n != null ? `, ${x.n} Trades, Treffer ${x.win ?? '–'} %, Profit-Faktor ${f1(x.pf)}` : ''}` : '–';
       const N = {L: 'Turtle mit Hebel (wie im Video)', N: 'Turtle ohne Hebel', Nx: 'Turtle ohne Hebel, ohne Bitcoin', H: 'Halten, 5 Werte gleich gewichtet', Hx: 'Halten, ohne Bitcoin gleich gewichtet'};
       o += `\n== TURTLE-TEST (v59, nur Auswertung) ==\nWerte: ${(T.assets || []).join(', ')} · ${Y(T.from)}–${Y(T.to)}, Teilung ${Y(T.mid)}. Kauf über 20-Tage-Hoch, Stopp 2 ATR bzw. 10-Tage-Tief, 2 % Risiko vom Höchststand, 0,1 % + 1 € je Order, Steuer jährlich. Gold/Silber als Terminkontrakt-Reihe von Yahoo, Hebel ohne Finanzierungskosten.\n`
         + ['L', 'N', 'Nx', 'H', 'Hx'].filter(k => T[k]).map(k => `${N[k]}: 1. Hälfte ${st(T[k].h1)} | 2. Hälfte ${st(T[k].h2)} | gesamt ${st(T[k].all)}`).join('\n') + '\n'; } }
+  { const PA = D.pa || {}; if (PA.d || PA.h) { const Y = d => new Date(d * 864e5).getFullYear(), M = d => new Date(d * 864e5).toLocaleDateString('de-DE', {month: '2-digit', year: 'numeric'});
+      const st = x => x ? `${f1(x.cagr)} % p.a., Rückgang ${f1(x.dd)} %, ${x.n} Trades (${f1(x.py)}/J.), Treffer ${x.win ?? '–'} %, Ø Gewinn ${f1(x.avgw)} R / Ø Verlust ${f1(x.avgl)} R, Profit-Faktor ${f1(x.pf)}` : '–';
+      const N = {T3: 'Ziel 3R', T4: 'Ziel 4R', TC: 'ohne Ziel (nur Stopp/Trendbruch)', T3s25: 'Ziel 3R, Stopp-Verluste +0,25 R', T3s50: 'Ziel 3R, Stopp-Verluste +0,5 R', T3x10: 'Ziel 3R, ohne die 10 % erfolgreichsten Aktien'};
+      const blk = (T, l, fm) => T ? `-- ${l}: ${T.n} Aktien, ${fm(T.from)}–${fm(T.to)}, Teilung ${fm(T.mid)} --\nAll-World halten: 1. Hälfte ${T.hold.h1 ? f1(T.hold.h1.cagr) + ' % p.a. (Rückgang ' + f1(T.hold.h1.dd) + ' %)' : '–'} | 2. Hälfte ${T.hold.h2 ? f1(T.hold.h2.cagr) + ' % p.a. (Rückgang ' + f1(T.hold.h2.dd) + ' %)' : '–'}\n`
+        + Object.keys(N).filter(k => T[k]).map(k => `${N[k]}: 1. Hälfte ${st(T[k].h1)} | 2. Hälfte ${st(T[k].h2)} | Steuer gesamt ${T[k].tax} €`).join('\n') + '\n' : `-- ${l}: keine Daten --\n`;
+      o += `\n== PRICE-ACTION-TEST (v60, nur Auswertung) ==\nTrend = steigende Hochs und Tiefs (Umkehrpunkte 3 Kerzen), Kauf beim Rücksetzer in die Mitte einer Fair Value Gap, Stopp unter der mittleren Kerze, raus bei Ziel, Stopp oder Schluss unter dem letzten Tief. Ein Topf: 1 % Risiko je Trade, max. 10 Positionen, 1 € + 0,1 % je Order, Steuer jährlich, freies Geld mit Zins. Profit-Faktor in Euro.\n`
+        + blk(PA.d, 'Tageskurse', Y) + blk(PA.h, 'Stundenkurse', M); } }
   o += '\nJe Aktie, neue Zone (Kauf Eintritt | Kauf Verlassen | Kauf Trend | Verkauf Eintritt | Verkauf Verlassen | Verkauf Trend): Signale, Ø gegen All-World nach 1 J. / 3 J. in %-Pkt.\n';
   const agg = L => { const a = (L || []).filter(e => e[2] != null), b = (L || []).filter(e => e[4] != null), m = (x, i) => x.length ? f1(x.reduce((s, e) => s + e[i], 0) / x.length) : '–'; return `${(L || []).length}× ${m(a, 2)}/${m(b, 4)}`; };
   A.filter(r => r.f && r.f.zt).forEach(r => { const z = r.f.zt; o += `${r.n} | ${r.sym} | ${agg(z.nb)} | ${agg(z.nbx)} | ${agg(z.nbt)} | ${agg(z.ns)} | ${agg(z.nsx)} | ${agg(z.nst)}\n`; });
