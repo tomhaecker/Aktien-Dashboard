@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 53 – 17.12.2026 01:17
-APP_VERSION = "53 (17.12.2026 01:17)"
+# Aktien-Dashboard – Version 54 – 17.12.2026 02:07
+APP_VERSION = "54 (17.12.2026 02:07)"
 import os, sys, json, time, math, re, datetime as dt
 import numpy as np
 import pandas as pd
@@ -2027,7 +2027,7 @@ def _tg_prev(name):
 
 
 # ------------------------------------------------------------------ v42/v115: Benachrichtigungen – Einstellungen aus notify.json im Repo (schreibt die App), Telegram und App-Meldungen
-NDEF = {"fail": 1, "ver": 1, "lb": 1, "ls": 1, "zbd": 1, "zba": 0, "zs": 0, "n3": 0, "crash": 1, "week": 0, "sig": 1}
+NDEF = {"fail": 1, "ver": 1, "lb": 1, "ls": 0, "zbd": 1, "zba": 0, "zs": 0, "n3": 0, "crash": 1, "week": 0, "sig": 1}
 
 
 def notify_cfg():
@@ -2551,27 +2551,41 @@ def main():
                 zl0 = es * v["lo0"] * v["conv"]; zh0 = es * v["hi0"] * v["conv"]
                 if kuv: zl0, zh0 = zl, zh
                 bv = lambda d: (lambda x: x if x == x and x > 0 else None)(float(np.interp(d, bt, bc))) if len(bt) and d >= bt[0] else None
-                zt = {}
+                zt = {}; s200 = pd.Series(c).rolling(200).mean().values
+                def evs(ZZ, buy, var):
+                    # var e = Eintritt in die Zone, x = Zone wieder verlassen (Kauf: nach oben, Verkauf: nach unten), t = danach Trendwechsel an der 200-Tage-Linie (binnen 1 Jahr)
+                    out = []; was = False; last_in = -999; last_ev = -999; armed = -999
+                    for j in range(1, len(c)):
+                        if not (ZZ[j] > 0): was = False; continue
+                        now_in = c[j] <= ZZ[j] if buy else c[j] >= ZZ[j]
+                        hit = False
+                        if var == "e": hit = now_in and not was and j - last_in > 20
+                        elif var == "x": hit = was and not now_in and j - last_ev > 20
+                        else:
+                            if now_in: armed = j
+                            ok = s200[j] == s200[j] and s200[j - 1] == s200[j - 1]
+                            cross = ok and ((c[j] > s200[j] and c[j - 1] <= s200[j - 1]) if buy else (c[j] < s200[j] and c[j - 1] >= s200[j - 1]))
+                            hit = cross and j - armed <= 252 and j - last_ev > 20
+                        if hit: out.append(j); last_ev = j
+                        if now_in: last_in = j
+                        was = now_in
+                    return out
                 for mk, ZL, ZH in (("n", zl, zh), ("o", zl0, zh0)):
-                    for kind, zz, ins in (("b", ZL, lambda j, Z=ZL: c[j] <= Z[j]), ("s", ZH, lambda j, Z=ZH: c[j] >= Z[j])):
-                        last_in = -999; was = False; L = []
-                        for j in range(1, len(c)):
-                            if not (zz[j] > 0): was = False; continue
-                            now_in = ins(j)
-                            if now_in and not was and j - last_in > 20:
+                    for kind, ZZ in (("b", ZL), ("s", ZH)):
+                        for var in ("e", "x", "t"):
+                            L = []
+                            for j in evs(ZZ, kind == "b", var):
                                 b0 = bv(t[j]); row = [int(t[j])]
                                 for h in (252, 756):
                                     if j + h < len(c) and b0:
                                         b1 = bv(t[j + h]); r = (c[j + h] / c[j] - 1) * 100; x = r - ((b1 / b0 - 1) * 100 if b1 else 0); row += [round(r, 1), round(x, 1)]
                                     else: row += [None, None]
                                 L.append(row)
-                            if now_in: last_in = j
-                            was = now_in
-                        key = mk + kind; zt[key] = L[-12:]
-                        A = ZT.setdefault(key, {"x1": [], "x3": [], "r1": [], "r3": [], "syms": 0}); A["syms"] += 1 if L else 0
-                        for e in L:
-                            if e[1] is not None: A["r1"].append(e[1]); A["x1"].append(e[2])
-                            if e[3] is not None: A["r3"].append(e[3]); A["x3"].append(e[4])
+                            key = mk + kind + ("" if var == "e" else var); zt[key] = L[-12:]
+                            A = ZT.setdefault(key, {"x1": [], "x3": [], "r1": [], "r3": [], "syms": 0}); A["syms"] += 1 if L else 0
+                            for e in L:
+                                if e[1] is not None: A["r1"].append(e[1]); A["x1"].append(e[2])
+                                if e[3] is not None: A["r3"].append(e[3]); A["x3"].append(e[4])
                 fs["zt"] = zt
             except Exception as e:
                 log(f"Zonen-Test {sym}: {e}")
@@ -3214,7 +3228,7 @@ html.shotwide *{overflow-x:visible!important}html.shotwide .wrap{max-width:none!
   // ---------- Benachrichtigungen
   const NT = {
     Aktien: [['fail', 'Lauf fehlgeschlagen', 1], ['ver', 'Update fertig (neue Version online)', 1], ['zbd', 'Depotwert oder Favorit in der Kaufzone', 1], ['crash', 'Crash-Barometer „hoch“, Trendbruch, Welt-ETF unter 10-Monats-Linie', 1],
-      ['lb', 'Kauf-Limit erreicht oder nah (Depot und Favoriten)', 1], ['ls', 'Verkaufs-Limit erreicht oder nah (nur Depot)', 1], ['zba', 'Andere Aktie in der Kaufzone', 0], ['zs', 'Aktie in der Verkaufszone', 0], ['n3', 'Alle 3 Kauf-Hürden erfüllt', 0], ['week', 'Wochenbericht', 0]],
+      ['lb', 'Kauf-Limit erreicht oder nah (Depot und Favoriten)', 1], ['ls', 'Verkaufs-Limit erreicht oder nah (nur Depot, vorerst nur zur Info)', 0], ['zba', 'Andere Aktie in der Kaufzone', 0], ['zs', 'Aktie in der Verkaufszone', 0], ['n3', 'Alle 3 Kauf-Hürden erfüllt', 0], ['week', 'Wochenbericht', 0]],
     Krypto: [['fail', 'Lauf fehlgeschlagen', 1], ['ver', 'Update fertig (neue Version online)', 1], ['sig', 'Bitcoin-Signal der Haupt-Strategie (Kauf, Verkauf, Stop, Nachkauf)', 1], ['week', 'Wochenbericht', 0]]};
   const NC = {}, NS = {};   // geladene Einstellungen je Sparte, Speicher-Status
   async function nLoad(app){ if (!tok()) return; NS[app] = 'lädt …'; paint();
@@ -3852,10 +3866,12 @@ function rep3(){ const A = D.rows.filter(r => r.art === 'A'), W = A.filter(r => 
   // v53: Zonen-Test – wie hätten die Zonen in der Vergangenheit getroffen (alte gegen neue Methode)
   const Z = D.zt || {}, zl = (k, l) => { const z = Z[k]; return z ? `${l}: ${z.n1} Eintritte bei ${z.syms} Aktien · nach 1 J. Ø ${f1(z.r1)} % (gegen All-World Ø ${f1(z.x1)} / Median ${f1(z.m1)} %-Pkt., Treffer ${z.w1 ?? '–'} %) · nach 3 J. Ø ${f1(z.r3)} % (gegen All-World Ø ${f1(z.x3)} / Median ${f1(z.m3)} %-Pkt., Treffer ${z.w3 ?? '–'} %, n=${z.n3})` : `${l}: –`; };
   o += `\n== ZONEN-TEST (Rückblick, ohne Blick in die Zukunft) ==\nZone so, wie sie am jeweiligen Tag berechnet war. Treffer Kauf = besser als All-World im selben Zeitraum; Treffer Verkauf = danach schlechter als All-World. Neuer Eintritt frühestens 20 Börsentage nach dem letzten Tag in der Zone. Aktienliste von heute (Überlebende) – geschönt nach oben.\n`
-    + [zl('nb', 'NEU Kaufzone'), zl('ob', 'ALT Kaufzone'), zl('ns', 'NEU Verkaufszone'), zl('os', 'ALT Verkaufszone')].join('\n') + '\n';
-  o += '\nJe Aktie (Kauf neu | Kauf alt | Verkauf neu | Verkauf alt): Eintritte, Ø gegen All-World nach 1 J. / 3 J. in %-Pkt.\n';
+    + 'Varianten: Eintritt = am Tag, an dem der Kurs in die Zone läuft · Verlassen = wenn er sie wieder verlässt (Kauf nach oben, Verkauf nach unten) · Trend = erst wenn er danach (binnen 1 Jahr) die 200-Tage-Linie kreuzt (Kauf nach oben, Verkauf nach unten).\n'
+    + [['nb', 'NEU Kauf · Eintritt'], ['nbx', 'NEU Kauf · Verlassen'], ['nbt', 'NEU Kauf · Trend'], ['ob', 'ALT Kauf · Eintritt'], ['obx', 'ALT Kauf · Verlassen'], ['obt', 'ALT Kauf · Trend'],
+       ['ns', 'NEU Verkauf · Eintritt'], ['nsx', 'NEU Verkauf · Verlassen'], ['nst', 'NEU Verkauf · Trend'], ['os', 'ALT Verkauf · Eintritt'], ['osx', 'ALT Verkauf · Verlassen'], ['ost', 'ALT Verkauf · Trend']].map(([k, l]) => zl(k, l)).join('\n') + '\n';
+  o += '\nJe Aktie, neue Zone (Kauf Eintritt | Kauf Verlassen | Kauf Trend | Verkauf Eintritt | Verkauf Verlassen | Verkauf Trend): Signale, Ø gegen All-World nach 1 J. / 3 J. in %-Pkt.\n';
   const agg = L => { const a = (L || []).filter(e => e[2] != null), b = (L || []).filter(e => e[4] != null), m = (x, i) => x.length ? f1(x.reduce((s, e) => s + e[i], 0) / x.length) : '–'; return `${(L || []).length}× ${m(a, 2)}/${m(b, 4)}`; };
-  A.filter(r => r.f && r.f.zt).forEach(r => { const z = r.f.zt; o += `${r.n} | ${r.sym} | ${agg(z.nb)} | ${agg(z.ob)} | ${agg(z.ns)} | ${agg(z.os)}\n`; });
+  A.filter(r => r.f && r.f.zt).forEach(r => { const z = r.f.zt; o += `${r.n} | ${r.sym} | ${agg(z.nb)} | ${agg(z.nbx)} | ${agg(z.nbt)} | ${agg(z.ns)} | ${agg(z.nsx)} | ${agg(z.nst)}\n`; });
   return o; }
 function rep4(){ let o = `\n== DATEN & FEHLER ==\nWerte geladen: ${D.rows.length} · mit Bewertung: ${D.nval} · Laufzeit ${D.secs} s\nMesslatte: ${D.bmsrc} · Zins: ${D.rfsrc} · Inflation: ${D.inflsrc}\nWunschliste: ${(D.wish || []).join(' · ') || '–'}\n`;
   const bad = (D.log || []).filter(x => !/: ok \(|Strategie .*fertig/.test(x)); o += `\nProtokoll (ohne erfolgreiche Werte), ${bad.length} Zeilen:\n` + bad.join('\n') + '\n';
@@ -3904,9 +3920,9 @@ function ztHtml(r){ const z = (r.f || {}).zt; if (!z) return ''; const S = (L, i
   const W = (L, i, buy) => { const a = (L || []).filter(e => e[i] != null); return a.length ? Math.round(a.filter(e => (e[i] > 0) === buy).length / a.length * 100) : null; };
   const pp = v => v == null ? '–' : (v >= 0 ? '+' : '−') + Math.abs(v).toLocaleString('de-DE', {maximumFractionDigits: 0});
   const row = (k, l, buy) => { const L = z[k] || []; const x1 = S(L, 2), x3 = S(L, 4), w = W(L, 2, buy); return `<tr><td>${l}</td><td class="v">${L.length}</td><td class="v ${x1 == null ? '' : (x1 > 0) === buy ? 'up' : 'dn'}">${pp(x1)}</td><td class="v ${x3 == null ? '' : (x3 > 0) === buy ? 'up' : 'dn'}">${pp(x3)}</td><td class="v">${w == null ? '–' : w + ' %'}</td></tr>`; };
-  return `<h2>Zonen-Test</h2><div class="card"><div class="tw"><table class="tbl" style="font-size:12.5px"><tr><th>Eintritt in …</th><th class="v">Anzahl</th><th class="v">1 J. gg. Welt</th><th class="v">3 J. gg. Welt</th><th class="v">Treffer</th></tr>
-    ${row('nb', 'Kaufzone (neu)', true)}${row('ob', 'Kaufzone (alt)', true)}${row('ns', 'Verkaufszone (neu)', false)}${row('os', 'Verkaufszone (alt)', false)}</table></div>
-    <p class="note">So hätten die Zonen in der Vergangenheit getroffen – Zone jeweils so, wie sie an dem Tag berechnet war. „gg. Welt“ = Rendite danach minus All-World im selben Zeitraum, in %-Punkten. Treffer: Kauf schlug danach den All-World bzw. Aktie lief nach dem Verkaufssignal schlechter. Wenige Eintritte = wenig aussagekräftig.</p></div>`; }
+  return `<h2>Zonen-Test</h2><div class="card"><div class="tw"><table class="tbl" style="font-size:12.5px"><tr><th>Signal</th><th class="v">Anzahl</th><th class="v">1 J. gg. Welt</th><th class="v">3 J. gg. Welt</th><th class="v">Treffer</th></tr>
+    ${row('nb', 'Kauf beim Eintritt', true)}${row('nbx', 'Kauf beim Verlassen', true)}${row('nbt', 'Kauf mit Trend', true)}${row('ns', 'Verkauf beim Eintritt', false)}${row('nsx', 'Verkauf beim Verlassen', false)}${row('nst', 'Verkauf mit Trend', false)}</table></div>
+    <p class="note">So hätten die Zonen in der Vergangenheit getroffen – Zone jeweils so, wie sie an dem Tag berechnet war. Eintritt = Kurs läuft in die Zone · Verlassen = er verlässt sie wieder · Trend = er kreuzt danach die 200-Tage-Linie. „gg. Welt“ = Rendite danach minus All-World im selben Zeitraum, in %-Punkten. Treffer: Kauf schlug danach den All-World bzw. Aktie lief nach dem Verkaufssignal schlechter. Wenige Eintritte = wenig aussagekräftig.</p></div>`; }
 function lim3Html(r){ const f = r.f || {}, B = f.lb || [], S = f.ls || []; if (!B.length && !S.length) return '';
   const k = 'lim_' + r.id; let old = null; try { old = JSON.parse(store(k) || 'null'); } catch (e) {}
   const cur = {b: B.map(x => x[0]), s: S.map(x => x[0]), d: new Date().toLocaleDateString('de-DE')}; if (!old) { store(k, JSON.stringify(cur)); old = cur; }
@@ -3917,7 +3933,7 @@ function lim3Html(r){ const f = r.f || {}, B = f.lb || [], S = f.ls || []; if (!
   const gtx = f.kuv ? '' : f.gok ? `Wachstum eingerechnet: Gewinn je Aktie zuletzt ${f.g3 >= 0 ? '+' : ''}${(f.g3 ?? 0).toLocaleString('de-DE')} % pro Jahr (3 Jahre); jüngere Jahre zählen stärker.${f.lo0 ? ' Nach der alten Methode (nur eigenes KGV) läge die Kaufzone bei ' + eur(f.lo0) + (f.hi0 ? ', teuer ab ' + eur(f.hi0) : '') + '.' : ''}` : '<span class="susp">Wachstum unsicher</span> Zone nach der bisherigen Methode (nur eigenes KGV der letzten 10 Jahre).';
   return `<h2>Limits zum Einstellen</h2><div class="card">${mv > 3 ? `<p class="note" style="margin:0 0 8px"><span class="warn" style="color:#fbbf24;font-weight:700">⚠ Limits verschoben:</span> seit ${esc(old.d || '')} um bis zu ${Math.round(mv)} % – eingestellte Orders anpassen. <button class="chip sm" data-limok="${esc(r.id)}">Angepasst</button></p>` : ''}
     <div class="tw"><table class="tbl" style="font-size:12.5px"><tr><th>Stufe</th><th class="v">Limit</th><th class="v">Abstand</th><th class="v">früher erreicht</th><th></th></tr>${B.map((x, i) => row(x, i, true)).join('')}${S.map((x, i) => row(x, i, false)).join('')}</table></div>
-    <p class="note">Kauf 1 liegt an der Kaufzone, Kauf 2 und 3 tiefer darin – je tiefer der Kurs fällt, desto mehr Orders werden ausgeführt. Verkauf 1 liegt an der Verkaufszone, Verkauf 2 und 3 darüber. „Früher erreicht“ = in wie vielen der letzten Jahre der Kurs mindestens einmal so tief (bzw. hoch) im Verhältnis zur damaligen Zone stand. Die Limits wandern mit dem Gewinn – nach jedem Lauf neu berechnet. ${gtx} Keine Anlageberatung.</p></div>`; }
+    <p class="note">Kauf 1 liegt an der Kaufzone, Kauf 2 und 3 tiefer darin – je tiefer der Kurs fällt, desto mehr Orders werden ausgeführt. Verkauf 1 liegt an der Verkaufszone, Verkauf 2 und 3 darüber – <b>Verkaufs-Limits vorerst nur zur Info</b>: im Zonen-Test liefen Aktien nach dem Eintritt in die Verkaufszone meist noch besser als der All-World. „Früher erreicht“ = in wie vielen der letzten Jahre der Kurs mindestens einmal so tief (bzw. hoch) im Verhältnis zur damaligen Zone stand. Die Limits wandern mit dem Gewinn – nach jedem Lauf neu berechnet. ${gtx} Keine Anlageberatung.</p></div>`; }
 document.addEventListener('click', e => { const c = e.target.closest && e.target.closest('[data-limcp]'); if (c) { const v = c.dataset.limcp; try { const pr = navigator.clipboard && navigator.clipboard.writeText(v); if (pr && pr.catch) pr.catch(() => {}); } catch (x) {} c.textContent = 'Kopiert ✓'; setTimeout(() => { c.textContent = 'Kopieren'; }, 1500); return; }
   const o = e.target.closest && e.target.closest('[data-limok]'); if (o) { const r = D.rows.find(x => x.id === o.dataset.limok); if (r && r.f) { store('lim_' + r.id, JSON.stringify({b: (r.f.lb || []).map(x => x[0]), s: (r.f.ls || []).map(x => x[0]), d: new Date().toLocaleDateString('de-DE')})); const y = window.scrollY; try { reopen(); } catch (x) { render(); } window.scrollTo(0, y); } } });
 function fundHtml(r){ const f = r.f; if (!f) return `<div class="card note">Für diesen Wert gibt es keine kostenlosen Bewertungszahlen${r.art === 'A' ? ' (z. B. ADRs, deren Gewinne in anderer Währung berichtet werden)' : ''}.</div>`;
