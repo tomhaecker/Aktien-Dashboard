@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 58 – 17.12.2026 16:53
-APP_VERSION = "58 (17.12.2026 16:53)"
+# Aktien-Dashboard – Version 59 – 17.12.2026 17:38
+APP_VERSION = "59 (17.12.2026 17:38)"
 import os, sys, json, time, math, re, datetime as dt
 import numpy as np
 import pandas as pd
@@ -2150,7 +2150,8 @@ def kq_backtest(calD, mkt, syms):
             continue
     if len(A) < 20: return out
     yr = np.array([x.year for x in cal]); mid = n // 2
-    def sim(use_b, use_e, use_amp, i0, i1):
+    def sim(use_b, use_e, use_amp, i0, i1, keys=None, pess=False):
+        AA = A if keys is None else {k: A[k] for k in keys if k in A}
         eq_cash = 10000.0; pos = {}; curve = np.full(n, np.nan); trades = []; yg = 0.0; carry = 0.0; taxp = 0.0
         def value(j):
             v = eq_cash
@@ -2167,7 +2168,9 @@ def kq_backtest(calD, mkt, syms):
                 if not (c == c): continue
                 p["last"] = c; p["age"] += 1
                 if l <= p["stop"]:
-                    px = min(o, p["stop"]) if o == o else p["stop"]; proc = p["q"] * px * 0.999 - 1; eq_cash += proc; g = proc - p["q"] * p["e"]
+                    px = min(o, p["stop"]) if o == o else p["stop"]
+                    if pess and p["stop"] < p["e"]: px = max(0.01, px - (p["e"] - p["stop"]))      # Härtetest: jeder Stopp-Verlust doppelt so teuer
+                    proc = p["q"] * px * 0.999 - 1; eq_cash += proc; g = proc - p["q"] * p["e"]
                     yg += g; p["pnl"] += g; trades.append((j, p["pnl"] / p["risk0"])); del pos[sy]; continue
                 if p["age"] >= 3 and not p["part"] and c > p["e"]:
                     q = p["q"] / 3; proc = q * c * 0.999 - 1; eq_cash += proc; g = proc - q * p["e"]; yg += g; p["pnl"] += g; p["q"] -= q; p["part"] = True; p["stop"] = max(p["stop"], p["e"])
@@ -2178,7 +2181,7 @@ def kq_backtest(calD, mkt, syms):
             if use_amp and not amp[j]: continue
             if len(pos) >= 10: continue
             cand = []
-            for sy, a in A.items():
+            for sy, a in AA.items():
                 if sy in pos: continue
                 o, h, l, c, pc = a["o"][j], a["h"][j], a["l"][j], a["c"][j], a["pc"][j]
                 if not (c == c and o == o and h == h and l == l and pc == pc and pc > 0): continue
@@ -2213,6 +2216,104 @@ def kq_backtest(calD, mkt, syms):
     for key, b, e_, am in (("B", 1, 0, 0), ("Ba", 1, 0, 1), ("E", 0, 1, 0), ("Ea", 0, 1, 1), ("BE", 1, 1, 0), ("BEa", 1, 1, 1)):
         cv, trs, tx = sim(b, e_, am, 0, n - 1); out[key] = {k: stats(cv, trs, *v) for k, v in per.items()}; out[key]["tax"] = round(tx)
     out["volok"] = int(sum(1 for a in A.values() if np.isfinite(a["v"]).sum() > 200))
+    # v59: Härtetests für „beide Setups“ (ohne Ampel)
+    try:
+        tot = {k: (np.nanmax(np.where(np.isfinite(a["c"]), np.arange(n), -1)), a["c"]) for k, a in A.items()}
+        def perf(k):
+            c = A[k]["c"]; ok = np.flatnonzero(np.isfinite(c)); return c[ok[-1]] / c[ok[0]] if len(ok) > 1 else 1
+        ks = sorted(A, key=perf); keep = ks[:int(round(len(ks) * 0.9))]
+        rng = np.random.default_rng(59); sh = list(A); rng.shuffle(sh); h1k, h2k = sh[:len(sh) // 2], sh[len(sh) // 2:]
+        for key, kk, ps in (("x10", keep, False), ("pess", None, True), ("r1", h1k, False), ("r2", h2k, False), ("x10p", keep, True)):
+            cv, trs, tx = sim(1, 1, 0, 0, n - 1, kk, ps); out["BE_" + key] = {k: stats(cv, trs, *v) for k, v in per.items()}; out["BE_" + key]["tax"] = round(tx)
+    except Exception as e:
+        log(f"Ausbruchs-Härtetest: {e}")
+    return out
+
+
+
+# ------------------------------------------------------------------ v59: Turtle-Test (Richard Dennis, öffentliche Regeln, nur Kauf)
+#   Kauf: Tageshoch über dem Hoch der letzten 20 Tage (Kauf am alten Hoch bzw. zur Eröffnung bei Lücke).
+#   Stopps: fest 2 ATR (20 Tage) unter Kauf, nachlaufend am Tief der letzten 10 Tage – der höhere gilt. Kein Gewinnziel.
+#   Risiko 2 % vom bisher höchsten Depotstand je Trade. Varianten: L = mit Hebel (wie im Video, z. B. CFD – Finanzierungskosten nicht gerechnet),
+#   N = ohne Hebel (höchstens 100 % investiert), Nx = ohne Hebel und ohne Bitcoin. 0,1 % + 1 € je Order, Steuer jährlich.
+TURTLE = [("^GSPC", "S&P 500"), ("^NDX", "Nasdaq 100"), ("GC=F", "Gold"), ("SI=F", "Silber"), ("BTC-USD", "Bitcoin")]
+
+
+def turtle_test():
+    out = {}; D_ = {}
+    for sym, nm in TURTLE:
+        try:
+            if sym not in YX: prices(sym)
+            df = YX[sym][0]; f = (df["adj"] / df["c"]).values
+            d = pd.DataFrame({"o": df["o"].values * f, "h": df["h"].values * f, "l": df["l"].values * f, "c": df["adj"].values}, index=df.index)
+            d = d[~d.index.duplicated(keep="last")].dropna()
+            d = d[(d > 0).all(axis=1)]
+            if len(d) > 300: D_[sym] = d
+        except Exception as e:
+            log(f"Turtle {nm}: {str(e)[:100]}")
+    if len(D_) < 3: return out
+    cal = sorted(set().union(*[set(d.index) for d in D_.values()])); cal = pd.DatetimeIndex(cal); cal = cal[cal >= pd.Timestamp("2001-01-01")]
+    n = len(cal); days = np.array([int(x.timestamp() // 86400) for x in cal]); yr = np.array([x.year for x in cal])
+    A = {}
+    for sym, d in D_.items():
+        x = d.reindex(cal); have = x["c"].notna().values
+        tr = np.maximum(d["h"] - d["l"], np.maximum((d["h"] - d["c"].shift()).abs(), (d["l"] - d["c"].shift()).abs()))
+        atr = tr.rolling(20).mean().shift(1).reindex(cal).values
+        hh = d["h"].rolling(20).max().shift(1).reindex(cal).values; ll = d["l"].rolling(10).min().shift(1).reindex(cal).values
+        A[sym] = {"o": x["o"].values, "h": x["h"].values, "l": x["l"].values, "c": x["c"].ffill().values, "have": have, "atr": atr, "hh": hh, "ll": ll}
+    mid = n // 2
+    def sim(keys, lev):
+        cash = 10000.0; hwm = cash; pos = {}; curve = np.full(n, np.nan); trades = []; yg = 0.0; carry = 0.0; taxp = 0.0
+        for j in range(25, n):
+            if yr[j] != yr[j - 1]:
+                base = yg + carry; tax = max(0.0, base - 1000.0) * 0.26375 if base > 0 else 0.0; carry = min(0.0, base); cash -= tax; taxp += tax; yg = 0.0
+            for sy in list(pos):
+                a = A[sy]; p = pos[sy]
+                if not a["have"][j]: continue
+                ll = a["ll"][j]; stop = max(p["fix"], ll if ll == ll else -1)
+                if a["l"][j] <= stop:
+                    px = min(a["o"][j], stop); proc = p["q"] * px * 0.999 - 1; cash += proc; g = proc - p["q"] * p["e"]; yg += g; trades.append((j, g / p["r"])); del pos[sy]
+            val = cash + sum(p["q"] * A[sy]["c"][j] for sy, p in pos.items()); hwm = max(hwm, val); curve[j] = val
+            for sy in keys:
+                if sy in pos or sy not in A: continue
+                a = A[sy]
+                if not a["have"][j] or not (a["hh"][j] == a["hh"][j] and a["atr"][j] == a["atr"][j]): continue
+                if a["h"][j] <= a["hh"][j]: continue
+                e = max(a["hh"][j], a["o"][j]); fix = e - 2 * a["atr"][j]; ll = a["ll"][j]; st = max(fix, ll if ll == ll else -1)
+                if st >= e: continue
+                q = 0.02 * hwm / (e - st)
+                if not lev:
+                    inv = sum(p["q"] * A[s2]["c"][j] for s2, p in pos.items()); room = max(0.0, val - inv) / (e * 1.001)
+                    q = min(q, room)
+                if q * e < 50: continue
+                cash -= q * e * 1.001 + 1; pos[sy] = {"q": q, "e": e * 1.001 + 1 / q, "fix": fix, "r": max(1e-9, q * (e - st))}
+                if a["l"][j] <= st:          # gleicher Tag wieder ausgestoppt (vorsichtig gerechnet)
+                    p = pos.pop(sy); proc = p["q"] * st * 0.999 - 1; cash += proc; g = proc - p["q"] * p["e"]; yg += g; trades.append((j, g / p["r"]))
+        return curve, trades, taxp
+    def stats(curve, trades, a0, a1):
+        a0 = max(a0, 25); v = curve[a0:a1 + 1]; v = v[np.isfinite(v)]
+        if len(v) < 250: return None
+        yrs = (days[a1] - days[a0]) / 365.25; cagr = (v[-1] / v[0]) ** (1 / yrs) - 1 if v[-1] > 0 else -1
+        dd = float((1 - v / np.maximum.accumulate(v)).max()); T = [x for j, x in trades if a0 <= j <= a1]; t = np.array(T) if T else np.array([0.0])
+        pf = float(t[t > 0].sum() / -t[t < 0].sum()) if (t < 0).any() else None
+        return {"cagr": round(cagr * 100, 2), "dd": round(dd * 100, 1), "n": len(T), "win": round(float((t > 0).mean() * 100)) if T else None, "pf": round(pf, 2) if pf else None}
+    def hold(keys, a0, a1):
+        a0 = max(a0, 25); ks = [k for k in keys if k in A]
+        # gleich gewichtet, monatlich neu aufgeteilt; ein Wert zählt erst ab seinem ersten Kurs
+        v = np.full(n, np.nan); val = 1.0; w = {}
+        for j in range(a0, a1 + 1):
+            if j == a0 or cal[j].month != cal[j - 1].month:
+                live = [k for k in ks if np.isfinite(A[k]["c"][j]) and A[k]["have"][:j + 1].any()]
+                w = {k: val / len(live) / A[k]["c"][j] for k in live} if live else {}
+            val = sum(q * A[k]["c"][j] for k, q in w.items()) if w else val; v[j] = val
+        x = v[a0:a1 + 1]; x = x[np.isfinite(x)]; yrs = (days[a1] - days[a0]) / 365.25
+        return {"cagr": round(((x[-1] / x[0]) ** (1 / yrs) - 1) * 100, 2), "dd": round(float((1 - x / np.maximum.accumulate(x)).max()) * 100, 1)}
+    per = {"h1": (0, mid), "h2": (mid, n - 1), "all": (0, n - 1)}
+    all5 = [k for k, _ in TURTLE if k in A]; no_btc = [k for k in all5 if k != "BTC-USD"]
+    out = {"from": int(days[25]), "mid": int(days[mid]), "to": int(days[-1]), "assets": [nm for k, nm in TURTLE if k in A]}
+    for key, ks, lev in (("L", all5, True), ("N", all5, False), ("Nx", no_btc, False)):
+        cv, trs, tx = sim(ks, lev); out[key] = {k: stats(cv, trs, *v) for k, v in per.items()}; out[key]["tax"] = round(tx)
+    out["H"] = {k: hold(all5, *v) for k, v in per.items()}; out["Hx"] = {k: hold(no_btc, *v) for k, v in per.items()}
     return out
 
 
@@ -2409,6 +2510,7 @@ ZNEW = []
 BARO_G = {}
 DEPS = set()   # v42: Kürzel aus dem Depot (Depot-Werte + Wunschliste); genauer über die Prüfsummen der App in notify.json
 ZBT = {}   # v23: Rückblick alte gegen neue Kauf-Regel über alle Aktien
+TT5 = {}   # v59: Turtle-Test
 KQ = {}    # v58: Ausbruchs-Test
 TVI = {}   # v57: Trend-Varianten Index (spx, aw)
 TVS = []   # v57: Trend-Varianten je Einzelaktie
@@ -2936,11 +3038,15 @@ def main():
         t0_ = time.time(); KQ.update(kq_backtest(calD, np.asarray(P["ALLW"], float), [k for k in S if meta.get(k, {}).get("art") == "A"])); log(f"Ausbruchs-Test: {round(time.time() - t0_)} s, {KQ.get('n')} Aktien")
     except Exception as e:
         log(f"Ausbruchs-Test: {e}")
+    try:   # v59: Turtle-Test
+        t0_ = time.time(); TT5.update(turtle_test()); log(f"Turtle-Test: {round(time.time() - t0_)} s, {', '.join(TT5.get('assets', []))}")
+    except Exception as e:
+        log(f"Turtle-Test: {e}")
     now = dt.datetime.now(dt.timezone.utc)
     names = {k: meta[k]["n"] for k in meta}
     payload = {"v": APP_VERSION, "updated": now.isoformat(timespec="seconds"), "rows": rows, "strats": STRATS, "pstrats": PSTRATS, "prules": PRULES, "names": names,
                "rf": rf, "rfsrc": rf_src, "infl": infl, "inflsrc": infl_src, "bmsrc": " → ".join(src), "repo": os.environ.get("GITHUB_REPOSITORY", ""),
-               "kq": KQ, "tv": tv_out(), "zts": zt_surv(), "zt": {k: {"syms": v["syms"], "n1": len(v["x1"]), "n3": len(v["x3"]), "r1": round(float(np.mean(v["r1"])), 1) if v["r1"] else None, "r3": round(float(np.mean(v["r3"])), 1) if v["r3"] else None,
+               "kq": KQ, "tt5": TT5, "tv": tv_out(), "zts": zt_surv(), "zt": {k: {"syms": v["syms"], "n1": len(v["x1"]), "n3": len(v["x3"]), "r1": round(float(np.mean(v["r1"])), 1) if v["r1"] else None, "r3": round(float(np.mean(v["r3"])), 1) if v["r3"] else None,
                           "x1": round(float(np.mean(v["x1"])), 1) if v["x1"] else None, "x3": round(float(np.mean(v["x3"])), 1) if v["x3"] else None,
                           "m1": round(float(np.median(v["x1"])), 1) if v["x1"] else None, "m3": round(float(np.median(v["x3"])), 1) if v["x3"] else None,
                           "w1": round(sum(1 for x in v["x1"] if (x > 0) == (k[1] == "b")) / len(v["x1"]) * 100) if v["x1"] else None,
@@ -4160,7 +4266,13 @@ function rep3(){ const A = D.rows.filter(r => r.art === 'A'), W = A.filter(r => 
   { const K = D.kq || {}; if (K.hold) { const Y = d => new Date(d * 864e5).getFullYear(), N = {B: 'Ausbruch', Ba: 'Ausbruch + Ampel', E: 'Episodic Pivot', Ea: 'Episodic Pivot + Ampel', BE: 'beide', BEa: 'beide + Ampel'};
       const st = x => x ? `${f1(x.cagr)} % p.a., Rückgang ${f1(x.dd)} %, ${x.n} Trades (${f1(x.py)}/J.), Treffer ${x.win ?? '–'} %, Ø Gewinn ${f1(x.avgw)} R / Ø Verlust ${f1(x.avgl)} R` : '–';
       o += `\n== AUSBRUCHS-TEST nach Kullamägi (v58, nur Auswertung) ==\n${K.n} Aktien (Volumen bei ${K.volok}), ${Y(K.from)}–${Y(K.to)}, Teilung ${Y(K.mid)}. 0,5 % Risiko je Trade, max. 10 Positionen, ⅓ nach 3 Tagen, Rest bis Schluss unter 10-Tage-Linie. 1 € + 0,1 % je Order, Steuer jährlich. R = Vielfaches des Anfangsrisikos.\nAll-World halten: 1. Hälfte ${f1(K.hold.h1.cagr)} % p.a. (Rückgang ${f1(K.hold.h1.dd)} %) | 2. Hälfte ${f1(K.hold.h2.cagr)} % p.a. (Rückgang ${f1(K.hold.h2.dd)} %)\n`
-        + ['B', 'Ba', 'E', 'Ea', 'BE', 'BEa'].filter(k => K[k]).map(k => `${N[k]}: 1. Hälfte ${st(K[k].h1)} | 2. Hälfte ${st(K[k].h2)} | Steuer gesamt ${K[k].tax} €`).join('\n') + '\n'; } }
+        + ['B', 'Ba', 'E', 'Ea', 'BE', 'BEa'].filter(k => K[k]).map(k => `${N[k]}: 1. Hälfte ${st(K[k].h1)} | 2. Hälfte ${st(K[k].h2)} | Steuer gesamt ${K[k].tax} €`).join('\n') + '\n';
+      const HT = {x10: 'ohne die 10 % erfolgreichsten Aktien', pess: 'Stopp-Verluste doppelt so teuer', r1: 'nur zufällige Hälfte A der Aktien', r2: 'nur zufällige Hälfte B der Aktien', x10p: 'ohne Top 10 % UND doppelte Stopp-Verluste'};
+      if (K.BE_x10) o += `-- Härtetests „beide Setups“ (v59) --\n` + Object.keys(HT).filter(k => K['BE_' + k]).map(k => `${HT[k]}: 1. Hälfte ${st(K['BE_' + k].h1)} | 2. Hälfte ${st(K['BE_' + k].h2)}`).join('\n') + '\n'; } }
+  { const T = D.tt5 || {}; if (T.H) { const Y = d => new Date(d * 864e5).getFullYear(), st = x => x ? `${f1(x.cagr)} % p.a., Rückgang ${f1(x.dd)} %${x.n != null ? `, ${x.n} Trades, Treffer ${x.win ?? '–'} %, Profit-Faktor ${f1(x.pf)}` : ''}` : '–';
+      const N = {L: 'Turtle mit Hebel (wie im Video)', N: 'Turtle ohne Hebel', Nx: 'Turtle ohne Hebel, ohne Bitcoin', H: 'Halten, 5 Werte gleich gewichtet', Hx: 'Halten, ohne Bitcoin gleich gewichtet'};
+      o += `\n== TURTLE-TEST (v59, nur Auswertung) ==\nWerte: ${(T.assets || []).join(', ')} · ${Y(T.from)}–${Y(T.to)}, Teilung ${Y(T.mid)}. Kauf über 20-Tage-Hoch, Stopp 2 ATR bzw. 10-Tage-Tief, 2 % Risiko vom Höchststand, 0,1 % + 1 € je Order, Steuer jährlich. Gold/Silber als Terminkontrakt-Reihe von Yahoo, Hebel ohne Finanzierungskosten.\n`
+        + ['L', 'N', 'Nx', 'H', 'Hx'].filter(k => T[k]).map(k => `${N[k]}: 1. Hälfte ${st(T[k].h1)} | 2. Hälfte ${st(T[k].h2)} | gesamt ${st(T[k].all)}`).join('\n') + '\n'; } }
   o += '\nJe Aktie, neue Zone (Kauf Eintritt | Kauf Verlassen | Kauf Trend | Verkauf Eintritt | Verkauf Verlassen | Verkauf Trend): Signale, Ø gegen All-World nach 1 J. / 3 J. in %-Pkt.\n';
   const agg = L => { const a = (L || []).filter(e => e[2] != null), b = (L || []).filter(e => e[4] != null), m = (x, i) => x.length ? f1(x.reduce((s, e) => s + e[i], 0) / x.length) : '–'; return `${(L || []).length}× ${m(a, 2)}/${m(b, 4)}`; };
   A.filter(r => r.f && r.f.zt).forEach(r => { const z = r.f.zt; o += `${r.n} | ${r.sym} | ${agg(z.nb)} | ${agg(z.nbx)} | ${agg(z.nbt)} | ${agg(z.ns)} | ${agg(z.nsx)} | ${agg(z.nst)}\n`; });
