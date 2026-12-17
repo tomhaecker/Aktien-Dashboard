@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 55 – 17.12.2026 02:48
-APP_VERSION = "55 (17.12.2026 02:48)"
+# Aktien-Dashboard – Version 57 – 17.12.2026 16:02
+APP_VERSION = "57 (17.12.2026 16:02)"
 import os, sys, json, time, math, re, datetime as dt
 import numpy as np
 import pandas as pd
@@ -1675,6 +1675,72 @@ def fred_multi(ids):
     raise RuntimeError(f"FRED: {str(last)[:120]}")
 
 
+
+# ------------------------------------------------------------------ v57: Trend-Varianten (vorher festgelegt, nicht optimiert)
+#   e = einfache 200-Tage-Regel · p = mit 3 % Puffer (raus erst 3 % unter, rein erst 3 % über der Linie) · b = mit Bestätigung (10 Börsentage in Folge)
+#   t = raus nur bei Trendbruch UND „teuer“ (Index: Crash-Barometer ab 60; Einzelaktie: in ihrer Verkaufszone), rein wieder über der Linie
+#   d = Dual Momentum (nur Index): monatlich – 12-Monats-Rendite besser als Tagesgeld → investiert, sonst Tagesgeld
+#   Handel am Tag nach dem Signal, 0,1 % Kosten je Wechsel, ohne Steuern und Dividenden. Bargeld mit Zins (3-Monats-Satz, sonst 2 %).
+TV_NAMES = {"h": "Halten", "e": "200-Tage-Linie", "p": "200-Tage + 3 % Puffer", "b": "200-Tage + 2 Wochen Bestätigung", "t": "Trendbruch nur wenn teuer", "d": "Dual Momentum (12 Monate gegen Tagesgeld)"}
+
+
+def tv_sim(c, days, rf_day, teuer=None, which="epbt", monthly_idx=None):
+    """c: Tagesschlusskurse (np.array), days: Tageszahl je Kurs, rf_day: Zins je Tag (array), teuer: bool-array (gleiche Länge) oder None.
+    Gibt je Variante die Wertkurve (array) und Anzahl Wechsel zurück."""
+    n = len(c); sma = pd.Series(c).rolling(200, min_periods=200).mean().values; out = {}
+    r = np.r_[0.0, c[1:] / c[:-1] - 1]
+    out["h"] = (np.cumprod(1 + r), 0)
+    def run(sig):
+        v = np.empty(n); v[0] = 1.0; pos = 0; tr = 0
+        for j in range(1, n):
+            g = r[j] if pos else rf_day[j]
+            v[j] = v[j - 1] * (1 + g)
+            new = sig(j, pos)
+            if new != pos:
+                v[j] *= 0.999; tr += 1; pos = new
+        return v, tr
+    if "e" in which:
+        out["e"] = run(lambda j, pos: (1 if c[j] > sma[j] else 0) if sma[j] == sma[j] else 1)
+    if "p" in which:
+        out["p"] = run(lambda j, pos: 1 if sma[j] != sma[j] else (0 if pos and c[j] < sma[j] * 0.97 else 1 if (not pos and c[j] > sma[j] * 1.03) else pos))
+    if "b" in which:
+        below = np.zeros(n, int); above = np.zeros(n, int)
+        for j in range(1, n):
+            if sma[j] == sma[j]:
+                below[j] = below[j - 1] + 1 if c[j] < sma[j] else 0; above[j] = above[j - 1] + 1 if c[j] > sma[j] else 0
+        out["b"] = run(lambda j, pos: 1 if sma[j] != sma[j] else (0 if pos and below[j] >= 10 else 1 if (not pos and above[j] >= 10) else pos))
+    if "t" in which and teuer is not None:
+        out["t"] = run(lambda j, pos: 1 if sma[j] != sma[j] else (0 if pos and c[j] < sma[j] and teuer[j] else 1 if (not pos and c[j] > sma[j]) else pos))
+    if "d" in which and monthly_idx is not None:
+        cash = np.cumprod(1 + rf_day); state = {"pos": 1}; mset = set(monthly_idx)
+        def dm(j, pos):
+            if j not in mset or j < 252: return pos
+            return 1 if (c[j] / c[j - 252]) > (cash[j] / cash[j - 252]) else 0
+        out["d"] = run(dm)
+    return out
+
+
+def tv_stats(v, days, a, b):
+    """CAGR, größter Rückgang zwischen Index a und b."""
+    if b - a < 252: return None
+    w = v[a:b + 1] / v[a]; yrs = (days[b] - days[a]) / 365.25
+    cagr = w[-1] ** (1 / yrs) - 1 if w[-1] > 0 else -1
+    dd = float((1 - w / np.maximum.accumulate(w)).max())
+    return [round(cagr * 100, 2), round(dd * 100, 1)]
+
+
+def tv_report(c, days, rf_day, teuer=None, which="epbt", monthly_idx=None, split=None):
+    """Ergebnis je Variante: gesamt, 1. Hälfte, 2. Hälfte (Tausch-Zähler je Abschnitt)."""
+    R = tv_sim(c, days, rf_day, teuer, which, monthly_idx); n = len(c)
+    st = next((j for j in range(n) if j >= 200), 0)          # erst ab der 200-Tage-Linie vergleichen
+    mid = split if split is not None else (st + n - 1) // 2
+    res = {}
+    for k, (v, tr) in R.items():
+        res[k] = {"all": tv_stats(v, days, st, n - 1), "h1": tv_stats(v, days, st, mid), "h2": tv_stats(v, days, mid, n - 1), "tr": tr,
+                  "py": round(tr / max(1, (days[-1] - days[st]) / 365.25), 1)}
+    return {"from": int(days[st]), "mid": int(days[mid]), "to": int(days[-1]), "res": res}
+
+
 def crash_baro():
     """v31: Crash-Risiko-Barometer für den US-Gesamtmarkt (S&P 500), Rückblick bis 1929.
     Gruppen (je gleich gewichtet, nur Vorab-Signale): Bewertung (Shiller-KGV + Buffett-Indikator), Zinskurve, Kreditaufschläge,
@@ -1902,7 +1968,28 @@ def crash_baro():
     for ts, v in score.items():
         o = {g: (None if not np.isfinite(G.at[ts, g]) else round(float(G.at[ts, g]))) for g in G.columns}
         hist.append([dayn(ts), round(float(v)), o, None if pmr is None or not np.isfinite(pmr.get(ts, np.nan)) else round(float(pmr[ts]), 2)])
-    return {"score": now, "parts": parts, "trend": trend, "ev": ev, "fa": fa, "base": "US-Gesamtmarkt (S&P 500)", "pname": "S&P 500", "notes": notes,
+    tt = {}
+    try:   # v57: Trend-Varianten auf dem S&P 500 (täglich ab 1928), „teuer“ = Barometer des Vormonats ab 60, Zins = 3-Monats-Satz
+        if spx is not None and len(spx) > 2000:
+            sx = spx.dropna(); sx = sx[sx > 0]; dd_ = np.array([dayn(x) for x in sx.index]); cc = sx.values.astype(float)
+            rfm = None
+            try:
+                rfm = t3.dropna() if t3 is not None else None
+            except Exception:
+                rfm = None
+            if rfm is not None and len(rfm):
+                rr = rfm.reindex(sx.index, method="ffill").bfill().values / 100
+            else:
+                rr = np.full(len(cc), 0.02)
+            rfd = (1 + np.nan_to_num(rr, nan=0.02)) ** (1 / 252) - 1
+            sc = score.copy(); sc.index = sc.index + pd.offsets.MonthEnd(1)       # Barometer erst im Folgemonat bekannt
+            te = (sc.reindex(sx.index, method="ffill").fillna(0).values >= 60)
+            mi = [j for j in range(1, len(sx)) if sx.index[j].month != sx.index[j - 1].month]
+            tt = tv_report(cc, dd_, rfd, te, "epbtd", mi)
+            tt["src"] = "S&P 500 (Kurs ohne Dividenden), Zins: 3-Monats-Satz" if rfm is not None else "S&P 500 (Kurs ohne Dividenden), Zins 2 %"
+    except Exception as e:
+        log(f"Trend-Varianten S&P 500: {e}")
+    return {"score": now, "parts": parts, "trend": trend, "ev": ev, "fa": fa, "base": "US-Gesamtmarkt (S&P 500)", "pname": "S&P 500", "notes": notes, "tt": tt,
             "hist": hist, "at": str(dt.date.today()), "src": ", ".join(dict.fromkeys(src)) or "–"}
 
 
@@ -2028,6 +2115,54 @@ def _tg_prev(name):
 
 # ------------------------------------------------------------------ v42/v115: Benachrichtigungen – Einstellungen aus notify.json im Repo (schreibt die App), Telegram und App-Meldungen
 NDEF = {"fail": 1, "ver": 1, "lb": 1, "ls": 0, "zbd": 1, "zba": 0, "zs": 0, "n3": 0, "crash": 1, "week": 0, "sig": 1}
+
+
+def tv_out():
+    # v57: Zusammenfassung der Trend-Varianten – Index (S&P 500, All-World) und über alle Einzelaktien (Median gegen Halten), dazu ohne die Top 10 %
+    o = {"idx": TVI, "names": TV_NAMES}
+    try:
+        def agg(L):
+            A = {}
+            for sym, TR in L:
+                H = TR["res"].get("h") or {}
+                for k, v in TR["res"].items():
+                    if k == "h": continue
+                    a = A.setdefault(k, {"d_all": [], "d_h1": [], "d_h2": [], "dd": [], "py": [], "win": []})
+                    for per in ("all", "h1", "h2"):
+                        if v[per] and H.get(per): a["d_" + per].append(v[per][0] - H[per][0])
+                    if v["all"] and H.get("all"): a["dd"].append(v["all"][1] - H["all"][1]); a["win"].append(1 if v["all"][0] > H["all"][0] else 0)
+                    a["py"].append(v["py"])
+            md = lambda x: round(float(np.median(x)), 2) if x else None
+            return {k: {"all": md(a["d_all"]), "h1": md(a["d_h1"]), "h2": md(a["d_h2"]), "dd": md(a["dd"]), "py": md(a["py"]), "win": round(100 * sum(a["win"]) / len(a["win"])) if a["win"] else None, "n": len(a["win"])} for k, a in A.items()}
+        o["stk"] = agg(TVS)
+        R = sorted(TVS, key=lambda x: ((x[1]["res"].get("h") or {}).get("all") or [0])[0]); o["stk_x10"] = agg(R[:int(round(len(R) * 0.9))]); o["n"] = len(TVS)
+    except Exception as e:
+        log(f"Trend-Varianten Zusammenfassung: {e}")
+    return o
+
+
+def zt_surv():
+    # v56: Überlebenden-Test – Zonen-Test noch einmal ohne die 10 % bzw. 25 % Aktien mit der besten Gesamtrendite.
+    #      Bricht das Ergebnis dann stark ein, haben vor allem die heutigen Gewinner es geschönt.
+    out = {}
+    try:
+        R = sorted(ZREC, key=lambda x: x[0])
+        for lab, frac in (("x10", 0.10), ("x25", 0.25)):
+            keep = R[:max(1, int(round(len(R) * (1 - frac))))]; A = {}
+            for _, Z in keep:
+                for k, L in Z.items():
+                    a = A.setdefault(k, {"x1": [], "x3": []})
+                    for e in L:
+                        if e[1] is not None: a["x1"].append(e[2])
+                        if e[3] is not None: a["x3"].append(e[4])
+            out[lab] = {k: {"n1": len(v["x1"]), "n3": len(v["x3"]), "x1": round(float(np.mean(v["x1"])), 1) if v["x1"] else None, "x3": round(float(np.mean(v["x3"])), 1) if v["x3"] else None,
+                            "m1": round(float(np.median(v["x1"])), 1) if v["x1"] else None, "m3": round(float(np.median(v["x3"])), 1) if v["x3"] else None,
+                            "w1": round(sum(1 for x in v["x1"] if (x > 0) == (k[1] == "b")) / len(v["x1"]) * 100) if v["x1"] else None,
+                            "w3": round(sum(1 for x in v["x3"] if (x > 0) == (k[1] == "b")) / len(v["x3"]) * 100) if v["x3"] else None} for k, v in A.items()}
+        out["n"] = len(R)
+    except Exception as e:
+        log(f"Überlebenden-Test: {e}")
+    return out
 
 
 def notify_cfg():
@@ -2175,6 +2310,9 @@ ZNEW = []
 BARO_G = {}
 DEPS = set()   # v42: Kürzel aus dem Depot (Depot-Werte + Wunschliste); genauer über die Prüfsummen der App in notify.json
 ZBT = {}   # v23: Rückblick alte gegen neue Kauf-Regel über alle Aktien
+TVI = {}   # v57: Trend-Varianten Index (spx, aw)
+TVS = []   # v57: Trend-Varianten je Einzelaktie
+ZREC = []  # v56: je Aktie (Jahresrendite gesamt, Signale je Variante) – für den Überlebenden-Test
 ZT = {}    # v53: Zonen-Test – alle Eintritte je Methode (n = neu mit Wachstum, o = alt nur KGV) und Seite (b/s): Rendite, gegen All-World
 
 
@@ -2455,6 +2593,17 @@ def main():
     LTS = {k: round((0.4 * A[k] + 0.25 * Bx[k] + 0.15 * D10[k] + 0.2 * Cm[k]) * 100) for k in cand}
     # einzelne Werte: Kurse für die Detailansicht + Kennzahlen + alte Regeln (Archiv) gegen die Messlatte
     bt, bc = calD, P["ALLW"]; BRF = rfd
+    try:   # v57: Gegenprobe der Trend-Varianten am All-World (gleiche Regeln wie beim S&P 500)
+        aw = np.asarray(bc, float); okw = np.isfinite(aw) & (aw > 0); dW = np.asarray(calD)[okw]; cW = aw[okw]
+        if len(cW) > 600:
+            hb = BARO_G.get("hist") or []; hx = np.array([h[0] + 31 for h in hb]) if hb else np.array([]); hv = np.array([h[1] for h in hb]) if hb else np.array([])
+            te = np.array([(hv[np.searchsorted(hx, d, side="right") - 1] >= 60) if len(hx) and np.searchsorted(hx, d, side="right") > 0 else False for d in dW])
+            rfW = np.interp(dW, calD, rfd) / 100 / 252
+            mi = [j for j in range(1, len(dW)) if dt.date.fromordinal(719163 + int(dW[j])).month != dt.date.fromordinal(719163 + int(dW[j - 1])).month]
+            TVI["aw"] = tv_report(cW, dW, rfW, te, "epbtd", mi); TVI["aw"]["src"] = "All-World (Messlatte der App)"
+        if BARO_G.get("tt"): TVI["spx"] = BARO_G["tt"]
+    except Exception as e:
+        log(f"Trend-Varianten All-World: {e}")
     for sym, s in S.items():
         if sym == "ALLW": continue
         m = meta[sym]; t = np.array([int(i.timestamp() // 86400) for i in s.index]); c = s.values.astype(float); nn = len(c)
@@ -2551,7 +2700,7 @@ def main():
                 zl0 = es * v["lo0"] * v["conv"]; zh0 = es * v["hi0"] * v["conv"]
                 if kuv: zl0, zh0 = zl, zh
                 bv = lambda d: (lambda x: x if x == x and x > 0 else None)(float(np.interp(d, bt, bc))) if len(bt) and d >= bt[0] else None
-                zt = {}; s200 = pd.Series(c).rolling(200).mean().values
+                zt = {}; zfull = {}; s200 = pd.Series(c).rolling(200).mean().values
                 def evs(ZZ, buy, var):
                     # var e = Eintritt in die Zone, x = Zone wieder verlassen (Kauf: nach oben, Verkauf: nach unten), t = danach Trendwechsel an der 200-Tage-Linie (binnen 1 Jahr)
                     out = []; was = False; last_in = -999; last_ev = -999; armed = -999
@@ -2581,12 +2730,23 @@ def main():
                                         b1 = bv(t[j + h]); r = (c[j + h] / c[j] - 1) * 100; x = r - ((b1 / b0 - 1) * 100 if b1 else 0); row += [round(r, 1), round(x, 1)]
                                     else: row += [None, None]
                                 L.append(row)
-                            key = mk + kind + ("" if var == "e" else var); zt[key] = L[-12:]
+                            key = mk + kind + ("" if var == "e" else var); zt[key] = L[-12:]; zfull[key] = L
                             A = ZT.setdefault(key, {"x1": [], "x3": [], "r1": [], "r3": [], "syms": 0}); A["syms"] += 1 if L else 0
                             for e in L:
                                 if e[1] is not None: A["r1"].append(e[1]); A["x1"].append(e[2])
                                 if e[3] is not None: A["r3"].append(e[3]); A["x3"].append(e[4])
                 fs["zt"] = zt
+                try:
+                    yrs = max(1.0, (t[-1] - t[0]) / 365.25); ZREC.append(((c[-1] / c[0]) ** (1 / yrs) - 1 if c[0] > 0 else 0, zfull))
+                except Exception:
+                    pass
+                try:   # v57: Trend-Varianten auf diese Aktie – „teuer“ = Kurs in ihrer (damaligen) Verkaufszone
+                    if len(c) > 900:
+                        rfS = np.interp(t, calD, rfd) / 100 / 252; teS = np.array([bool(zh[j] > 0 and c[j] >= zh[j]) for j in range(len(c))])
+                        TR = tv_report(c, t, rfS, teS, "epbt"); TVS.append((sym, TR))
+                        fs["tv"] = {k: [v["all"][0] if v["all"] else None, v["h2"][0] if v["h2"] else None, v["all"][1] if v["all"] else None, v["py"]] for k, v in TR["res"].items()}
+                except Exception as e:
+                    log(f"Trend-Varianten {sym}: {e}")
             except Exception as e:
                 log(f"Zonen-Test {sym}: {e}")
             fs["evn"] = sorted([e for e in ev if e[1] == "n"])[-4:]; fs["evb"] = sorted([e for e in ev if e[1] == "b"])[-4:]
@@ -2676,7 +2836,7 @@ def main():
     names = {k: meta[k]["n"] for k in meta}
     payload = {"v": APP_VERSION, "updated": now.isoformat(timespec="seconds"), "rows": rows, "strats": STRATS, "pstrats": PSTRATS, "prules": PRULES, "names": names,
                "rf": rf, "rfsrc": rf_src, "infl": infl, "inflsrc": infl_src, "bmsrc": " → ".join(src), "repo": os.environ.get("GITHUB_REPOSITORY", ""),
-               "zt": {k: {"syms": v["syms"], "n1": len(v["x1"]), "n3": len(v["x3"]), "r1": round(float(np.mean(v["r1"])), 1) if v["r1"] else None, "r3": round(float(np.mean(v["r3"])), 1) if v["r3"] else None,
+               "tv": tv_out(), "zts": zt_surv(), "zt": {k: {"syms": v["syms"], "n1": len(v["x1"]), "n3": len(v["x3"]), "r1": round(float(np.mean(v["r1"])), 1) if v["r1"] else None, "r3": round(float(np.mean(v["r3"])), 1) if v["r3"] else None,
                           "x1": round(float(np.mean(v["x1"])), 1) if v["x1"] else None, "x3": round(float(np.mean(v["x3"])), 1) if v["x3"] else None,
                           "m1": round(float(np.median(v["x1"])), 1) if v["x1"] else None, "m3": round(float(np.median(v["x3"])), 1) if v["x3"] else None,
                           "w1": round(sum(1 for x in v["x1"] if (x > 0) == (k[1] == "b")) / len(v["x1"]) * 100) if v["x1"] else None,
@@ -3412,7 +3572,7 @@ html.shotwide *{overflow-x:visible!important}html.shotwide .wrap{max-width:none!
 .mct{display:flex;justify-content:space-between;gap:8px;align-items:stretch}.mct>div{display:flex;flex-direction:column;gap:2px;min-width:0}.msw{position:relative;width:50%;max-width:220px;flex:none;align-self:stretch;display:flex;flex-direction:column;justify-content:center;padding:12px 0 13px;cursor:crosshair}.msp{width:100%;height:52px}.msl,.msh{position:absolute;left:0;right:0;display:flex;justify-content:space-between;font-size:9.5px;color:var(--mut);font-weight:600}.msl{bottom:0}.msh{top:0}.msl i,.msh i{font-style:normal}.mst{position:absolute;top:-2px;right:0;font-size:10.5px;font-weight:700;background:var(--card2);border:1px solid var(--line);border-radius:6px;padding:1px 6px;opacity:0;pointer-events:none;transition:opacity .12s}.mcard b{font-size:17px}.mcard span{font-size:12.5px;font-weight:700}.mcard .mtag{align-self:flex-start;margin-top:5px;font-size:10.5px;font-weight:800;padding:2px 8px;border-radius:999px;background:var(--line)}.mcard .mtag.up{background:color-mix(in srgb,var(--up) 18%,transparent);color:var(--up)}.mcard .mtag.dn{background:color-mix(in srgb,var(--dn) 18%,transparent);color:var(--dn)}
 @media (min-width:1000px){.mcards{grid-template-columns:repeat(3,1fr)}}
 </style><meta name="theme-color" content="#0b0c0f">
-<link rel="manifest" href="/manifest.webmanifest"><link rel="icon" type="image/png" sizes="192x192" href="icon-192.png"><link rel="apple-touch-icon" href="icon-192.png">
+<link rel="manifest" href="/manifest.webmanifest"><link rel="icon" type="image/png" sizes="192x192" href="/finanzen-icon-192.png"><link rel="apple-touch-icon" href="/finanzen-icon-192.png">
 <style>
 :root,html[data-theme=light]{--bg:#f6f7f9;--card:#fff;--card2:#f0f2f5;--line:rgba(16,24,40,.07);--line2:rgba(16,24,40,.13);--txt:#0d1117;--mut:#6b7280;--up:#0e9f6e;--dn:#e5484d;--acc:#0f9d8a;--acc2:#e6f6f3;--shadow:0 1px 2px rgba(16,24,40,.04),0 6px 20px rgba(16,24,40,.05);--chart:#fff}
 html[data-theme=dark]{--bg:#0b0c0f;--card:#15171c;--card2:#1d2027;--line:rgba(255,255,255,.07);--line2:rgba(255,255,255,.13);--txt:#f3f4f6;--mut:#8b919c;--up:#2fd39a;--dn:#ff6369;--acc:#60a5fa;--acc2:rgba(96,165,250,.14);--shadow:0 8px 24px rgba(0,0,0,.35);--chart:#15171c}
@@ -3454,7 +3614,7 @@ h2{font-size:18px;font-weight:800;margin:24px 2px 10px;letter-spacing:-.015em}
 .row .rt{text-align:right}.row .rt b{display:block;font-variant-numeric:tabular-nums}.row .rt small{font-size:12.5px;font-weight:650}
 .star{border:0;background:none;font-size:18px;color:var(--line2);cursor:pointer;padding:0}.star.on{color:#f5b301}
 .back{border:0;background:none;color:var(--acc);font-weight:700;font-size:15px;padding:8px 0;cursor:pointer}
-.ov{position:fixed;inset:0;z-index:20;background:var(--bg);overflow-y:auto;display:none}.ov.open{display:block}nav#nav{z-index:30}.ov.open{padding-bottom:calc(72px + env(safe-area-inset-bottom))}/* v52: Menüleiste unten bleibt auch in der Einzelansicht sichtbar */
+.ov{position:fixed;inset:0;z-index:20;background:var(--bg);overflow-y:auto;display:none}.ov.open{display:block}nav#nav button{min-height:54px}/* v56: Menüleiste so hoch wie in Finanzen und Krypto */nav#nav{z-index:30}.ov.open{padding-bottom:calc(72px + env(safe-area-inset-bottom))}/* v52: Menüleiste unten bleibt auch in der Einzelansicht sichtbar */
 html:has(#ov.open),html:has(#ov.open) body{overflow:hidden!important}   /* v29: nur eine Scrollleiste, solange eine Aktie offen ist */
 .otop{position:sticky;top:0;z-index:6;background:color-mix(in srgb,var(--bg) 92%,transparent);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);padding:10px 16px;display:flex;gap:10px;align-items:center}
 .otop{padding-right:40px!important}.otop .t{flex:1;min-width:0}.otop .t b{display:block;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.otop .t small{color:var(--mut);font-size:12px}
@@ -3551,6 +3711,7 @@ const PS = D.pstrats, PORDER = Object.keys(PS).filter(k => k !== 'allw' && k !==
 let tab = (s => s === 'mkt' || s === 'fav' ? 'home' : s)(store('tab') || 'home'), per = store('per2') || '5', real = store('real') === '1', tileSel = null, query = '', favs = new Set(JSON.parse(store('favs') || '[]'));
 let STR = null, BM = null, charts = [];
 document.documentElement.dataset.theme = 'dark';
+document.querySelectorAll('.hver, header .ver').forEach(e => { const n = e.firstChild; if (n && n.nodeType === 3) n.nodeValue = n.nodeValue.replace(/\s*\([^)]*\)/, ''); });   // v56: Kopfzeile wie Finanzen – nur Version und Stand
 $('upd').textContent = 'Stand ' + new Date(D.updated).toLocaleString('de-DE', {day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'}) + ' Uhr';
 // ---------- Inflation: Werte in Kaufkraft vom Startdatum
 const CPI = D.infl || [];
@@ -3656,6 +3817,20 @@ async function homeChart(){ await strLoad(); const R = rowsA(); if (!R.length) r
   if (!hidden.has('allw')) ser.push({col: GREY, nm: 'All-World', d: curveA('allw'), w: 1.5});
   const A = curveA('allw'); if (!hidden.has('infl') && A.length) { const d0 = A[0][0]; ser.push({col: getComputedStyle(document.documentElement).getPropertyValue('--dn').trim(), nm: 'Inflation', d: A.map(([d]) => [d, 10000 * cpiAt(d0) / cpiAt(d)]), w: 1.3, dash: 1}); }
   if (ser.length) lineChart($('hc'), ser, {strip: $('hcs')}); }
+// v57: Trend-Varianten – ETF (S&P 500 lang, All-World Gegenprobe) und Einzelaktien (Median gegen Halten), in zwei Hälften geprüft
+const tvY = d => new Date(d * 864e5).getFullYear();
+function tvTable(T, keys){ const N = (D.tv || {}).names || {}, H = T.res.h || {}, f = x => x == null ? '–' : x.toLocaleString('de-DE', {minimumFractionDigits: 1, maximumFractionDigits: 1});
+  const cl = (v, h) => v == null || h == null ? '' : v > h + 0.05 ? 'up' : v < h - 0.05 ? 'dn' : '';
+  return `<div class="tw"><table class="tbl" style="font-size:12.5px"><tr><th>Variante</th><th class="v">${tvY(T.from)}–${tvY(T.mid)}</th><th class="v">${tvY(T.mid)}–${tvY(T.to)}</th><th class="v">gr. Rückgang</th><th class="v">Wechsel/J.</th></tr>
+    ${keys.filter(k => T.res[k]).map(k => { const v = T.res[k]; return `<tr${k === 'h' ? ' style="font-weight:700"' : ''}><td>${esc(N[k] || k)}</td><td class="v ${k === 'h' ? '' : cl(v.h1 && v.h1[0], H.h1 && H.h1[0])}">${f(v.h1 && v.h1[0])} %</td><td class="v ${k === 'h' ? '' : cl(v.h2 && v.h2[0], H.h2 && H.h2[0])}">${f(v.h2 && v.h2[0])} %</td><td class="v">${f(v.all && v.all[1])} %</td><td class="v">${k === 'h' ? '–' : f(v.py)}</td></tr>`; }).join('')}</table></div>`; }
+function tvHtml(){ const V = D.tv || {}, I = V.idx || {}, S = V.stk || {}, X = V.stk_x10 || {}, N = V.names || {}; if (!I.spx && !I.aw && !Object.keys(S).length) return '';
+  const K = ['h', 'e', 'p', 'b', 't', 'd'], f = x => x == null ? '–' : (x > 0 ? '+' : '') + x.toLocaleString('de-DE', {minimumFractionDigits: 1, maximumFractionDigits: 1});
+  return `<h2>Trend-Varianten · ETF</h2><div class="card"><p class="note" style="margin-top:0">Vorher festgelegte Regeln, nichts nachträglich eingestellt. Rendite pro Jahr in zwei Hälften – zählt nur, was auch in der zweiten Hälfte vor „Halten“ liegt. „Teuer“ = Crash-Barometer ab 60. Kosten 0,1 % je Wechsel, ohne Steuern und Dividenden, Bargeld mit Zins.</p>
+    ${I.spx ? `<b>S&P 500</b> <small class="mut">(${tvY(I.spx.from)}–${tvY(I.spx.to)})</small>${tvTable(I.spx, K)}` : ''}${I.aw ? `<b style="display:block;margin-top:10px">Gegenprobe All-World</b> <small class="mut">(${tvY(I.aw.from)}–${tvY(I.aw.to)})</small>${tvTable(I.aw, K)}` : ''}</div>
+    ${Object.keys(S).length ? `<h2>Trend-Varianten · Einzelaktien</h2><div class="card"><p class="note" style="margin-top:0">Dieselben Regeln auf jede der ${V.n} Aktien, jeweils mit ihrer eigenen 200-Tage-Linie; „teuer“ = die Aktie stand in ihrer Verkaufszone. Werte = Median gegen einfaches Halten derselben Aktie, in Prozentpunkten pro Jahr.</p>
+      <div class="tw"><table class="tbl" style="font-size:12.5px"><tr><th>Variante</th><th class="v">1. Hälfte</th><th class="v">2. Hälfte</th><th class="v">besser als Halten</th><th class="v">Rückgang</th><th class="v">ohne Top 10 %</th></tr>
+      ${['e', 'p', 'b', 't'].filter(k => S[k]).map(k => { const a = S[k], x = X[k] || {}; return `<tr><td>${esc(N[k] || k)}</td><td class="v ${a.h1 > 0 ? 'up' : 'dn'}">${f(a.h1)}</td><td class="v ${a.h2 > 0 ? 'up' : 'dn'}">${f(a.h2)}</td><td class="v">${a.win ?? '–'} %</td><td class="v">${f(a.dd)}</td><td class="v">${f(x.h2)}</td></tr>`; }).join('')}</table></div>
+      <p class="note">„Rückgang“ = Unterschied beim größten Rückgang (minus = kleiner als beim Halten). „ohne Top 10 %“ = 2. Hälfte ohne die 10 % Aktien mit der besten Rendite (Überlebenden-Test). Die Liste enthält nur heutige Firmen.</p></div>` : ''}`; }
 function stratListHtml(){ if (!STR) { strLoad().then(() => { if (tab === 'strat') render(); }); return '<div class="card note">lädt …</div>'; }
   const R = rowsA(), A = rowsA(true), B = curveA('allw'), bret = B.length ? (B[B.length - 1][1] / 10000 - 1) * 100 : null; if (!R.length) return '<div class="card">Noch keine Daten.</div>';
   const top = R.slice(0, 5), rest = R.slice(5), best = R[0];
@@ -3672,6 +3847,7 @@ function stratListHtml(){ if (!STR) { strLoad().then(() => { if (tab === 'strat'
       ${rest.length ? `<button class="more" data-more="1">${moreOpen ? '▴ weniger' : `▾ weitere Strategien (${rest.length})`}</button>${moreOpen ? rest.map((r, i) => stRow(r, i + 5, SCOL[(i + 5) % SCOL.length])).join('') : ''}` : ''}
       <p class="note">Reihenfolge fest nach Langfrist-Wertung: wie oft die Strategie in jedem 5-Jahres-Abschnitt vor dem All-World-ETF lag, Vorsprung pro Jahr, Ergebnis über 10 Jahre und größter Rückgang. Das Datum oben ändert nur die Zahlen. Alles nach Steuern. Antippen = Regeln, Trades und Bilanz.</p></div>
     ${bret != null ? `<div class="card"><div class="ctl"><b>All-World halten <span class="tag l">Messlatte</span></b><span class="big" style="font-size:22px">${pp(bret)}</span></div></div>` : ''}
+    ${tvHtml()}
     <details class="card"><summary>Rangliste: alle Strategien im Detail (${R.length})</summary>${R.map((r, i) => card(r, i, i === 0 ? '<span class="tag">Langfristig vorn</span>' : '')).join('')}</details>
     ${A.length ? `<details class="card"><summary>Archiv: Einzelaktien-Strategien (geschönt, ${A.length})</summary><p class="note">Diese Strategien wählen aus den heute größten Firmen. Firmen, die früher groß waren und abgestürzt sind, fehlen – dadurch sehen sie besser aus, als sie damals gewesen wären. Ein ehrlicher Test mit den damaligen Index-Mitgliedern folgt.</p>${A.map(r => card(r, null, '<span class="tag l">geschönt</span>')).join('')}</details>` : ''}` + ltHtml(); }
 // ---------- Charts
@@ -3869,6 +4045,14 @@ function rep3(){ const A = D.rows.filter(r => r.art === 'A'), W = A.filter(r => 
     + 'Varianten: Eintritt = am Tag, an dem der Kurs in die Zone läuft · Verlassen = wenn er sie wieder verlässt (Kauf nach oben, Verkauf nach unten) · Trend = erst wenn er danach (binnen 1 Jahr) die 200-Tage-Linie kreuzt (Kauf nach oben, Verkauf nach unten).\n'
     + [['nb', 'NEU Kauf · Eintritt'], ['nbx', 'NEU Kauf · Verlassen'], ['nbt', 'NEU Kauf · Trend'], ['ob', 'ALT Kauf · Eintritt'], ['obx', 'ALT Kauf · Verlassen'], ['obt', 'ALT Kauf · Trend'],
        ['ns', 'NEU Verkauf · Eintritt'], ['nsx', 'NEU Verkauf · Verlassen'], ['nst', 'NEU Verkauf · Trend'], ['os', 'ALT Verkauf · Eintritt'], ['osx', 'ALT Verkauf · Verlassen'], ['ost', 'ALT Verkauf · Trend']].map(([k, l]) => zl(k, l)).join('\n') + '\n';
+  // v56: Überlebenden-Test
+  const ZS = D.zts || {}; if (ZS.x10) { const sl = (k, l) => { const a = Z[k] || {}, b = (ZS.x10 || {})[k] || {}, c = (ZS.x25 || {})[k] || {}; return `${l}: 3 J. gegen All-World Median alle ${f1(a.m3)} · ohne Top 10 % ${f1(b.m3)} · ohne Top 25 % ${f1(c.m3)} %-Pkt. | Ø alle ${f1(a.x3)} · ${f1(b.x3)} · ${f1(c.x3)} | Treffer ${a.w3 ?? '–'} · ${b.w3 ?? '–'} · ${c.w3 ?? '–'} %`; };
+    o += `\n== ÜBERLEBENDEN-TEST ==\nDer Zonen-Test noch einmal ohne die Aktien mit der besten Gesamtrendite (${ZS.n} Aktien). Fällt das Ergebnis dann deutlich, waren es vor allem die heutigen Gewinner.\n`
+      + [['nb', 'NEU Kauf · Eintritt'], ['nbx', 'NEU Kauf · Verlassen'], ['nbt', 'NEU Kauf · Trend'], ['ns', 'NEU Verkauf · Eintritt'], ['nsx', 'NEU Verkauf · Verlassen'], ['nst', 'NEU Verkauf · Trend']].map(([k, l]) => sl(k, l)).join('\n') + '\n'; }
+  { const V = D.tv || {}, I = V.idx || {}, N = V.names || {}, S = V.stk || {}, X = V.stk_x10 || {};
+    const tl = (T, l) => T ? `${l} ${tvY(T.from)}–${tvY(T.to)} (Teilung ${tvY(T.mid)}): ` + Object.entries(T.res).map(([k, v]) => `${N[k] || k}: ${f1(v.h1 && v.h1[0])} | ${f1(v.h2 && v.h2[0])} % p.a., Rückgang ${f1(v.all && v.all[1])} %, ${k === 'h' ? '' : f1(v.py) + ' Wechsel/J.'}`).join(' · ') : `${l}: –`;
+    o += `\n== TREND-VARIANTEN (v57) ==\nETF: ${tl(I.spx, 'S&P 500')}\n${tl(I.aw, 'All-World')}\nEinzelaktien (${V.n || 0}), Median gegen Halten in %-Pkt. p.a. (1. | 2. Hälfte, besser als Halten, Rückgang-Unterschied, ohne Top 10 % 2. Hälfte): `
+      + ['e', 'p', 'b', 't'].filter(k => S[k]).map(k => `${N[k]}: ${f1(S[k].h1)} | ${f1(S[k].h2)}, ${S[k].win} %, ${f1(S[k].dd)}, ${f1((X[k] || {}).h2)}`).join(' · ') + '\n'; }
   o += '\nJe Aktie, neue Zone (Kauf Eintritt | Kauf Verlassen | Kauf Trend | Verkauf Eintritt | Verkauf Verlassen | Verkauf Trend): Signale, Ø gegen All-World nach 1 J. / 3 J. in %-Pkt.\n';
   const agg = L => { const a = (L || []).filter(e => e[2] != null), b = (L || []).filter(e => e[4] != null), m = (x, i) => x.length ? f1(x.reduce((s, e) => s + e[i], 0) / x.length) : '–'; return `${(L || []).length}× ${m(a, 2)}/${m(b, 4)}`; };
   A.filter(r => r.f && r.f.zt).forEach(r => { const z = r.f.zt; o += `${r.n} | ${r.sym} | ${agg(z.nb)} | ${agg(z.nbx)} | ${agg(z.nbt)} | ${agg(z.ns)} | ${agg(z.nsx)} | ${agg(z.nst)}\n`; });
@@ -3949,6 +4133,9 @@ function fundHtml(r){ const f = r.f; if (!f) return `<div class="card note">Für
     <p class="note"${f.kuv ? ' style="display:none"' : ''}>Kaufzone = Kurs, bei dem das KGV (Kurs ÷ Gewinn der letzten 12 Monate) so niedrig ist wie in den günstigsten 20 % der letzten 10 Jahre${f.pelo ? ' (KGV ' + f.pelo.toLocaleString('de-DE') + ')' : ''}; teuer = teuerste 20 %${f.pehi ? ' (KGV ' + f.pehi.toLocaleString('de-DE') + ')' : ''}. Die Zone wandert mit dem Gewinn: Sinkt der Gewinn, rutscht sie nach unten.</p>
     ${lim3Html(r)}
     ${ztHtml(r)}
+    ${(() => { const T = (r.f || {}).tv; if (!T || !T.h) return ''; const N = (D.tv || {}).names || {}, ks = ['e', 'p', 'b', 't'].filter(k => T[k] && T[k][1] != null); if (!ks.length) return '';
+      const b = ks.reduce((a, k) => T[k][1] > T[a][1] ? k : a, ks[0]), d = T[b][1] - (T.h[1] ?? 0), f = x => x == null ? '–' : x.toLocaleString('de-DE', {maximumFractionDigits: 1});
+      return `<p class="note">Trend-Varianten bei dieser Aktie (jüngere Hälfte): beste ist „${esc(N[b] || b)}“ mit ${f(T[b][1])} % pro Jahr gegen Halten ${f(T.h[1])} % – ${d > 0 ? 'Vorsprung ' + f(d) : 'Rückstand ' + f(-d)} Prozentpunkte. Rückgang ${f(T[b][2])} % statt ${f(T.h[2])} %.</p>`; })()}
     ${f.ev ? `<div class="tw"><table><tr><th>Eintritt in …</th><th class="v">Anzahl</th><th class="v">Ø nach 1 J.</th><th class="v">davon im Plus</th><th class="v">Ø nach 3 J.</th></tr>${[['b', 'Kaufzone'], ['s', 'Verkaufszone']].map(([k, l]) => { const x = f.ev[k] || {}; return `<tr><td>${l}</td><td class="v">${x.n ?? 0}</td><td class="v ${cls(x.r1)}">${x.r1 == null ? '–' : pc1(x.r1)}</td><td class="v">${x.h1 == null ? '–' : x.h1 + ' %'}</td><td class="v ${cls(x.r3)}">${x.r3 == null ? '–' : pc1(x.r3)}</td></tr>`; }).join('')}</table></div><p class="note">Im Chart markiert (▲ Kaufzone, ▼ Verkaufszone) mit dem Kursergebnis ein Jahr später. Die ersten Monate einer Zone beruhen auf wenigen Vergleichswerten.</p>` : ''}</div>
     ${hurdHtml(f, r)}
     <h2>Qualitäts-Check</h2><div class="card"><div class="ql"><span>Gewinn der letzten 12 Monate positiv</span>${ok(f.ni == null ? null : f.ni > 0)}</div>
