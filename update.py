@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 54 – 17.12.2026 02:07
-APP_VERSION = "54 (17.12.2026 02:07)"
+# Aktien-Dashboard – Version 55 – 17.12.2026 02:48
+APP_VERSION = "55 (17.12.2026 02:48)"
 import os, sys, json, time, math, re, datetime as dt
 import numpy as np
 import pandas as pd
@@ -4309,7 +4309,7 @@ function alertBox(m){ const x = document.createElement('div'); x.className = 'to
 // v42: Kürzel für „Depotwert oder Favorit in der Kaufzone“ – gehen nur als Prüfsumme ins Repo (ohne Stückzahl und Beträge)
 window.OPS_DEP = () => { try { return D.rows.filter(r => favs.has(r.id) || POSA[r.sym] || POSA[r.id]).map(r => r.sym).filter(Boolean); } catch (e) { return []; } };
 window.OPS_HOLD = () => { try { return D.rows.filter(r => { try { return (POSA[r.id] || []).length && posCalc(r).S.n > 1e-9; } catch (e) { return false; } }).map(r => r.sym).filter(Boolean); } catch (e) { return []; } };   // v49: nur, was du gerade besitzt
-const KEYS = ['ak_pos', 'ak_imp', 'ak_tx', 'ak_favs', 'pos', 'ksig', 'kimp'];
+const KEYS = ['ak_pos', 'ak_imp', 'ak_tx', 'ak_inc', 'ak_favs', 'pos', 'ksig', 'kimp'];
 function backupSave(){ const o = {app: 'Aktien Score', v: D.v, at: new Date().toISOString(), data: {}}; KEYS.forEach(k => { const v = localStorage.getItem(k); if (v != null) o.data[k] = v; });
   const b = new Blob([JSON.stringify(o, null, 1)], {type: 'application/json'}), a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = `depot-sicherung-${new Date().toISOString().slice(0, 10)}.json`; document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000); alertBox('Sicherung gespeichert'); }
 function backupLoad(file){ const fr = new FileReader(); fr.onload = () => { try { const o = JSON.parse(fr.result); if (!o.data) throw 0; Object.entries(o.data).forEach(([k, v]) => { if (KEYS.includes(k)) localStorage.setItem(k, v); });
@@ -4335,14 +4335,19 @@ function scalableRows(txt){ const R = parseCSV(txt); if (R.length < 2) return {e
   const c = {date: col('date', 'datum'), time: col('time', 'zeit'), status: col('status'), ref: col('reference', 'referenz', 'id'), desc: col('description', 'beschreibung', 'name'), type: col('type', 'typ', 'art'),
     isin: col('isin'), sh: col('shares', 'stück', 'anzahl', 'quantity', 'menge'), px: col('price', 'kurs', 'preis'), amt: col('amount', 'betrag'), fee: col('fee', 'gebühr'), assetType: col('assettype', 'asset type')};
   if (c.isin < 0 || c.sh < 0 || c.date < 0) return {err: 'Spalten nicht erkannt', cols: H};
-  const out = []; R.slice(1).forEach((r, i) => { const ty = String(r[c.type] ?? '').toLowerCase(), st = c.status >= 0 ? String(r[c.status] ?? '').toLowerCase() : 'executed';
-    if (st && !/execut|ausgef|settled|abgerechnet|done/.test(st)) return; const buy = /buy|kauf|savings|sparplan/.test(ty) && !/verkauf|sell/.test(ty), sell = /sell|verkauf/.test(ty); if (!buy && !sell) return;
+  const out = [], INC = []; c.tax = col('tax', 'steuer'); R.slice(1).forEach((r, i) => { const ty = String(r[c.type] ?? '').toLowerCase(), st = c.status >= 0 ? String(r[c.status] ?? '').toLowerCase() : 'executed';
+    if (st && !/execut|ausgef|settled|abgerechnet|done/.test(st)) return;
+    // v55: Dividenden, Ausschüttungen und Zinsen merken – für den Freibetrag im Reiter „Steuern“ (Finanzen)
+    if (/divid|distribution|aussch|interest|zins/.test(ty) && !/buy|sell|kauf/.test(ty)) { let d = String(r[c.date] || '').trim(); const m = d.match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})$/); if (m) d = `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`; d = d.slice(0, 10);
+      const a = c.amt >= 0 ? numDE(r[c.amt]) : NaN, tx = c.tax >= 0 ? Math.abs(numDE(r[c.tax]) || 0) : 0; if (isFinite(a) && a !== 0 && /^\d{4}-\d{2}-\d{2}$/.test(d)) INC.push([(c.ref >= 0 && r[c.ref]) ? String(r[c.ref]).trim() : `${d}|${ty}|${a}|${i}`, d, /interest|zins/.test(ty) ? 'z' : 'd', Math.round((a + (a > 0 ? tx : 0)) * 100) / 100]); return; }
+    const buy = /buy|kauf|savings|sparplan/.test(ty) && !/verkauf|sell/.test(ty), sell = /sell|verkauf/.test(ty); if (!buy && !sell) return;
     const isin = String(r[c.isin] || '').trim().toUpperCase(); if (!/^[A-Z]{2}[A-Z0-9]{9}\d$/.test(isin)) return;
     let n = Math.abs(numDE(r[c.sh])), p = c.px >= 0 ? Math.abs(numDE(r[c.px])) : NaN; const amt = c.amt >= 0 ? Math.abs(numDE(r[c.amt])) : NaN; if (!(p > 0) && amt > 0 && n > 0) p = amt / n; if (!(n > 0 && p > 0)) return;
     let d = String(r[c.date] || '').trim(); const m = d.match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})$/); if (m) d = `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`; d = d.slice(0, 10);
     const ref = (c.ref >= 0 && r[c.ref]) ? String(r[c.ref]).trim() : `${d}|${isin}|${n}|${p}|${i}`;
     out.push({d, isin, n, p, buy, ref, name: c.desc >= 0 ? String(r[c.desc] || '') : '', crypto: c.assetType >= 0 && /crypto|krypto/.test(String(r[c.assetType]).toLowerCase())}); });
-  return {rows: out.sort((a, b) => a.d.localeCompare(b.d)), cols: H}; }
+  if (INC.length) { try { const M = JSON.parse(localStorage.getItem('ak_inc') || '{}') || {}; INC.forEach(([k, d, ty, a]) => { M[k] = [d, ty, a, 'Scalable']; }); localStorage.setItem('ak_inc', JSON.stringify(M)); } catch (e) {} }
+  return {rows: out.sort((a, b) => a.d.localeCompare(b.d)), cols: H, inc: INC.length}; }
 let IMP = null, MISS = [], CIMP = [];
 const KETP = {GB00BLD4ZL17: 'BTC', GB00BLD4ZM24: 'ETH', GB00BLD4ZN31: 'XRP', GB00BNRRB013: 'POL', GB00BNRRF659: 'ADA', GB00BNRRF105: 'ALGO', GB00BNRRFY34: 'SOL', GB00BNRRFW10: 'DOT',
   GB00BLD4ZP54: 'LTC', GB00BMWB4910: 'LINK', GB00BNRRF980: 'ATOM', GB00BMWB4803: 'XTZ', GB00BNRRG624: 'UNI', CH0454664001: 'BTC', CH0454664027: 'ETH', CH1135202088: 'AVAX', CH1360612134: 'INJ', CH1396343266: 'RENDER',
