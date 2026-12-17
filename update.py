@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 52 – 17.12.2026 01:09
-APP_VERSION = "52 (17.12.2026 01:09)"
+# Aktien-Dashboard – Version 53 – 17.12.2026 01:17
+APP_VERSION = "53 (17.12.2026 01:17)"
 import os, sys, json, time, math, re, datetime as dt
 import numpy as np
 import pandas as pd
@@ -2175,6 +2175,7 @@ ZNEW = []
 BARO_G = {}
 DEPS = set()   # v42: Kürzel aus dem Depot (Depot-Werte + Wunschliste); genauer über die Prüfsummen der App in notify.json
 ZBT = {}   # v23: Rückblick alte gegen neue Kauf-Regel über alle Aktien
+ZT = {}    # v53: Zonen-Test – alle Eintritte je Methode (n = neu mit Wachstum, o = alt nur KGV) und Seite (b/s): Rendite, gegen All-World
 
 
 ASAMPLES = ("🟢 Apple (AAPL) ist in die Kaufzone gelaufen: 150,00 € (KGV 22,5) · Qualität ok",
@@ -2544,6 +2545,36 @@ def main():
                 st[kind] = {"n": sum(1 for e in ev if e[1] == kind), "r1": round(float(np.mean(R1)), 1) if R1 else None, "r3": round(float(np.mean(R3)), 1) if R3 else None,
                             "h1": round(sum(1 for x in R1 if x > 0) / len(R1) * 100) if R1 else None, "n1": len(R1)}
             dj["ev"] = sorted(e for e in ev if e[1] != "n"); fs["ev"] = st
+            # v53: Zonen-Test – ohne Blick in die Zukunft: Zone so, wie sie am jeweiligen Tag berechnet war. Ergebnis nach 1 und 3 Jahren
+            #      gegen den All-World im selben Zeitraum. Kauf gilt als Treffer, wenn er den All-World schlägt; Verkauf, wenn die Aktie danach schlechter lief.
+            try:
+                zl0 = es * v["lo0"] * v["conv"]; zh0 = es * v["hi0"] * v["conv"]
+                if kuv: zl0, zh0 = zl, zh
+                bv = lambda d: (lambda x: x if x == x and x > 0 else None)(float(np.interp(d, bt, bc))) if len(bt) and d >= bt[0] else None
+                zt = {}
+                for mk, ZL, ZH in (("n", zl, zh), ("o", zl0, zh0)):
+                    for kind, zz, ins in (("b", ZL, lambda j, Z=ZL: c[j] <= Z[j]), ("s", ZH, lambda j, Z=ZH: c[j] >= Z[j])):
+                        last_in = -999; was = False; L = []
+                        for j in range(1, len(c)):
+                            if not (zz[j] > 0): was = False; continue
+                            now_in = ins(j)
+                            if now_in and not was and j - last_in > 20:
+                                b0 = bv(t[j]); row = [int(t[j])]
+                                for h in (252, 756):
+                                    if j + h < len(c) and b0:
+                                        b1 = bv(t[j + h]); r = (c[j + h] / c[j] - 1) * 100; x = r - ((b1 / b0 - 1) * 100 if b1 else 0); row += [round(r, 1), round(x, 1)]
+                                    else: row += [None, None]
+                                L.append(row)
+                            if now_in: last_in = j
+                            was = now_in
+                        key = mk + kind; zt[key] = L[-12:]
+                        A = ZT.setdefault(key, {"x1": [], "x3": [], "r1": [], "r3": [], "syms": 0}); A["syms"] += 1 if L else 0
+                        for e in L:
+                            if e[1] is not None: A["r1"].append(e[1]); A["x1"].append(e[2])
+                            if e[3] is not None: A["r3"].append(e[3]); A["x3"].append(e[4])
+                fs["zt"] = zt
+            except Exception as e:
+                log(f"Zonen-Test {sym}: {e}")
             fs["evn"] = sorted([e for e in ev if e[1] == "n"])[-4:]; fs["evb"] = sorted([e for e in ev if e[1] == "b"])[-4:]
             qs0 = fs.get("qs"); h_q = bool(eps_up[-1] and (qs0 is None or qs0 >= 70)) if (fs.get("qs") is not None or eps_up[-1]) else False
             fs["hd"] = {"q": h_q, "qs": qs0, "eu": bool(eps_up[-1]), "g": bool(bz[-1] > 0 and c[-1] <= bz[-1]), "s": bool(sma50[-1] == sma50[-1] and c[-1] > sma50[-1]),
@@ -2631,6 +2662,11 @@ def main():
     names = {k: meta[k]["n"] for k in meta}
     payload = {"v": APP_VERSION, "updated": now.isoformat(timespec="seconds"), "rows": rows, "strats": STRATS, "pstrats": PSTRATS, "prules": PRULES, "names": names,
                "rf": rf, "rfsrc": rf_src, "infl": infl, "inflsrc": infl_src, "bmsrc": " → ".join(src), "repo": os.environ.get("GITHUB_REPOSITORY", ""),
+               "zt": {k: {"syms": v["syms"], "n1": len(v["x1"]), "n3": len(v["x3"]), "r1": round(float(np.mean(v["r1"])), 1) if v["r1"] else None, "r3": round(float(np.mean(v["r3"])), 1) if v["r3"] else None,
+                          "x1": round(float(np.mean(v["x1"])), 1) if v["x1"] else None, "x3": round(float(np.mean(v["x3"])), 1) if v["x3"] else None,
+                          "m1": round(float(np.median(v["x1"])), 1) if v["x1"] else None, "m3": round(float(np.median(v["x3"])), 1) if v["x3"] else None,
+                          "w1": round(sum(1 for x in v["x1"] if (x > 0) == (k[1] == "b")) / len(v["x1"]) * 100) if v["x1"] else None,
+                          "w3": round(sum(1 for x in v["x3"] if (x > 0) == (k[1] == "b")) / len(v["x3"]) * 100) if v["x3"] else None} for k, v in ZT.items()},
                "zbt": {k: {"n": len(v["r1"]), "r1": round(float(np.mean(v["r1"])), 1) if v["r1"] else None, "h1": round(sum(1 for x in v["r1"] if x > 0) / len(v["r1"]) * 100) if v["r1"] else None,
                            "r3": round(float(np.mean(v["r3"])), 1) if v["r3"] else None, "n3": len(v["r3"])} for k, v in ZBT.items()},
                "ltrank": [k for k in LTR if k not in ARCH] + [k for k in LTR if k in ARCH], "ltscore": LTS, "arch": sorted(ARCH), "wish": winfo, "log": [x for x in LOG if ": ok (" not in x and "fertig" not in x][:500], "lt": ltsum, "sectn": SECT_N, "nval": len(VS), "secs": round(time.time() - t0), "tax": {"rate": RATE, "free": FREE, "fee": FEE},
@@ -3812,7 +3848,15 @@ function rep3(){ const A = D.rows.filter(r => r.art === 'A'), W = A.filter(r => 
   const GH = ['-- In der Kaufzone (Kurs unter „Kaufzone bis“) --', '-- Dazwischen (und ohne Zone) --', '-- Über der Teuer-Grenze (Kurs über „teuer ab“) --']; let lastG = -1;
   W.sort((a, b) => st(a) - st(b) || (a.f.lo ? a.p / a.f.lo : 9) - (b.f.lo ? b.p / b.f.lo : 9)).forEach(r => { const f = r.f; const g_ = st(r); if (g_ !== lastG) { o += GH[g_] + '\n'; lastG = g_; }
     const m = f.m || {}, h = f.hd, H = m.hist; o += `${r.n} | ${r.sym} | ${SN[r.sec] || '–'} | ${f1(r.p)} | ${f1(f.pe)} | ${f1(fVal(r, 'ps'))} | ${f.pct ?? '–'} | ${f.lo ? f1(f.lo) + (f.prov ? ' (vorläufig)' : '') : f.wild ? '– (Gewinn schwankt zu stark)' : '– (Historie zu kurz)'} | ${f.hi ? f1(f.hi) : '–'} | ${f.lo ? f1((f.lo / r.p - 1) * 100) : '–'} | ${f1(f.lo0)} | ${f1(f.hi0)} | ${f1(f.g3)} | ${f.kuv ? 'KUV' : f.gok ? 'Wachstum' : 'alt'} | ${(f.lb || []).map(x => f1(x[0]) + ' (' + x[1] + '/' + x[2] + ')').join(' · ') || '–'} | ${(f.ls || []).map(x => f1(x[0]) + ' (' + x[1] + '/' + x[2] + ')').join(' · ') || '–'} | ${f.qs ?? '–'} | ${h ? (h.q ? 1 : 0) + (h.g ? 1 : 0) + (h.s ? 1 : 0) + '/3' : '–'} | ${f1(m.gm)} | ${f1(m.om)} | ${f1(m.nm)} | ${f1(m.roe)} | ${f1(m.la)} | ${f1(m.de)} | ${f1(m.ic)} | ${f1(m.fcfm)} | ${f1(m.dy)} | ${H ? H.filter(x => x[2]).length + '/' + H.length + ' (' + H[0][0] + '–' + H[H.length - 1][0] + ')' : '–'} | ${f.src} | ${f.since ? new Date(f.since * 864e5).getFullYear() : '–'}\n`; });
-  o += '\nOhne Kennzahlen: ' + A.filter(r => !r.f).map(r => r.sym).join(', ') + '\n'; return o; }
+  o += '\nOhne Kennzahlen: ' + A.filter(r => !r.f).map(r => r.sym).join(', ') + '\n';
+  // v53: Zonen-Test – wie hätten die Zonen in der Vergangenheit getroffen (alte gegen neue Methode)
+  const Z = D.zt || {}, zl = (k, l) => { const z = Z[k]; return z ? `${l}: ${z.n1} Eintritte bei ${z.syms} Aktien · nach 1 J. Ø ${f1(z.r1)} % (gegen All-World Ø ${f1(z.x1)} / Median ${f1(z.m1)} %-Pkt., Treffer ${z.w1 ?? '–'} %) · nach 3 J. Ø ${f1(z.r3)} % (gegen All-World Ø ${f1(z.x3)} / Median ${f1(z.m3)} %-Pkt., Treffer ${z.w3 ?? '–'} %, n=${z.n3})` : `${l}: –`; };
+  o += `\n== ZONEN-TEST (Rückblick, ohne Blick in die Zukunft) ==\nZone so, wie sie am jeweiligen Tag berechnet war. Treffer Kauf = besser als All-World im selben Zeitraum; Treffer Verkauf = danach schlechter als All-World. Neuer Eintritt frühestens 20 Börsentage nach dem letzten Tag in der Zone. Aktienliste von heute (Überlebende) – geschönt nach oben.\n`
+    + [zl('nb', 'NEU Kaufzone'), zl('ob', 'ALT Kaufzone'), zl('ns', 'NEU Verkaufszone'), zl('os', 'ALT Verkaufszone')].join('\n') + '\n';
+  o += '\nJe Aktie (Kauf neu | Kauf alt | Verkauf neu | Verkauf alt): Eintritte, Ø gegen All-World nach 1 J. / 3 J. in %-Pkt.\n';
+  const agg = L => { const a = (L || []).filter(e => e[2] != null), b = (L || []).filter(e => e[4] != null), m = (x, i) => x.length ? f1(x.reduce((s, e) => s + e[i], 0) / x.length) : '–'; return `${(L || []).length}× ${m(a, 2)}/${m(b, 4)}`; };
+  A.filter(r => r.f && r.f.zt).forEach(r => { const z = r.f.zt; o += `${r.n} | ${r.sym} | ${agg(z.nb)} | ${agg(z.ob)} | ${agg(z.ns)} | ${agg(z.os)}\n`; });
+  return o; }
 function rep4(){ let o = `\n== DATEN & FEHLER ==\nWerte geladen: ${D.rows.length} · mit Bewertung: ${D.nval} · Laufzeit ${D.secs} s\nMesslatte: ${D.bmsrc} · Zins: ${D.rfsrc} · Inflation: ${D.inflsrc}\nWunschliste: ${(D.wish || []).join(' · ') || '–'}\n`;
   const bad = (D.log || []).filter(x => !/: ok \(|Strategie .*fertig/.test(x)); o += `\nProtokoll (ohne erfolgreiche Werte), ${bad.length} Zeilen:\n` + bad.join('\n') + '\n';
   const old = D.rows.filter(r => r.d < Math.floor(new Date(D.updated) / 864e5) - 6); if (old.length) o += '\nKurse älter als 6 Tage: ' + old.map(r => `${r.sym} (${dstr(r.d)})`).join(', ') + '\n';
@@ -3855,6 +3899,14 @@ const VINTS = [['auto', 'Automatisch'], ['d', 'Tag'], ['w', 'Woche'], ['m', 'Mon
 const vintEff = days => { const v = VINT(); return v !== 'auto' ? v : days <= 200 ? 'd' : days <= 1100 ? 'w' : 'm'; };   // v35: automatisch etwa 50–150 Kerzen bzw. Punkte im Bild
 document.addEventListener('click', e => { const b = e.target.closest('[data-vint]'); if (!b) return; store('vint', b.dataset.vint); window.__VWO = null; reopen(); });
 // v49: drei gestaffelte Kauf- und Verkaufs-Limits je Aktie, zum Einstellen als Limit-Order (z. B. bei Trade Republic)
+// v53: Zonen-Test je Aktie – so hätten Kauf- und Verkaufszone früher getroffen (neue und alte Methode)
+function ztHtml(r){ const z = (r.f || {}).zt; if (!z) return ''; const S = (L, i) => { const a = (L || []).filter(e => e[i] != null); return a.length ? a.reduce((s, e) => s + e[i], 0) / a.length : null; };
+  const W = (L, i, buy) => { const a = (L || []).filter(e => e[i] != null); return a.length ? Math.round(a.filter(e => (e[i] > 0) === buy).length / a.length * 100) : null; };
+  const pp = v => v == null ? '–' : (v >= 0 ? '+' : '−') + Math.abs(v).toLocaleString('de-DE', {maximumFractionDigits: 0});
+  const row = (k, l, buy) => { const L = z[k] || []; const x1 = S(L, 2), x3 = S(L, 4), w = W(L, 2, buy); return `<tr><td>${l}</td><td class="v">${L.length}</td><td class="v ${x1 == null ? '' : (x1 > 0) === buy ? 'up' : 'dn'}">${pp(x1)}</td><td class="v ${x3 == null ? '' : (x3 > 0) === buy ? 'up' : 'dn'}">${pp(x3)}</td><td class="v">${w == null ? '–' : w + ' %'}</td></tr>`; };
+  return `<h2>Zonen-Test</h2><div class="card"><div class="tw"><table class="tbl" style="font-size:12.5px"><tr><th>Eintritt in …</th><th class="v">Anzahl</th><th class="v">1 J. gg. Welt</th><th class="v">3 J. gg. Welt</th><th class="v">Treffer</th></tr>
+    ${row('nb', 'Kaufzone (neu)', true)}${row('ob', 'Kaufzone (alt)', true)}${row('ns', 'Verkaufszone (neu)', false)}${row('os', 'Verkaufszone (alt)', false)}</table></div>
+    <p class="note">So hätten die Zonen in der Vergangenheit getroffen – Zone jeweils so, wie sie an dem Tag berechnet war. „gg. Welt“ = Rendite danach minus All-World im selben Zeitraum, in %-Punkten. Treffer: Kauf schlug danach den All-World bzw. Aktie lief nach dem Verkaufssignal schlechter. Wenige Eintritte = wenig aussagekräftig.</p></div>`; }
 function lim3Html(r){ const f = r.f || {}, B = f.lb || [], S = f.ls || []; if (!B.length && !S.length) return '';
   const k = 'lim_' + r.id; let old = null; try { old = JSON.parse(store(k) || 'null'); } catch (e) {}
   const cur = {b: B.map(x => x[0]), s: S.map(x => x[0]), d: new Date().toLocaleDateString('de-DE')}; if (!old) { store(k, JSON.stringify(cur)); old = cur; }
@@ -3880,6 +3932,7 @@ function fundHtml(r){ const f = r.f; if (!f) return `<div class="card note">Für
     ${f.kuv ? `<p class="note">Kaufzone = Kurs, bei dem das KUV (Kurs ÷ Umsatz je Aktie) so niedrig ist wie in den günstigsten 20 % der letzten 10 Jahre${f.pslo ? ' (KUV ' + f.pslo.toLocaleString('de-DE') + ')' : ''}; teuer = teuerste 20 %${f.pshi ? ' (KUV ' + f.pshi.toLocaleString('de-DE') + ')' : ''}. Ein bereinigter Gewinn steht in den kostenlosen Quellen nicht zur Verfügung.</p>` : ''}
     <p class="note"${f.kuv ? ' style="display:none"' : ''}>Kaufzone = Kurs, bei dem das KGV (Kurs ÷ Gewinn der letzten 12 Monate) so niedrig ist wie in den günstigsten 20 % der letzten 10 Jahre${f.pelo ? ' (KGV ' + f.pelo.toLocaleString('de-DE') + ')' : ''}; teuer = teuerste 20 %${f.pehi ? ' (KGV ' + f.pehi.toLocaleString('de-DE') + ')' : ''}. Die Zone wandert mit dem Gewinn: Sinkt der Gewinn, rutscht sie nach unten.</p>
     ${lim3Html(r)}
+    ${ztHtml(r)}
     ${f.ev ? `<div class="tw"><table><tr><th>Eintritt in …</th><th class="v">Anzahl</th><th class="v">Ø nach 1 J.</th><th class="v">davon im Plus</th><th class="v">Ø nach 3 J.</th></tr>${[['b', 'Kaufzone'], ['s', 'Verkaufszone']].map(([k, l]) => { const x = f.ev[k] || {}; return `<tr><td>${l}</td><td class="v">${x.n ?? 0}</td><td class="v ${cls(x.r1)}">${x.r1 == null ? '–' : pc1(x.r1)}</td><td class="v">${x.h1 == null ? '–' : x.h1 + ' %'}</td><td class="v ${cls(x.r3)}">${x.r3 == null ? '–' : pc1(x.r3)}</td></tr>`; }).join('')}</table></div><p class="note">Im Chart markiert (▲ Kaufzone, ▼ Verkaufszone) mit dem Kursergebnis ein Jahr später. Die ersten Monate einer Zone beruhen auf wenigen Vergleichswerten.</p>` : ''}</div>
     ${hurdHtml(f, r)}
     <h2>Qualitäts-Check</h2><div class="card"><div class="ql"><span>Gewinn der letzten 12 Monate positiv</span>${ok(f.ni == null ? null : f.ni > 0)}</div>
