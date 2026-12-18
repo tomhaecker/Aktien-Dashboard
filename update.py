@@ -1,6 +1,131 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 61 – 18.12.2026 15:21
-APP_VERSION = "61 (18.12.2026 15:21)"
+# Aktien-Dashboard – Version 62 – 18.12.2026 17:41
+APP_VERSION = "62 (18.12.2026 17:41)"
+
+# ------------------------------------------------------------------ v62/v130: Kursarchiv (Minutenkurse) – eigener kleiner Lauf, nur Python-Bordmittel
+#   Aufruf: python3 update.py --archiv <ordner>   (Steuerdatei .github/workflows/kurse.yml, einmal täglich)
+#   Speichert in den Zweig „kurse“ desselben Repos – der große Lauf holt nur „main“ und wird dadurch nicht langsamer.
+#   Aktien: 1-Minuten-Kerzen von Yahoo (bis 7 Tage zurück), eine gepackte Datei je Handelstag mit allen Werten.
+#   Krypto: 1-Minuten-Kerzen von Binance (data.binance.vision, kostenlos) – BTC und ETH ab 2017 nachgeholt, die 10 größten Coins ab jetzt.
+#   Spalten: sym,t,o,h,l,c,v (t = Unix-Sekunden, UTC). Keine Beträge, keine Depotdaten – nur öffentliche Kurse.
+import sys as _sys
+if len(_sys.argv) > 2 and _sys.argv[1] == "--archiv":
+    import os as _os, json as _js, gzip as _gz, io as _io, time as _tm, zipfile as _zf, datetime as _dt, urllib.request as _ur, urllib.error as _ue
+    _OUT = _sys.argv[2]; _REPO = _os.environ.get("GITHUB_REPOSITORY", "tomhaecker/Aktien-Dashboard"); _OWN, _RN = _REPO.split("/", 1)
+    _UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"}
+    _ST = {"run": _dt.datetime.utcnow().strftime("%Y-%m-%d %H:%M UTC"), "v": APP_VERSION, "new": 0, "bytes": 0, "err": []}
+
+    def _get(url, tries=3):
+        for k in range(tries):
+            try:
+                with _ur.urlopen(_ur.Request(url, headers=_UA), timeout=60) as r:
+                    return r.read()
+            except _ue.HTTPError as e:
+                if e.code in (400, 404): return None
+                if k == tries - 1: raise
+            except Exception:
+                if k == tries - 1: raise
+            _tm.sleep(2 + 3 * k)
+
+    def _put(path, rows):
+        full = _os.path.join(_OUT, path); _os.makedirs(_os.path.dirname(full), exist_ok=True)
+        buf = "sym,t,o,h,l,c,v\n" + "".join(",".join(map(str, r)) + "\n" for r in rows)
+        with _gz.open(full, "wb", compresslevel=9) as f: f.write(buf.encode())
+        _ST["new"] += 1; _ST["bytes"] += _os.path.getsize(full)
+
+    def _num(x):
+        return ("%.6g" % x) if x is not None else ""
+
+    if "Aktien" in _RN:
+        base = "m1"
+        try:
+            syms = _js.loads(_get(f"https://{_OWN.lower()}.github.io/{_RN}/data/syms.json") or b"[]")
+        except Exception as e:
+            syms = []; _ST["err"].append(f"Liste: {str(e)[:80]}")
+        syms = list(dict.fromkeys(["^GSPC", "^NDX", "^GDAXI", "ES=F", "NQ=F", "GC=F", "SPY", "QQQ", "URTH"] + [s for s in syms if isinstance(s, str)]))
+        days = {}
+        today = _dt.datetime.utcnow().date()
+        for sym in syms:
+            try:
+                raw = _get(f"https://query1.finance.yahoo.com/v8/finance/chart/{_ur.quote(sym)}?range=7d&interval=1m&includePrePost=false")
+                if not raw: continue
+                r = _js.loads(raw)["chart"]["result"][0]; ts = r.get("timestamp") or []; q = r["indicators"]["quote"][0]; off = int(r["meta"].get("gmtoffset") or 0)
+                for i, t in enumerate(ts):
+                    c = q["close"][i]
+                    if c is None: continue
+                    d = _dt.datetime.utcfromtimestamp(t + off).date()
+                    if d >= today: continue                       # nur abgeschlossene Tage
+                    days.setdefault(d, []).append((sym, t, _num(q["open"][i]), _num(q["high"][i]), _num(q["low"][i]), _num(c), int(q["volume"][i] or 0)))
+            except Exception as e:
+                if len(_ST["err"]) < 8: _ST["err"].append(f"{sym}: {str(e)[:60]}")
+            _tm.sleep(0.25)
+        for d, rows in sorted(days.items()):
+            p = f"{base}/{d.year}/{d:%m}/{d}.csv.gz"
+            if _os.path.exists(_os.path.join(_OUT, p)): continue
+            _put(p, sorted(rows, key=lambda x: (x[0], x[1])))
+        _ST["syms"] = len(syms)
+    else:
+        base = "k1m"; BACK = ["BTCUSDT", "ETHUSDT"]
+        TOP = BACK + ["SOLUSDT", "XRPUSDT", "BNBUSDT", "DOGEUSDT", "ADAUSDT", "LINKUSDT", "AVAXUSDT", "TRXUSDT"]
+        V = "https://data.binance.vision/data/spot"; cap = 120 * 2 ** 20; now = _dt.datetime.utcnow().date()
+        def conv(blob, sym):
+            z = _zf.ZipFile(_io.BytesIO(blob)); rows = []
+            for ln in z.read(z.namelist()[0]).decode().splitlines():
+                p = ln.split(",")
+                if len(p) < 6 or not p[0][:1].isdigit(): continue
+                t = int(p[0]); t = t // 1000000 if t > 10 ** 14 else t // 1000      # ab 2025 Mikrosekunden
+                rows.append((sym[:-4], t) + tuple((x.rstrip("0").rstrip(".") if "." in x else x) for x in p[1:6]))
+            return rows
+        first = _ST.setdefault("first", None)
+        try:
+            old = _js.load(open(_os.path.join(_OUT, base, "status.json")))
+            first = old.get("first")
+        except Exception:
+            pass
+        first = first or f"{now:%Y-%m}"; _ST["first"] = first
+        months = []
+        y, m = 2017, 8
+        while (y, m) < (now.year, now.month):
+            months.append(f"{y}-{m:02d}"); m += 1
+            if m > 12: y, m = y + 1, 1
+        for sym in TOP:
+            if _ST["bytes"] > cap: break
+            for mo in months:
+                if sym not in BACK and mo < first[:7]: continue
+                p = f"{base}/{sym[:-4]}/{mo[:4]}/{sym[:-4]}-{mo}.csv.gz"; fp = _os.path.join(_OUT, p)
+                if _os.path.exists(fp) or _ST["bytes"] > cap: continue
+                try:
+                    blob = _get(f"{V}/monthly/klines/{sym}/1m/{sym}-1m-{mo}.zip")
+                    if not blob: continue
+                    _put(p, conv(blob, sym))
+                    dd = _os.path.join(_OUT, base, sym[:-4], "tage")          # Tagesdateien dieses Monats sind jetzt doppelt
+                    if _os.path.isdir(dd):
+                        for f in _os.listdir(dd):
+                            if f.startswith(f"{sym[:-4]}-{mo}-"): _os.remove(_os.path.join(dd, f))
+                except Exception as e:
+                    if len(_ST["err"]) < 8: _ST["err"].append(f"{sym} {mo}: {str(e)[:60]}")
+            # laufender Monat: Tagesdateien bis gestern
+            d = now.replace(day=1)
+            while d < now and _ST["bytes"] <= cap:
+                p = f"{base}/{sym[:-4]}/tage/{sym[:-4]}-{d}.csv.gz"
+                if not _os.path.exists(_os.path.join(_OUT, p)) and not _os.path.exists(_os.path.join(_OUT, f"{base}/{sym[:-4]}/{d.year}/{sym[:-4]}-{d:%Y-%m}.csv.gz")):
+                    try:
+                        blob = _get(f"{V}/daily/klines/{sym}/1m/{sym}-1m-{d}.zip")
+                        if blob: _put(p, conv(blob, sym))
+                    except Exception as e:
+                        if len(_ST["err"]) < 8: _ST["err"].append(f"{sym} {d}: {str(e)[:60]}")
+                d += _dt.timedelta(days=1)
+        _ST["more"] = _ST["bytes"] > cap          # Nachholen geht beim nächsten Lauf weiter
+    # Gesamtgröße und Status
+    tot = 0; nf = 0
+    for root, _, fs in _os.walk(_os.path.join(_OUT, base)):
+        for f in fs:
+            if f.endswith(".gz"): tot += _os.path.getsize(_os.path.join(root, f)); nf += 1
+    _ST["files"] = nf; _ST["mb"] = round(tot / 2 ** 20, 1)
+    _os.makedirs(_os.path.join(_OUT, base), exist_ok=True)
+    with open(_os.path.join(_OUT, base, "status.json"), "w") as f: _js.dump(_ST, f, ensure_ascii=False, indent=1)
+    print(f"Kursarchiv: {_ST['new']} neue Datei(en), {round(_ST['bytes'] / 2 ** 20, 1)} MB neu, gesamt {_ST['files']} Dateien / {_ST['mb']} MB", *(["Fehler:"] + _ST["err"] if _ST["err"] else []))
+    raise SystemExit(0)
 import os, sys, json, time, math, re, datetime as dt
 import numpy as np
 import pandas as pd
@@ -2487,7 +2612,7 @@ def pa_aktien(calD, mkt, rfd, syms):
 MOMT = {}
 
 
-def mom_sim(R, rf, top, every=1, absf=False, tax=True):
+def mom_sim(R, rf, top, every=1, absf=False, tax=True, win=(12, 1), sgn=1):
     """R: DataFrame Monatsrenditen (Branchen), rf: Series. Start 10.000 €, gibt Wertreihe (nach Steuer, am Ende liquidiert) und Orders zurück."""
     X = R.values; T, N = X.shape; rfv = rf.reindex(R.index).fillna(0).values
     lg = np.log1p(np.nan_to_num(X, nan=0.0)); ok = np.isfinite(X)
@@ -2501,11 +2626,12 @@ def mom_sim(R, rf, top, every=1, absf=False, tax=True):
         f = min(1.0, amt / V[i]); proc = V[i] * f; g = proc - B[i] * f
         V[i] -= proc; B[i] -= B[i] * f; cash += proc * 0.999 - 1; yg += g - proc * 0.001 - 1; orders += 1
     for t in range(T):
-        if t >= 12 and t % every == 0:
-            m = cs[t - 1] - cs[t - 12]; c_ok = (cnt[t - 1] - cnt[t - 12]) >= 10
-            m = np.where(c_ok & ok[t - 1], m, -np.inf)
+        f_, e_ = win
+        if t >= f_ and t % every == 0:     # v62: Fenster frei wählbar – Monate t-f … t-e-1 (12-2: f=12, e=1; Verlierer 5 Jahre: f=60, e=12)
+            m = cs[t - e_] - cs[t - f_]; c_ok = (cnt[t - e_] - cnt[t - f_]) >= 0.8 * (f_ - e_)
+            m = np.where(c_ok & ok[t - 1], sgn * m, -np.inf)
             order = [i for i in np.argsort(-m) if np.isfinite(m[i])][:top]
-            if absf: order = [i for i in order if m[i] > crf[t - 1] - crf[t - 12]]
+            if absf: order = [i for i in order if sgn * m[i] > crf[t - e_] - crf[t - f_]]
             new = set(order)
             for i in held - new: sell(i, V[i])
             tot = cash + V.sum(); tgt = tot / top
@@ -2537,29 +2663,41 @@ def mom_test():
         i12 = pd.DataFrame(rng.normal(.009, .055, (len(idx), 12)), index=idx); i49 = pd.DataFrame(rng.normal(.009, .07, (len(idx), 49)), index=idx)
         i49.iloc[:60, :5] = np.nan
         ff = pd.DataFrame({"Mkt-RF": rng.normal(.006, .045, len(idx)), "RF": .003}, index=idx); mo = pd.DataFrame({"Hi PRIOR": rng.normal(.012, .06, len(idx))}, index=idx)
+        lt = pd.DataFrame({"Lo PRIOR": rng.normal(.011, .07, len(idx))}, index=idx)
     else:
         ff = french_table("F-F_Research_Data_Factors_CSV.zip"); i12 = french_table("12_Industry_Portfolios_CSV.zip")
         i49 = french_table("49_Industry_Portfolios_CSV.zip"); mo = french_table("10_Portfolios_Prior_12_2_CSV.zip")
+        try:
+            lt = french_table("10_Portfolios_Prior_60_13_CSV.zip")
+        except Exception:
+            lt = None
     rf = ff["RF"]; mkt = (ff["Mkt-RF"] + ff["RF"]).to_frame("m")
     i12 = i12.reindex(ff.index).dropna(how="all"); i49 = i49.reindex(ff.index).dropna(how="all")
     per = {"h1": ("1927-01-01", "1976-12-01"), "h2": ("1977-01-01", "2099-01-01"), "p00": ("2000-01-01", "2099-01-01")}
-    VAR = [("m12", i12, 3, 1, False), ("m12q", i12, 3, 3, False), ("m12a", i12, 3, 1, True), ("m49", i49, 5, 1, False), ("m49a", i49, 5, 1, True)]
+    VAR = [("m12", i12, 3, 1, False, (12, 1), 1), ("m12q", i12, 3, 3, False, (12, 1), 1), ("m12a", i12, 3, 1, True, (12, 1), 1), ("m49", i49, 5, 1, False, (12, 1), 1), ("m49a", i49, 5, 1, True, (12, 1), 1),
+           # v62: andere Rückblicke (jeweils ohne den letzten Monat) und die Umkehr-Strategie (Verlierer der letzten 5 Jahre ohne das letzte Jahr kaufen)
+           ("l3", i12, 3, 1, False, (3, 1), 1), ("l6", i12, 3, 1, False, (6, 1), 1), ("l9", i12, 3, 1, False, (9, 1), 1), ("l1", i12, 3, 1, False, (1, 0), 1),
+           ("rv12", i12, 3, 1, False, (60, 12), -1), ("rv12y", i12, 3, 12, False, (60, 12), -1), ("rv49", i49, 5, 1, False, (60, 12), -1)]
     for pk, (a, b) in per.items():
         o = {}; s0 = pd.Timestamp(a) - pd.DateOffset(months=12)          # 12 Monate Vorlauf für das erste Signal
-        sl = lambda D: D[(D.index >= s0) & (D.index <= pd.Timestamp(b))]
+        sl = lambda D, lead=12: D[(D.index >= pd.Timestamp(a) - pd.DateOffset(months=lead)) & (D.index <= pd.Timestamp(b))]
         def cut(v, D): k = (D.index >= pd.Timestamp(a)).argmax(); w = np.asarray(v)[k:]; return w / w[0] * 10000.0, D.index[k:]
         M = sl(mkt); hv, _ = mom_sim(M, rf, 1, 1, False)
         w, ix = cut(hv, M); o["hold"] = mom_stats(w, ix); o["from"] = str(ix[0].year); o["to"] = str(ix[-1].year)
-        for key, D, top, ev, absf in VAR:
-            Dd = sl(D)
-            if len(Dd) < 60: continue
-            v, n_o = mom_sim(Dd, rf, top, ev, absf); w, ix2 = cut(v, Dd); o[key] = mom_stats(w, ix2, n_o)
+        for key, D, top, ev, absf, wn, sg in VAR:
+            Dd = sl(D, max(12, wn[0]))
+            if len(Dd) < 60 + wn[0]: continue
+            v, n_o = mom_sim(Dd, rf, top, ev, absf, win=wn, sgn=sg); w, ix2 = cut(v, Dd); o[key] = mom_stats(w, ix2, n_o)
         # Einzelaktien-Momentum (vor Kosten und Steuern) gegen Markt (ebenso)
         hi = sl(mo[mo.columns[-1]]); mk = sl(mkt["m"]); hi = hi[hi.index >= pd.Timestamp(a)]; mk = mk[mk.index >= pd.Timestamp(a)]
         gh = (1 + hi.fillna(0)).cumprod().values * 10000; gm = (1 + mk.fillna(0)).cumprod().values * 10000
         sh, sm = mom_stats(gh, hi.index), mom_stats(gm, mk.index)
         sh["be"] = round(((1 + sh["cagr"] / 100) / (1 + sm["cagr"] / 100)) ** (1 / 12) * 100 - 100, 2)      # Kosten je Monat, bei denen der Vorsprung weg ist
         o["stk"] = sh; o["mkt0"] = sm
+        if lt is not None:      # v62: Einzelaktien-Verlierer der letzten 3–5 Jahre (unterste 10 %, vor Kosten und Steuern)
+            lo = sl(lt[lt.columns[0]]); lo = lo[lo.index >= pd.Timestamp(a)]
+            if len(lo) > 60:
+                sl_ = mom_stats((1 + lo.fillna(0)).cumprod().values * 10000, lo.index); sl_["be"] = round(((1 + sl_["cagr"] / 100) / (1 + sm["cagr"] / 100)) ** (1 / 12) * 100 - 100, 2); o["lst"] = sl_
         out[pk] = o
     try:   # Anteil der 10-Jahres-Zeiträume (monatlich verschoben), in denen 12 Branchen Top 3 vor Steuern besser war als der Markt
         v12, _ = mom_sim(i12, rf, 3, 1, False, tax=False); vm = (1 + mkt["m"].reindex(i12.index).fillna(0)).cumprod().values * 10000
@@ -2567,7 +2705,48 @@ def mom_test():
         out["w10"] = round(float((r1[ok] > r2[ok]).mean() * 100))
     except Exception:
         pass
+    try:
+        out["etf"] = mom_etf(rf)
+    except Exception as e:
+        out["etf_err"] = str(e)[:120]
     out["n12"] = int(i12.shape[1]); out["n49"] = int(i49.shape[1])
+    return out
+
+
+# v62: Gegenprobe mit ECHTEN US-Branchen-ETFs (SPDR Select Sector, seit Dez. 1998; XLRE ab 2015, XLC ab 2018 kommen dazu, sobald es sie gibt).
+#   Monatskurse mit Dividenden (Yahoo „adjclose“), gleiche Regeln wie oben, Messlatte SPY halten – ebenfalls mit Steuer und Verkauf am Ende.
+SECTOR_ETF = ["XLB", "XLE", "XLF", "XLI", "XLK", "XLP", "XLU", "XLV", "XLY", "XLRE", "XLC"]
+
+
+def mom_etf(rf):
+    px = {}
+    for sym in SECTOR_ETF + ["SPY"]:
+        if OFFLINE:
+            idx = pd.date_range("1999-01-01", "2026-11-01", freq="MS"); rng = np.random.default_rng(abs(hash(sym)) % 999)
+            st = 0 if sym not in ("XLRE", "XLC") else (200 if sym == "XLRE" else 236)
+            px[sym] = pd.Series(np.r_[np.full(st, np.nan), 100 * np.exp(np.cumsum(rng.normal(.007, .05, len(idx) - st)))], index=idx); continue
+        j = get(f"https://query1.finance.yahoo.com/v8/finance/chart/{sym}", {"range": "max", "interval": "1mo"})
+        r = j["chart"]["result"][0]; ts = r.get("timestamp") or []; ac = (r["indicators"].get("adjclose") or [{}])[0].get("adjclose") or r["indicators"]["quote"][0]["close"]
+        s_ = pd.Series(ac, index=pd.to_datetime(ts, unit="s").to_period("M").to_timestamp(), dtype="float64"); px[sym] = s_[~s_.index.duplicated(keep="last")]
+    P = pd.DataFrame(px).sort_index()
+    P = P[P.index < pd.Timestamp(dt.date.today().replace(day=1))]        # laufenden Monat weglassen
+    R = P.pct_change(fill_method=None); R = R[R.index >= P["XLK"].first_valid_index()].iloc[1:]
+    rfe = rf.reindex(R.index).ffill().fillna(0.0)
+    S = R[[c for c in SECTOR_ETF if c in R]]; spy = R[["SPY"]]
+    out = {"n": int(S.shape[1]), "from": str(R.index[0].year), "to": f"{R.index[-1].month:02d}/{R.index[-1].year}"}
+    mid = R.index[len(R) // 2 + 6]
+    per = {"all": (R.index[12], R.index[-1]), "h1": (R.index[12], mid), "h2": (mid, R.index[-1])}
+    for pk, (a, b) in per.items():
+        o = {}
+        sub = lambda D: D[(D.index >= a - pd.DateOffset(months=12)) & (D.index <= b)]
+        def cut(v, D): k = (D.index >= a).argmax(); w = np.asarray(v)[k:]; return w / w[0] * 10000.0
+        Sp = sub(spy); v, _ = mom_sim(Sp, rfe, 1, 1, False); o["hold"] = mom_stats(cut(v, Sp), None)
+        for key, top, wn, absf in (("t3", 3, (12, 1), False), ("t3a", 3, (12, 1), True), ("t2", 2, (12, 1), False), ("t3l6", 3, (6, 1), False), ("rv", 3, (60, 12), False)):
+            Ss = sub(S) if key != "rv" else S[(S.index >= a - pd.DateOffset(months=60)) & (S.index <= b)]
+            if key == "rv" and S.index[0] > a - pd.DateOffset(months=60): continue      # Umkehr braucht 5 Jahre Vorlauf → nur 2. Hälfte
+            v, n_o = mom_sim(Ss, rfe, top, 1, absf, win=wn, sgn=(-1 if key == "rv" else 1))
+            k = (Ss.index >= a).argmax(); w = np.asarray(v)[k:]; o[key] = mom_stats(w / w[0] * 10000.0, None, n_o)
+        o["from"] = f"{a.month:02d}/{a.year}"; o["to"] = f"{b.month:02d}/{b.year}"; out[pk] = o
     return out
 
 
@@ -2937,6 +3116,11 @@ def main():
     i_min = 260
     # ---- Bewertung je Aktie (Kurs ohne Dividendenbereinigung in Originalwährung, Splits zurückgerechnet)
     stocks = [(sym, meta[sym]["tile"], meta[sym]["cur"]) for sym in S if sym != "ALLW" and meta[sym]["art"] == "A"]
+    try:   # v62: Werteliste für das Kursarchiv (Minutenkurse, eigener Lauf)
+        with open("site/data/syms.json", "w") as f:
+            json.dump([k for k in S if k != "ALLW"], f)
+    except Exception:
+        pass
     F = load_fund(stocks); VS = {}
     for sym, tile, cur in stocks:
         if sym not in F or sym not in YX:
@@ -3921,13 +4105,36 @@ html.shotwide *{overflow-x:visible!important}html.shotwide .wrap{max-width:none!
       catch (e) { out.push(app + ': ' + errTxt(e)); } }
     ymlMsg = out.join(' · '); paint(); }
   async function pushTest(){ try { const reg = await navigator.serviceWorker.getRegistration('/'); if (!reg) throw new Error('erst einrichten');
-      await reg.showNotification('Test', {body: 'So sieht eine App-Benachrichtigung aus.', icon: '/finanzen-icon-192.png'}); pushMsg = 'Testmeldung gezeigt (nur auf diesem Handy, ohne GitHub).'; }
+      const nm = /Aktien-Dashboard/i.test(location.pathname) ? 'Aktien' : /Krypto-Dashboard/i.test(location.pathname) ? 'Krypto' : 'Finanzen';
+      if (reg.active) reg.active.postMessage({test: 1, title: 'Test · ' + nm, url: location.pathname});      // v62/130/45: sw.js 3 zeigt das Symbol des Bereichs
+      else await reg.showNotification('Test · ' + nm, {body: 'So sieht eine App-Benachrichtigung aus.', icon: '/finanzen-icon-192.png'});
+      pushMsg = 'Testmeldung gezeigt (nur auf diesem Handy, ohne GitHub).'; }
     catch (e) { pushMsg = String(e.message || e).slice(0, 120); } paint(); }
 
   // ---------- Darstellung
   let showKey = false, tokMsg = '';
   const etaTxt = j => { if (j.st !== 'run' || !j.dur || !j.rs) return ''; const left = (j.rs + j.dur * 1000 - Date.now()) / 60000;
     return left > 1.5 ? `noch ca. ${Math.round(left)} Min.` : left > -Math.max(3, j.dur / 60 * 0.25) ? 'gleich fertig' : 'dauert länger als üblich'; };
+  // v62/130/45: Kursarchiv – eigene Steuerdatei kurse.yml in beiden Repos, sammelt täglich Minutenkurse in den Zweig „kurse“
+  const KURSE_YML = "# Kursarchiv – Minutenkurse sammeln (eigener kleiner Lauf, getrennt vom großen) – Stand v62/v130\nname: Kursarchiv\n\non:\n  schedule:\n    - cron: \"41 6 * * *\"   # täglich früh (UTC), nach US-Börsenschluss\n  workflow_dispatch:\n\npermissions:\n  contents: write\n\nconcurrency:\n  group: kurse\n  cancel-in-progress: false\n\njobs:\n  archiv:\n    runs-on: ubuntu-latest\n    timeout-minutes: 30\n    steps:\n      - name: Code holen\n        uses: actions/checkout@v4\n        with:\n          path: code\n      - name: Archiv-Zweig holen\n        env:\n          TOKEN: ${{ github.token }}\n        run: |\n          URL=\"https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}\"\n          if git ls-remote --exit-code --heads \"$URL\" kurse >/dev/null 2>&1; then\n            git clone --depth 1 --branch kurse \"$URL\" data\n          else\n            mkdir data && cd data && git init -q -b kurse && git remote add origin \"$URL\"\n          fi\n      - name: Minutenkurse holen\n        run: python3 code/update.py --archiv data\n      - name: Speichern\n        run: |\n          cd data\n          git config user.name \"Kursarchiv\"\n          git config user.email \"kursarchiv@users.noreply.github.com\"\n          git add -A\n          git commit -q -m \"Kursarchiv $(date -u +%F)\" || { echo \"nichts Neues\"; exit 0; }\n          git push -q origin kurse\n";
+  let arcMsg = '', arcSt = {};
+  async function arcSetup(){ arcMsg = 'richte ein …'; paint(); const out = [];
+    for (const app of ['Aktien', 'Krypto']) { const repo = REPOS[app], path = '.github/workflows/kurse.yml';
+      try { let sha; try { const j = await gh(`/repos/${OW}/${repo}/contents/${path}`); sha = j.sha; if (ub64(j.content) === KURSE_YML) { out.push(app + ': schon aktuell ✓'); continue; } } catch (e) { if (e.status !== 404) throw e; }
+        await gh(`/repos/${OW}/${repo}/contents/${path}`, {method: 'PUT', body: Object.assign({message: 'Kursarchiv: Steuerdatei kurse.yml', content: b64(KURSE_YML)}, sha ? {sha} : {})});
+        out.push(app + ': eingerichtet ✓'); }
+      catch (e) { out.push(app + ': ' + errTxt(e)); } }
+    arcMsg = out.join(' · ') + ' – läuft täglich gegen 7:41 Uhr, oder jetzt mit „Jetzt sammeln“.'; paint(); arcLoad(); }
+  async function arcRun(){ const out = [];
+    for (const app of ['Aktien', 'Krypto']) { try { await gh(`/repos/${OW}/${REPOS[app]}/actions/workflows/kurse.yml/dispatches`, {method: 'POST', body: {ref: 'main'}}); out.push(app + ': gestartet ✓'); }
+      catch (e) { out.push(app + ': ' + (e.status === 403 ? 'Schlüssel darf keine Läufe starten (Recht „Actions: Read and write“ fehlt) – läuft dann morgen früh von selbst' : errTxt(e))); } }
+    arcMsg = out.join(' · '); paint(); }
+  async function arcLoad(){ if (!tok()) return;
+    for (const [app, base] of [['Aktien', 'm1'], ['Krypto', 'k1m']]) { try { const j = await gh(`/repos/${OW}/${REPOS[app]}/contents/${base}/status.json?ref=kurse`); arcSt[app] = JSON.parse(ub64(j.content)); }
+      catch (e) { arcSt[app] = e.status === 404 ? {none: 1} : {e: errTxt(e)}; } }
+    paint(); }
+  const arcLine = app => { const s = arcSt[app]; if (!s) return 'lädt …'; if (s.none) return 'noch nichts gesammelt'; if (s.e) return s.e;
+    return `zuletzt ${s.run} · ${s.files} Dateien, ${String(s.mb).replace('.', ',')} MB${s.more ? ' · holt noch Historie nach' : ''}${s.err && s.err.length ? ' · ' + s.err.length + ' Fehler' : ''}`; };
   window.OPS_ETA = etaTxt;
   function jobRow(j){ const s0 = ST[j.st] || ['', ''], et = etaTxt(j), s = et ? [s0[0] + ' · ' + et, s0[1]] : s0; const age = Math.round((Date.now() - (j.te || j.t)) / 60000);
     return `<div class="orow"><div class="grow"><b>${E(j.app)}</b> · ${E(j.what)}<small>${new Date(j.t).toLocaleString('de-DE', {day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'})}${j.msg ? ' · ' + E(j.msg) : ''}${j.url ? ` · <a href="${E(j.url)}" target="_blank" rel="noopener">Lauf ansehen</a>` : ''}</small></div><span class="ost ${s[1]}">${s[0]}</span></div>`; }
@@ -3959,7 +4166,11 @@ html.shotwide *{overflow-x:visible!important}html.shotwide .wrap{max-width:none!
           <div class="obar"><button class="obtn" data-opyml>Steuerdateien ergänzen</button></div>${ymlMsg ? `<p class="note">${E(ymlMsg)}</p>` : ''}
           <p class="note">Android kann App-Benachrichtigungen im Stromsparmodus verzögern – Telegram läuft deshalb vorerst parallel weiter.</p>` : ''}`}
     </div>`;
-    return `<div id="opsbox">${up}${no}</div>`; }
+    const arc = has ? `<h2>Kursarchiv</h2><div class="card ops"><p class="note" style="margin-top:0">Sammelt jeden Tag Minutenkurse in einem eigenen kleinen Lauf – Aktien ab jetzt (Yahoo gibt nur 7 Tage her), Bitcoin und Ethereum ab 2017 nachgeholt, die 10 größten Coins ab jetzt. Liegt im Zweig „kurse“ der Repos, der große Lauf wird dadurch nicht langsamer. Nur öffentliche Kurse.</p>
+      <div class="orow"><div class="grow"><b>Aktien</b><small>${E(arcLine('Aktien'))}</small></div></div><div class="orow"><div class="grow"><b>Krypto</b><small>${E(arcLine('Krypto'))}</small></div></div>
+      <div class="obar"><button class="obtn pri" data-oparc>Einrichten</button><button class="obtn" data-oparcrun>Jetzt sammeln</button></div>${arcMsg ? `<p class="note">${E(arcMsg)}</p>` : ''}</div>` : '';
+    if (has && !arcSt.Aktien && !arcLoad._t) { arcLoad._t = 1; setTimeout(arcLoad, 300); }
+    return `<div id="opsbox">${up}${no}${arc}</div>`; }
   function paint(){ if (window.__opsPicking && Date.now() - window.__opsPicking < 120000) return; const b = document.getElementById('opsbox'); if (b) { const y = window.scrollY; b.outerHTML = html(); window.scrollTo(0, y);
       if (tok()) ['Aktien', 'Krypto'].forEach(a => { if (!NC[a] && NS[a] == null) setTimeout(() => nLoad(a), 0); }); if (window.MORE_RE) window.MORE_RE(); } pill(); }
   // v49/121/39: keine Statusleiste mehr auf allen Seiten – was läuft, steht nur unter „Mehr“ → „Update einspielen“
@@ -3977,11 +4188,11 @@ html.shotwide *{overflow-x:visible!important}html.shotwide .wrap{max-width:none!
       i.addEventListener('change', () => { window.__opsPicking = 0; if (i.files && i.files.length) onFiles([...i.files]); i.value = ''; }); document.body.appendChild(i); } return i; };
   document.addEventListener('click', e => { if (e.target.closest && e.target.closest('[data-opspick]')) { window.__opsPicking = Date.now(); fin().click(); } });
   window.addEventListener('focus', () => setTimeout(() => { window.__opsPicking = 0; }, 1500));
-  document.addEventListener('click', async e => { const t = e.target.closest && e.target.closest('[data-opsgo],[data-opsclr],[data-opsjc],[data-opssave],[data-opsdel],[data-opschk],[data-ont],[data-onsave],[data-opush],[data-optest],[data-opkey],[data-opcopy],[data-opyml]'); if (!t || !t.closest('.ops')) return;
+  document.addEventListener('click', async e => { const t = e.target.closest && e.target.closest('[data-opsgo],[data-opsclr],[data-opsjc],[data-opssave],[data-opsdel],[data-opschk],[data-ont],[data-onsave],[data-opush],[data-optest],[data-opkey],[data-opcopy],[data-opyml],[data-oparc],[data-oparcrun]'); if (!t || !t.closest('.ops')) return;
     const d = t.dataset;
     if (d.opsgo != null) upload();
     else if (d.opsclr != null) { pick = []; paint(); }
-    else if (d.opsjc != null) { saveJobs(jobs().filter(j => j.st === 'up' || j.st === 'pushed' || j.st === 'run')); }
+    else if (d.opsjc != null) { saveJobs(jobs().filter(j => (j.st === 'up' && Date.now() - j.t < 5 * 60e3) || j.st === 'pushed' || j.st === 'run')); }   // v62/130/45: hängengebliebene Uploads mit wegräumen
     else if (d.opssave != null) { const v = (document.querySelector('[data-opstok]') || {}).value || ''; if (!/^(github_pat_|ghp_)/.test(v.trim())) { tokMsg = 'Das sieht nicht wie ein GitHub-Schlüssel aus (beginnt mit „github_pat_“).'; paint(); return; }
       LP('gh_tok', v.trim()); tokMsg = 'gespeichert – prüfe …'; paint(); check(); }
     else if (d.opsdel != null) { if (confirm('GitHub-Schlüssel aus diesem Browser löschen?')) { LP('gh_tok', null); tokMsg = 'gelöscht'; paint(); } }
@@ -3990,6 +4201,8 @@ html.shotwide *{overflow-x:visible!important}html.shotwide .wrap{max-width:none!
     else if (d.onsave) nSave(d.onsave);
     else if (d.opush != null) pushSetup();
     else if (d.optest != null) pushTest();
+    else if (d.oparc != null) arcSetup();
+    else if (d.oparcrun != null) arcRun();
     else if (d.opyml != null) ymlPatch();
     else if (d.opkey != null) { showKey = !showKey; paint(); }
     else if (d.opcopy != null) { const K = JSON.parse(LG('ops_vapid') || 'null'); try { await navigator.clipboard.writeText(K.d); pushMsg = 'Wert kopiert – jetzt bei GitHub als Secret VAPID_PRIVATE einfügen.'; } catch (x) { showKey = true; pushMsg = 'Kopieren ging nicht – Wert wird angezeigt.'; } paint(); }
@@ -3997,7 +4210,14 @@ html.shotwide *{overflow-x:visible!important}html.shotwide .wrap{max-width:none!
   async function check(){ const ok = [];
     for (const [a, r] of Object.entries(REPOS)) { try { const j = await gh(`/repos/${OW}/${r}`); ok.push(a + (j.permissions && j.permissions.push === false ? ' (nur lesen)' : ' ✓')); } catch (e) { ok.push(a + ' ✗'); } }
     tokMsg = ok.join(' · '); paint(); }
-  setTimeout(() => { pill(); if (tok() && jobs().some(j => j.st === 'pushed' || j.st === 'run')) poll(); }, 800);
+  // v62/130/45: Upload, der beim Hochladen unterbrochen wurde (App geschlossen, Netz weg), bleibt sonst ewig auf „wird hochgeladen“ –
+  // nach 5 Minuten im Repo nachsehen: liegt die Version dort, gilt er als erledigt, sonst als unterbrochen.
+  async function staleUp(){ const J = jobs(), S = J.filter(j => j.st === 'up' && Date.now() - j.t > 5 * 60e3); if (!S.length) return;
+    for (const j of S) { let ok = false;
+      if (tok()) try { ok = true; for (const f of (j.files || [])) { if (!f.v) { ok = false; break; } const c = ident(await gh(`/repos/${OW}/${j.repo}/contents/${f.path}`, {raw: true})); if (!c || c.v < f.v) { ok = false; break; } } } catch (e) { ok = false; }
+      Object.assign(j, ok ? {st: 'ok', msg: 'Version liegt im Repo', te: Date.now()} : {st: 'bad', msg: 'Hochladen unterbrochen – Datei bitte nochmal einspielen', te: Date.now()}); }
+    saveJobs(J); }
+  setTimeout(() => { pill(); staleUp(); if (tok() && jobs().some(j => j.st === 'pushed' || j.st === 'run')) poll(); }, 800);
 })();
 </script><script>
 /* v43/v116/v34: „Mehr“ als kurze Liste – jeder Punkt öffnet seine eigene Seite (alle drei Apps gleich). Bei „Bilder für Claude“ bleibt alles aufgeklappt. */
@@ -4031,6 +4251,16 @@ html.shotwide *{overflow-x:visible!important}html.shotwide .wrap{max-width:none!
   window.MORE_POP = e => { if (!last) return false; const key = last[2]; if (!SS('more_' + key)) return false; if (e && e.state && e.state.moreSub === key) return false;
     SS('more_' + key, null); window.MORE_RE(); window.scrollTo(0, 0); return true; };
   window.addEventListener('popstate', e => { if (!window.MORE_POP_EXT) window.MORE_POP(e); });
+  // v62/130/45: Die Zurück-Taste bleibt in der App. Ganz unten im Verlauf liegt ein eigener Stopp („appR“), darüber ein Schutz-Schritt („appG“).
+  // Zurück auf der Startebene landet auf dem Stopp und wechselt nicht in eine andere App. Chrome zählt Verlaufsschritte nur, wenn sie nach
+  // einer Berührung entstehen – darum wird bei der ersten Berührung „scharf“ gestellt, und auch eine nach Neustart noch offene Unterseite bekommt dann ihren Schritt.
+  let armed = false;
+  const arm = () => { if (armed) return; armed = true; try { const st = history.state || {};
+      if (!st.appG && !st.moreSub) { history.replaceState(Object.assign({}, st, {appR: 1}), ''); history.pushState({appG: 1}, ''); }
+      const key = last && last[2]; if (key && SS('more_' + key) && !((history.state || {}).moreSub === key)) history.pushState(Object.assign({}, history.state || {}, {moreSub: key}), '');
+    } catch (x) {} };
+  document.addEventListener('touchend', arm, true); document.addEventListener('click', arm, true);
+  window.addEventListener('popstate', e => { if (e.state && e.state.appR) armed = false; });
   // Wer „Mehr“ über die Leiste verlässt, landet beim nächsten Mal wieder auf der Liste
   window.MORE_LEAVE = key => { SS('more_' + key, null); };
 })();
@@ -4537,11 +4767,14 @@ function rep3(){ const A = D.rows.filter(r => r.art === 'A'), W = A.filter(r => 
       o += `\n== TURTLE-TEST (v59, nur Auswertung) ==\nWerte: ${(T.assets || []).join(', ')} · ${Y(T.from)}–${Y(T.to)}, Teilung ${Y(T.mid)}. Kauf über 20-Tage-Hoch, Stopp 2 ATR bzw. 10-Tage-Tief, 2 % Risiko vom Höchststand, 0,1 % + 1 € je Order, Steuer jährlich. Gold/Silber als Terminkontrakt-Reihe von Yahoo, Hebel ohne Finanzierungskosten.\n`
         + ['L', 'N', 'Nx', 'H', 'Hx'].filter(k => T[k]).map(k => `${N[k]}: 1. Hälfte ${st(T[k].h1)} | 2. Hälfte ${st(T[k].h2)} | gesamt ${st(T[k].all)}`).join('\n') + '\n'; } }
   { const MO = D.mom || {}; if (MO.h1 || MO.h2) { const st = x => x ? `${f1(x.cagr)} % p.a., Rückgang ${f1(x.dd)} %${x.opy != null ? `, ${f1(x.opy)} Orders/J.` : ''}` : '–';
-      const N = {hold: 'US-Gesamtmarkt halten', m12: `${MO.n12} Branchen, Top 3, monatlich`, m12q: `${MO.n12} Branchen, Top 3, vierteljährlich`, m12a: `${MO.n12} Branchen, Top 3, nur wenn besser als Tagesgeld`, m49: `${MO.n49} Branchen, Top 5, monatlich`, m49a: `${MO.n49} Branchen, Top 5, nur wenn besser als Tagesgeld`};
+      const N = {hold: 'US-Gesamtmarkt halten', m12: `${MO.n12} Branchen, Top 3, monatlich`, m12q: `${MO.n12} Branchen, Top 3, vierteljährlich`, m12a: `${MO.n12} Branchen, Top 3, nur wenn besser als Tagesgeld`, m49: `${MO.n49} Branchen, Top 5, monatlich`, m49a: `${MO.n49} Branchen, Top 5, nur wenn besser als Tagesgeld`, l1: 'v62: Rückblick 1 Monat', l3: 'v62: Rückblick 3 Monate (ohne letzten)', l6: 'v62: Rückblick 6 Monate (ohne letzten)', l9: 'v62: Rückblick 9 Monate (ohne letzten)', rv12: `v62: UMKEHR ${MO.n12} Branchen – 3 größte Verlierer der letzten 5 Jahre (ohne letztes Jahr), monatlich`, rv12y: `v62: UMKEHR ${MO.n12} Branchen – dasselbe, nur einmal im Jahr`, rv49: `v62: UMKEHR ${MO.n49} Branchen – 5 größte Verlierer`};
       const P = {h1: '1. Hälfte', h2: '2. Hälfte', p00: 'seit 2000'};
       o += `\n== MOMENTUM-TEST (v61, Kenneth-French-Daten inkl. verschwundener Firmen, nur Auswertung) ==\nMonatsende: Branchen mit der besten Rendite der letzten 12 Monate ohne den letzten Monat kaufen, gleich gewichtet; nur ausscheidende Branchen werden verkauft. Wie mit Branchen-ETFs: 0,1 % + 1 € je Order, Steuer jährlich (Teilfreistellung 30 %, 1.000 € frei), am Ende alles verkauft und versteuert – Messlatte ebenso. US-Markt, Renditen mit Dividenden.\n`
         + Object.keys(P).filter(k => MO[k]).map(k => { const X = MO[k]; return `-- ${P[k]} (${X.from}–${X.to}) --\n` + Object.keys(N).filter(v => X[v]).map(v => `${N[v]}: ${st(X[v])}`).join('\n')
-          + `\nEinzelaktien-Momentum (oberste 10 %, VOR Kosten und Steuern): ${st(X.stk)} gegen Markt ebenso ${st(X.mkt0)} · Vorsprung weg bei Kosten ab ${f1(X.stk && X.stk.be)} % pro Monat`; }).join('\n')
+          + `\nEinzelaktien-Momentum (oberste 10 %, VOR Kosten und Steuern): ${st(X.stk)} gegen Markt ebenso ${st(X.mkt0)} · Vorsprung weg bei Kosten ab ${f1(X.stk && X.stk.be)} % pro Monat`
+          + (X.lst ? `\nv62: Einzelaktien-Verlierer 3–5 Jahre (unterste 10 %, VOR Kosten und Steuern): ${st(X.lst)} · Vorsprung weg bei Kosten ab ${f1(X.lst.be)} % pro Monat` : ''); }).join('\n')
+        + (() => { const E = MO.etf; if (!E) return MO.etf_err ? `\nEchte Branchen-ETFs: Fehler ${MO.etf_err}` : ''; const EN = {hold: 'SPY (S&P 500) halten', t3: 'Top 3, Rückblick 12 Monate', t3a: 'Top 3, nur wenn besser als Tagesgeld', t2: 'Top 2, Rückblick 12 Monate', t3l6: 'Top 3, Rückblick 6 Monate', rv: 'UMKEHR: 3 größte Verlierer der letzten 5 Jahre'};
+            return `\n-- v62: Gegenprobe mit ECHTEN US-Branchen-ETFs (SPDR, ${E.n} Stück, Kurse ab ${E.from} bis ${E.to}, gleiche Regeln, mit Steuer) --\n` + ['all', 'h1', 'h2'].filter(k => E[k]).map(k => `${k === 'all' ? 'gesamt' : k === 'h1' ? '1. Hälfte' : '2. Hälfte'} (${E[k].from}–${E[k].to}): ` + Object.keys(EN).filter(v => E[k][v]).map(v => `${EN[v]} ${st(E[k][v])}`).join(' | ')).join('\n'); })()
         + `\n10-Jahres-Zeiträume, in denen ${MO.n12} Branchen Top 3 (vor Steuern) den Markt schlug: ${MO.w10 ?? '–'} %\n`; } }
   { const PA = D.pa || {}; if (PA.d || PA.h) { const Y = d => new Date(d * 864e5).getFullYear(), M = d => new Date(d * 864e5).toLocaleDateString('de-DE', {month: '2-digit', year: 'numeric'});
       const st = x => x ? `${f1(x.cagr)} % p.a., Rückgang ${f1(x.dd)} %, ${x.n} Trades (${f1(x.py)}/J.), Treffer ${x.win ?? '–'} %, Ø Gewinn ${f1(x.avgw)} R / Ø Verlust ${f1(x.avgl)} R, Profit-Faktor ${f1(x.pf)}` : '–';
@@ -5160,12 +5393,13 @@ html,body{overflow-x:hidden;max-width:100%}html{touch-action:pan-x pan-y;-webkit
   if (inc) { ib.classList.add('on'); document.documentElement.classList.add('incog'); ib.title = 'Inkognito an – tippen zum Ausschalten'; }
   ib.onclick = () => { try { sessionStorage.setItem('incog', inc ? '0' : '1'); } catch (e) {} location.reload(); };
   const nav = document.querySelector(document.documentElement.dataset.nav || '#nav'); if (!nav) return;
-  const go = d => { const k = ORD[(ORD.indexOf(me) + d + 3) % 3]; nav.style.transform = `translateX(${-d * 30}%)`; nav.style.opacity = '0'; setTimeout(() => { location.href = href(k); }, 140); };
+  const go = d => { const k = ORD[(ORD.indexOf(me) + d + 3) % 3]; nav.style.transform = `translateX(${-d * 30}%)`; nav.style.opacity = '0'; setTimeout(() => { location.replace(href(k)); }, 140); };   // v62/130/45: App-Wechsel ohne Verlaufsschritt – Zurück wechselt nie die App
   let x0 = null, y0 = 0, dx = 0, sw = false;
   nav.addEventListener('touchstart', e => { x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; dx = 0; sw = false; nav.classList.remove('navswipe'); }, {passive: true});
   nav.addEventListener('touchmove', e => { if (x0 == null) return; dx = e.touches[0].clientX - x0; const dy = e.touches[0].clientY - y0; if (sw || (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.4)) { sw = true; nav.style.transform = `translateX(${dx * .35}px)`; nav.style.opacity = String(Math.max(.4, 1 - Math.abs(dx) / 400)); } }, {passive: true});
   nav.addEventListener('touchend', () => { if (x0 == null) return; x0 = null; nav.classList.add('navswipe'); if (sw && Math.abs(dx) > 55) go(dx < 0 ? 1 : -1); else { nav.style.transform = ''; nav.style.opacity = ''; } });
   nav.addEventListener('click', e => { if (sw) { e.preventDefault(); e.stopPropagation(); sw = false; } }, true);
+  document.addEventListener('click', e => { const a = e.target.closest && e.target.closest('#appsw a'); if (!a || e.defaultPrevented) return; e.preventDefault(); if (!a.classList.contains('on')) location.replace(a.href); });
   addEventListener('pageshow', () => { nav.style.transform = ''; nav.style.opacity = ''; });
 } catch (e) {} })();
 /* Banking-Ansicht am PC: Abschnitte (Überschrift + Karten) nebeneinander */
