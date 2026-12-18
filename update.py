@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 64 – 18.12.2026 18:47
-APP_VERSION = "64 (18.12.2026 18:47)"
+# Aktien-Dashboard – Version 65 – 18.12.2026 19:07
+APP_VERSION = "65 (18.12.2026 19:07)"
 
 # ------------------------------------------------------------------ Kursarchiv (Minutenkurse) – eigener kleiner Lauf, nur Python-Bordmittel (v62/v130, v63/v131: Alpaca + schlanker Abruf)
 #   Aufruf: python3 update.py --archiv <ordner>   (Steuerdatei .github/workflows/kurse.yml, einmal täglich)
@@ -2229,6 +2229,7 @@ def crash_baro():
             te = (sc.reindex(sx.index, method="ffill").fillna(0).values >= 60)
             mi = [j for j in range(1, len(sx)) if sx.index[j].month != sx.index[j - 1].month]
             tt = tv_report(cc, dd_, rfd, te, "epbtd", mi)
+            BOT_IN.update(spx=sx, rfd=rfd)      # v65: für den Boden-Test
             tt["src"] = "S&P 500 (Kurs ohne Dividenden), Zins: 3-Monats-Satz" if rfm is not None else "S&P 500 (Kurs ohne Dividenden), Zins 2 %"
     except Exception as e:
         log(f"Trend-Varianten S&P 500: {e}")
@@ -2872,6 +2873,94 @@ def mom_etf(rf):
             v, n_o = mom_sim(Ss, rfe, top, 1, absf, win=wn, sgn=(-1 if key == "rv" else 1))
             k = (Ss.index >= a).argmax(); w = np.asarray(v)[k:]; o[key] = mom_stats(w / w[0] * 10000.0, None, n_o)
         o["from"] = f"{a.month:02d}/{a.year}"; o["to"] = f"{b.month:02d}/{b.year}"; out[pk] = o
+    return out
+
+
+# ------------------------------------------------------------------ v65: Boden-Test – früherer Wiedereinstieg nach Bärenmärkten (S&P 500 täglich, nur Auswertung)
+#   Ausstieg (für alle gleich): Monatsende-Schluss unter dem 10-Monats-Durchschnitt.  Wiedereinstieg „Basis“: Monatsende-Schluss wieder darüber.
+#   Frühere Wiedereinstiege (täglich, je nachdem was zuerst kommt – Signal oder Basis):
+#     E50: Schluss über der 50-Tage-Linie · EHL: dazu ein höheres Tief (Tief der letzten 20 Tage über dem Tief davor)
+#     EVX: Angstbarometer VIX war seit dem Ausstieg über 30 und ist auf unter 65 % seines Hochs gefallen (ab 1990)
+#     EBT: Breitenschub – Anteil der Branchen-ETFs über ihrer 50-Tage-Linie springt binnen 15 Tagen von höchstens 20 % auf mindestens 90 % (ab 1999)
+#   Schutz nach einem frühen Einstieg: fällt der Kurs unter das Tief der Ausstiegsphase → sofort wieder raus; nach 3 Monaten gilt wieder die Monatsregel.
+#   0,1 % je Wechsel, Tagesgeld mit 3-Monats-Zins, Dividenden aus den Shiller-Daten (wenn vorhanden). Ohne Steuern (wie die Trend-Varianten).
+BOT_IN = {}
+BOT = {}
+
+
+def bot_sim(c, days, rfd, dy, me, sig=None, guard=True):
+    n = len(c); s50 = pd.Series(c).rolling(50, min_periods=50).mean().values
+    mc = c[me]; s10 = pd.Series(mc).rolling(10, min_periods=10).mean().values; above = {j: (mc[k] > s10[k]) if s10[k] == s10[k] else True for k, j in enumerate(me)}
+    v = np.empty(n); v[0] = 1.0; pos = 1; mode = 0; trough = np.inf; t_in = 0; sw = 0; t_out = 0
+    for j in range(1, n):
+        g = (c[j] / c[j - 1] - 1 + dy[j]) if pos else rfd[j]
+        v[j] = v[j - 1] * (1 + g); new = pos
+        if pos:
+            if mode and guard and c[j] < trough: new = 0                       # frühes Signal war falsch → raus
+            elif mode and days[j] - t_in > 91: mode = 0
+            if new and not mode and j in above and not above[j]: new = 0
+        else:
+            trough = min(trough, c[j])
+            if j in above and above[j]: new = 1; mode = 0
+            elif sig is not None and sig(j, t_out): new = 1; mode = 1; t_in = days[j]
+        if new != pos:
+            v[j] *= 0.999; sw += 1; pos = new
+            if not pos: trough = c[j]; t_out = j
+    return v, sw
+
+
+def bot_stats(v, days, a, b, sw=None):
+    if b - a < 252: return None
+    w = v[a:b + 1] / v[a]; yrs = (days[b] - days[a]) / 365.25
+    return {"cagr": round((w[-1] ** (1 / yrs) - 1) * 100, 2), "dd": round(float((1 - w / np.maximum.accumulate(w)).max()) * 100, 1)}
+
+
+def bottom_test():
+    sx = BOT_IN.get("spx"); rfd = BOT_IN.get("rfd")
+    if sx is None or rfd is None or len(sx) < 3000: return {"err": "keine S&P-Tageskurse"}
+    idx = sx.index; c = sx.values.astype(float); days = np.array([x.toordinal() for x in idx], float); n = len(c)
+    dy = np.zeros(n); dsrc = "ohne Dividenden"
+    try:
+        if SHDF is not None and "d" in SHDF:
+            y = (SHDF["d"] / SHDF["p"]).dropna(); y.index = y.index + pd.offsets.MonthEnd(0)
+            dy = np.nan_to_num(y.reindex(idx, method="ffill").values / 252, nan=0.0); dsrc = "mit Dividenden (Shiller)"
+    except Exception:
+        pass
+    me = [j for j in range(n - 1) if idx[j + 1].month != idx[j].month]
+    s50 = pd.Series(c).rolling(50, min_periods=50).mean().values
+    def lo_hl(j, t0):
+        if j - t0 < 25 or s50[j] != s50[j] or c[j] <= s50[j]: return False
+        return c[j - 19:j + 1].min() > c[t0:j - 19].min()
+    VAR = {"E50": lambda j, t0: s50[j] == s50[j] and c[j] > s50[j], "EHL": lo_hl}
+    # VIX
+    vix = BOT_IN.get("vix")
+    if vix is not None and len(vix) > 1000:
+        vx = vix.reindex(idx).ffill().values; vm = pd.Series(vx).rolling(10, min_periods=5).mean().values
+        def evx(j, t0):
+            if not np.isfinite(vx[j]): return False
+            pk = np.nanmax(vx[t0:j + 1]) if j >= t0 else np.nan
+            return pk >= 30 and vx[j] < 0.65 * pk and vx[j] < vm[j]
+        VAR["EVX"] = evx
+    sec = BOT_IN.get("sect")
+    if sec is not None and sec.shape[1] >= 8:
+        S = sec.reindex(idx).ffill(); M = S.rolling(50, min_periods=50).mean(); ab = (S > M).astype(float).where(S.notna() & M.notna()).mean(axis=1).values.astype(float)
+        lo15 = pd.Series(ab).rolling(15, min_periods=5).min().values
+        VAR["EBT"] = lambda j, t0: np.isfinite(ab[j]) and ab[j] >= 0.9 and lo15[j] <= 0.2
+    R = {"hold": (np.cumprod(1 + np.r_[0.0, c[1:] / c[:-1] - 1] + np.r_[0.0, dy[1:]]), 0), "base": bot_sim(c, days, rfd, dy, me)}
+    for k, f in VAR.items(): R[k] = bot_sim(c, days, rfd, dy, me, f)
+    first = lambda y: int(np.searchsorted(days, dt.date(y, 1, 1).toordinal()))
+    a0 = first(idx[0].year + 1); per = {"all": (a0, n - 1)}; mid = (a0 + n - 1) // 2; per["h1"] = (a0, mid); per["h2"] = (mid, n - 1)
+    if "EVX" in VAR: per["p90"] = (first(1991), n - 1)
+    if "EBT" in VAR: per["p00"] = (int(np.argmax(np.isfinite(ab) & (np.arange(n) > 60))) + 1, n - 1)
+    out = {"src": dsrc, "per": {}}
+    for pk, (a, b) in per.items():
+        o = {"from": str(idx[a].year), "to": str(idx[b].year)}
+        for k, (v, sw) in R.items():
+            if k == "EVX" and pk not in ("p90", "p00") and idx[a].year < 1990: continue
+            if k == "EBT" and pk != "p00": continue
+            st = bot_stats(v, days, a, b)
+            if st: st["swy"] = round(sw / max(1, (days[-1] - days[0]) / 365.25), 1); o[k] = st
+        out["per"][pk] = o
     return out
 
 
@@ -3610,6 +3699,27 @@ def main():
         t0_ = time.time(); PA.update(pa_aktien(calD, np.asarray(P["ALLW"], float), rfd, [k for k in S if meta.get(k, {}).get("art") == "A"])); log(f"Price-Action-Test: {round(time.time() - t0_)} s, Tag {(PA.get('d') or {}).get('n')} / Stunde {(PA.get('h') or {}).get('n')} Aktien")
     except Exception as e:
         log(f"Price-Action-Test: {e}")
+    try:   # v65: Boden-Test (früherer Wiedereinstieg)
+        t0_ = time.time()
+        if OFFLINE:
+            rng = np.random.default_rng(65)
+            if BOT_IN.get("spx") is None:
+                ix = pd.date_range("1928-01-03", "2026-12-17", freq="B"); BOT_IN["spx"] = pd.Series(17 * np.exp(np.cumsum(rng.normal(.0003, .011, len(ix)))), index=ix); BOT_IN["rfd"] = np.full(len(ix), 0.03 / 252)
+            ix = BOT_IN["spx"].index
+            BOT_IN["vix"] = pd.Series(np.clip(18 + np.cumsum(rng.normal(0, 1.2, len(ix))) * 0.3, 9, 80), index=ix)[ix >= "1990-01-01"]
+            BOT_IN["sect"] = pd.DataFrame({f"S{i}": 100 * np.exp(np.cumsum(rng.normal(.0003, .012, len(ix)))) for i in range(9)}, index=ix)[ix >= "1998-12-22"]
+        else:
+            try:
+                BOT_IN["vix"] = yahoo_long("^VIX", 631152000)
+            except Exception as e:
+                log(f"Boden-Test VIX: {e}")
+            try:
+                BOT_IN["sect"] = pd.DataFrame({s_: yahoo_long(s_, 913000000) for s_ in ["XLB", "XLE", "XLF", "XLI", "XLK", "XLP", "XLU", "XLV", "XLY"]})
+            except Exception as e:
+                log(f"Boden-Test Branchen: {e}")
+        BOT.clear(); BOT.update(bottom_test()); log(f"Boden-Test: {round(time.time() - t0_)} s")
+    except Exception as e:
+        log(f"Boden-Test: {e}")
     try:   # v61: Momentum-Test (Kenneth French, ab 1926)
         t0_ = time.time(); MOMT.clear(); MOMT.update(mom_test()); log(f"Momentum-Test: {round(time.time() - t0_)} s")
     except Exception as e:
@@ -3618,7 +3728,7 @@ def main():
     names = {k: meta[k]["n"] for k in meta}
     payload = {"v": APP_VERSION, "updated": now.isoformat(timespec="seconds"), "rows": rows, "strats": STRATS, "pstrats": PSTRATS, "prules": PRULES, "names": names,
                "rf": rf, "rfsrc": rf_src, "infl": infl, "inflsrc": infl_src, "bmsrc": " → ".join(src), "repo": os.environ.get("GITHUB_REPOSITORY", ""),
-               "kq": KQ, "tt5": TT5, "pa": PA, "mom": MOMT, "tv": tv_out(), "zts": zt_surv(), "zt": {k: {"syms": v["syms"], "n1": len(v["x1"]), "n3": len(v["x3"]), "r1": round(float(np.mean(v["r1"])), 1) if v["r1"] else None, "r3": round(float(np.mean(v["r3"])), 1) if v["r3"] else None,
+               "kq": KQ, "tt5": TT5, "pa": PA, "mom": MOMT, "bot": BOT, "tv": tv_out(), "zts": zt_surv(), "zt": {k: {"syms": v["syms"], "n1": len(v["x1"]), "n3": len(v["x3"]), "r1": round(float(np.mean(v["r1"])), 1) if v["r1"] else None, "r3": round(float(np.mean(v["r3"])), 1) if v["r3"] else None,
                           "x1": round(float(np.mean(v["x1"])), 1) if v["x1"] else None, "x3": round(float(np.mean(v["x3"])), 1) if v["x3"] else None,
                           "m1": round(float(np.median(v["x1"])), 1) if v["x1"] else None, "m3": round(float(np.median(v["x3"])), 1) if v["x3"] else None,
                           "w1": round(sum(1 for x in v["x1"] if (x > 0) == (k[1] == "b")) / len(v["x1"]) * 100) if v["x1"] else None,
@@ -4903,6 +5013,11 @@ function rep3(){ const A = D.rows.filter(r => r.art === 'A'), W = A.filter(r => 
       const N = {L: 'Turtle mit Hebel (wie im Video)', N: 'Turtle ohne Hebel', Nx: 'Turtle ohne Hebel, ohne Bitcoin', H: 'Halten, 5 Werte gleich gewichtet', Hx: 'Halten, ohne Bitcoin gleich gewichtet'};
       o += `\n== TURTLE-TEST (v59, nur Auswertung) ==\nWerte: ${(T.assets || []).join(', ')} · ${Y(T.from)}–${Y(T.to)}, Teilung ${Y(T.mid)}. Kauf über 20-Tage-Hoch, Stopp 2 ATR bzw. 10-Tage-Tief, 2 % Risiko vom Höchststand, 0,1 % + 1 € je Order, Steuer jährlich. Gold/Silber als Terminkontrakt-Reihe von Yahoo, Hebel ohne Finanzierungskosten.\n`
         + ['L', 'N', 'Nx', 'H', 'Hx'].filter(k => T[k]).map(k => `${N[k]}: 1. Hälfte ${st(T[k].h1)} | 2. Hälfte ${st(T[k].h2)} | gesamt ${st(T[k].all)}`).join('\n') + '\n'; } }
+  { const B = D.bot || {}; if (B.per) { const N = {hold: 'S&P 500 halten', base: 'Basis: raus/rein am Monatsende (10-Monats-Linie)', E50: 'früher rein: Kurs über 50-Tage-Linie', EHL: 'früher rein: 50-Tage-Linie + höheres Tief', EVX: 'früher rein: Angstbarometer VIX fällt nach Ausschlag', EBT: 'früher rein: Breitenschub der Branchen'};
+      const P = {all: 'gesamt', h1: '1. Hälfte', h2: '2. Hälfte', p90: 'ab 1991 (mit VIX)', p00: 'ab 1999 (mit Breitenschub)'};
+      o += `\n== BODEN-TEST (v65, früherer Wiedereinstieg, nur Auswertung) ==\nS&P 500 täglich, ${B.src}. Ausstieg für alle gleich: Monatsende unter der 10-Monats-Linie. Früher Einstieg: wer zuerst kommt, Signal oder Basis; fällt der Kurs danach unter das Tief der Ausstiegsphase, sofort wieder raus. 0,1 % je Wechsel, Tagesgeld mit 3-Monats-Zins, ohne Steuern.\n`
+        + Object.keys(P).filter(k => B.per[k]).map(k => { const X = B.per[k]; return `-- ${P[k]} (${X.from}–${X.to}) --\n` + Object.keys(N).filter(v => X[v]).map(v => `${N[v]}: ${f1(X[v].cagr)} % p.a., Rückgang ${f1(X[v].dd)} %${v !== 'hold' ? ', ' + f1(X[v].swy) + ' Wechsel/J.' : ''}`).join('\n'); }).join('\n') + '\n'; }
+    else if (B.err) o += `\n== BODEN-TEST (v65) ==\n${B.err}\n`; }
   { const MO = D.mom || {}; if (MO.h1 || MO.h2) { const st = x => x ? `${f1(x.cagr)} % p.a., Rückgang ${f1(x.dd)} %${x.opy != null ? `, ${f1(x.opy)} Orders/J.` : ''}` : '–';
       const N = {hold: 'US-Gesamtmarkt halten', m12: `${MO.n12} Branchen, Top 3, monatlich`, m12q: `${MO.n12} Branchen, Top 3, vierteljährlich`, m12a: `${MO.n12} Branchen, Top 3, nur wenn besser als Tagesgeld`, m49: `${MO.n49} Branchen, Top 5, monatlich`, m49a: `${MO.n49} Branchen, Top 5, nur wenn besser als Tagesgeld`, re1: 'v64: Top 3, Tagesgeld-Filter, Wiedereinstieg schon nach 1 guten Monat', re3: 'v64: Top 3, Tagesgeld-Filter, Wiedereinstieg nach 3 guten Monaten', re6: 'v64: Top 3, Tagesgeld-Filter, Wiedereinstieg nach 6 guten Monaten', l1: 'v62: Rückblick 1 Monat', l3: 'v62: Rückblick 3 Monate (ohne letzten)', l6: 'v62: Rückblick 6 Monate (ohne letzten)', l9: 'v62: Rückblick 9 Monate (ohne letzten)', rv12: `v62: UMKEHR ${MO.n12} Branchen – 3 größte Verlierer der letzten 5 Jahre (ohne letztes Jahr), monatlich`, rv12y: `v62: UMKEHR ${MO.n12} Branchen – dasselbe, nur einmal im Jahr`, rv49: `v62: UMKEHR ${MO.n49} Branchen – 5 größte Verlierer`};
       const P = {h1: '1. Hälfte', h2: '2. Hälfte', p00: 'seit 2000'};
