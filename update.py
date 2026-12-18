@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 60 – 17.12.2026 18:13
-APP_VERSION = "60 (17.12.2026 18:13)"
+# Aktien-Dashboard – Version 61 – 18.12.2026 15:21
+APP_VERSION = "61 (18.12.2026 15:21)"
 import os, sys, json, time, math, re, datetime as dt
 import numpy as np
 import pandas as pd
@@ -2477,6 +2477,100 @@ def pa_aktien(calD, mkt, rfd, syms):
     return out
 
 
+# ------------------------------------------------------------------ v61: Momentum-Test mit Kenneth-French-Daten (Monatsrenditen ab 1926, inkl. verschwundener Firmen; nur Auswertung)
+#   Regeln (vorher festgelegt): Am Monatsende die Branchen mit der besten Rendite der letzten 12 Monate OHNE den letzten Monat („12-2“) wählen,
+#   im Folgemonat gleich gewichtet halten. Nur Branchen, die ausscheiden, werden verkauft (keine Umschichtung der übrigen).
+#   Varianten: 12 Branchen Top 3 monatlich / vierteljährlich / mit Absolut-Filter (nur wenn besser als Tagesgeld, sonst Tagesgeld), 49 Branchen Top 5 (mit/ohne Filter).
+#   Umsetzung wie mit Branchen-ETFs: 0,1 % + 1 € je Order, Steuer jährlich auf realisierte Gewinne (Teilfreistellung 30 %, 1.000 € frei, Verluste vorgetragen),
+#   am Ende alles verkauft und versteuert – die Messlatte (US-Gesamtmarkt halten) ebenso. Bargeld mit T-Bill-Zins.
+#   Einzelaktien: fertiges French-Portfolio „Gewinner 12 Monate (oberste 10 %)“ – nur vor Kosten und Steuern (Obergrenze), dazu die Kosten pro Monat, bei denen der Vorsprung weg wäre.
+MOMT = {}
+
+
+def mom_sim(R, rf, top, every=1, absf=False, tax=True):
+    """R: DataFrame Monatsrenditen (Branchen), rf: Series. Start 10.000 €, gibt Wertreihe (nach Steuer, am Ende liquidiert) und Orders zurück."""
+    X = R.values; T, N = X.shape; rfv = rf.reindex(R.index).fillna(0).values
+    lg = np.log1p(np.nan_to_num(X, nan=0.0)); ok = np.isfinite(X)
+    cs = np.vstack([np.zeros(N), np.cumsum(lg, axis=0)]); cnt = np.vstack([np.zeros(N), np.cumsum(ok, axis=0)])
+    crf = np.r_[0.0, np.cumsum(np.log1p(rfv))]
+    V = np.zeros(N); B = np.zeros(N); cash = 10000.0; yg = 0.0; carry = 0.0; orders = 0; out = np.full(T, np.nan); held = set()
+    yrs = R.index.year.values
+    def sell(i, amt):
+        nonlocal cash, yg, orders
+        if V[i] <= 0 or amt <= 0: return
+        f = min(1.0, amt / V[i]); proc = V[i] * f; g = proc - B[i] * f
+        V[i] -= proc; B[i] -= B[i] * f; cash += proc * 0.999 - 1; yg += g - proc * 0.001 - 1; orders += 1
+    for t in range(T):
+        if t >= 12 and t % every == 0:
+            m = cs[t - 1] - cs[t - 12]; c_ok = (cnt[t - 1] - cnt[t - 12]) >= 10
+            m = np.where(c_ok & ok[t - 1], m, -np.inf)
+            order = [i for i in np.argsort(-m) if np.isfinite(m[i])][:top]
+            if absf: order = [i for i in order if m[i] > crf[t - 1] - crf[t - 12]]
+            new = set(order)
+            for i in held - new: sell(i, V[i])
+            tot = cash + V.sum(); tgt = tot / top
+            for i in new - held:
+                amt = min(tgt, cash - 1.0) / 1.001
+                if amt > 50: V[i] += amt; B[i] += amt * 1.001 + 1; cash -= amt * 1.001 + 1; orders += 1
+            held = {i for i in new if V[i] > 0}
+        r = np.nan_to_num(X[t], nan=0.0); V *= 1 + r; cash *= 1 + rfv[t]
+        if tax and (t == T - 1 or yrs[t + 1] != yrs[t]):
+            base = yg * 0.7 + carry; tx = max(0.0, base - 1000.0) * 0.26375 if base > 0 else 0.0; carry = min(0.0, base); cash -= tx; yg = 0.0
+        out[t] = cash + V.sum()
+    if tax:                                  # am Ende alles verkaufen und versteuern
+        g = (V.sum() - B.sum()) * 0.7 + carry; out[-1] = cash + V.sum() - max(0.0, g - 1000.0) * 0.26375
+    return out, orders
+
+
+def mom_stats(v, idx, orders=None):
+    v = np.asarray(v, float); yrs = len(v) / 12
+    cagr = (v[-1] / 10000.0) ** (1 / yrs) - 1; dd = float((1 - v / np.maximum.accumulate(np.r_[10000.0, v])[1:]).max())
+    o = {"cagr": round(cagr * 100, 2), "dd": round(dd * 100, 1)}
+    if orders is not None: o["opy"] = round(orders / yrs, 1)
+    return o
+
+
+def mom_test():
+    out = {}
+    if OFFLINE:
+        idx = pd.date_range("1926-07-01", "2026-11-01", freq="MS"); rng = np.random.default_rng(61)
+        i12 = pd.DataFrame(rng.normal(.009, .055, (len(idx), 12)), index=idx); i49 = pd.DataFrame(rng.normal(.009, .07, (len(idx), 49)), index=idx)
+        i49.iloc[:60, :5] = np.nan
+        ff = pd.DataFrame({"Mkt-RF": rng.normal(.006, .045, len(idx)), "RF": .003}, index=idx); mo = pd.DataFrame({"Hi PRIOR": rng.normal(.012, .06, len(idx))}, index=idx)
+    else:
+        ff = french_table("F-F_Research_Data_Factors_CSV.zip"); i12 = french_table("12_Industry_Portfolios_CSV.zip")
+        i49 = french_table("49_Industry_Portfolios_CSV.zip"); mo = french_table("10_Portfolios_Prior_12_2_CSV.zip")
+    rf = ff["RF"]; mkt = (ff["Mkt-RF"] + ff["RF"]).to_frame("m")
+    i12 = i12.reindex(ff.index).dropna(how="all"); i49 = i49.reindex(ff.index).dropna(how="all")
+    per = {"h1": ("1927-01-01", "1976-12-01"), "h2": ("1977-01-01", "2099-01-01"), "p00": ("2000-01-01", "2099-01-01")}
+    VAR = [("m12", i12, 3, 1, False), ("m12q", i12, 3, 3, False), ("m12a", i12, 3, 1, True), ("m49", i49, 5, 1, False), ("m49a", i49, 5, 1, True)]
+    for pk, (a, b) in per.items():
+        o = {}; s0 = pd.Timestamp(a) - pd.DateOffset(months=12)          # 12 Monate Vorlauf für das erste Signal
+        sl = lambda D: D[(D.index >= s0) & (D.index <= pd.Timestamp(b))]
+        def cut(v, D): k = (D.index >= pd.Timestamp(a)).argmax(); w = np.asarray(v)[k:]; return w / w[0] * 10000.0, D.index[k:]
+        M = sl(mkt); hv, _ = mom_sim(M, rf, 1, 1, False)
+        w, ix = cut(hv, M); o["hold"] = mom_stats(w, ix); o["from"] = str(ix[0].year); o["to"] = str(ix[-1].year)
+        for key, D, top, ev, absf in VAR:
+            Dd = sl(D)
+            if len(Dd) < 60: continue
+            v, n_o = mom_sim(Dd, rf, top, ev, absf); w, ix2 = cut(v, Dd); o[key] = mom_stats(w, ix2, n_o)
+        # Einzelaktien-Momentum (vor Kosten und Steuern) gegen Markt (ebenso)
+        hi = sl(mo[mo.columns[-1]]); mk = sl(mkt["m"]); hi = hi[hi.index >= pd.Timestamp(a)]; mk = mk[mk.index >= pd.Timestamp(a)]
+        gh = (1 + hi.fillna(0)).cumprod().values * 10000; gm = (1 + mk.fillna(0)).cumprod().values * 10000
+        sh, sm = mom_stats(gh, hi.index), mom_stats(gm, mk.index)
+        sh["be"] = round(((1 + sh["cagr"] / 100) / (1 + sm["cagr"] / 100)) ** (1 / 12) * 100 - 100, 2)      # Kosten je Monat, bei denen der Vorsprung weg ist
+        o["stk"] = sh; o["mkt0"] = sm
+        out[pk] = o
+    try:   # Anteil der 10-Jahres-Zeiträume (monatlich verschoben), in denen 12 Branchen Top 3 vor Steuern besser war als der Markt
+        v12, _ = mom_sim(i12, rf, 3, 1, False, tax=False); vm = (1 + mkt["m"].reindex(i12.index).fillna(0)).cumprod().values * 10000
+        a1 = pd.Series(v12, index=i12.index); a2 = pd.Series(vm, index=i12.index); r1 = a1 / a1.shift(120); r2 = a2 / a2.shift(120); ok = r1.notna() & r2.notna()
+        out["w10"] = round(float((r1[ok] > r2[ok]).mean() * 100))
+    except Exception:
+        pass
+    out["n12"] = int(i12.shape[1]); out["n49"] = int(i49.shape[1])
+    return out
+
+
 def tv_out():
     # v57: Zusammenfassung der Trend-Varianten – Index (S&P 500, All-World) und über alle Einzelaktien (Median gegen Halten), dazu ohne die Top 10 %
     o = {"idx": TVI, "names": TV_NAMES}
@@ -3207,11 +3301,15 @@ def main():
         t0_ = time.time(); PA.update(pa_aktien(calD, np.asarray(P["ALLW"], float), rfd, [k for k in S if meta.get(k, {}).get("art") == "A"])); log(f"Price-Action-Test: {round(time.time() - t0_)} s, Tag {(PA.get('d') or {}).get('n')} / Stunde {(PA.get('h') or {}).get('n')} Aktien")
     except Exception as e:
         log(f"Price-Action-Test: {e}")
+    try:   # v61: Momentum-Test (Kenneth French, ab 1926)
+        t0_ = time.time(); MOMT.clear(); MOMT.update(mom_test()); log(f"Momentum-Test: {round(time.time() - t0_)} s")
+    except Exception as e:
+        log(f"Momentum-Test: {e}")
     now = dt.datetime.now(dt.timezone.utc)
     names = {k: meta[k]["n"] for k in meta}
     payload = {"v": APP_VERSION, "updated": now.isoformat(timespec="seconds"), "rows": rows, "strats": STRATS, "pstrats": PSTRATS, "prules": PRULES, "names": names,
                "rf": rf, "rfsrc": rf_src, "infl": infl, "inflsrc": infl_src, "bmsrc": " → ".join(src), "repo": os.environ.get("GITHUB_REPOSITORY", ""),
-               "kq": KQ, "tt5": TT5, "pa": PA, "tv": tv_out(), "zts": zt_surv(), "zt": {k: {"syms": v["syms"], "n1": len(v["x1"]), "n3": len(v["x3"]), "r1": round(float(np.mean(v["r1"])), 1) if v["r1"] else None, "r3": round(float(np.mean(v["r3"])), 1) if v["r3"] else None,
+               "kq": KQ, "tt5": TT5, "pa": PA, "mom": MOMT, "tv": tv_out(), "zts": zt_surv(), "zt": {k: {"syms": v["syms"], "n1": len(v["x1"]), "n3": len(v["x3"]), "r1": round(float(np.mean(v["r1"])), 1) if v["r1"] else None, "r3": round(float(np.mean(v["r3"])), 1) if v["r3"] else None,
                           "x1": round(float(np.mean(v["x1"])), 1) if v["x1"] else None, "x3": round(float(np.mean(v["x3"])), 1) if v["x3"] else None,
                           "m1": round(float(np.median(v["x1"])), 1) if v["x1"] else None, "m3": round(float(np.median(v["x3"])), 1) if v["x3"] else None,
                           "w1": round(sum(1 for x in v["x1"] if (x > 0) == (k[1] == "b")) / len(v["x1"]) * 100) if v["x1"] else None,
@@ -4438,6 +4536,13 @@ function rep3(){ const A = D.rows.filter(r => r.art === 'A'), W = A.filter(r => 
       const N = {L: 'Turtle mit Hebel (wie im Video)', N: 'Turtle ohne Hebel', Nx: 'Turtle ohne Hebel, ohne Bitcoin', H: 'Halten, 5 Werte gleich gewichtet', Hx: 'Halten, ohne Bitcoin gleich gewichtet'};
       o += `\n== TURTLE-TEST (v59, nur Auswertung) ==\nWerte: ${(T.assets || []).join(', ')} · ${Y(T.from)}–${Y(T.to)}, Teilung ${Y(T.mid)}. Kauf über 20-Tage-Hoch, Stopp 2 ATR bzw. 10-Tage-Tief, 2 % Risiko vom Höchststand, 0,1 % + 1 € je Order, Steuer jährlich. Gold/Silber als Terminkontrakt-Reihe von Yahoo, Hebel ohne Finanzierungskosten.\n`
         + ['L', 'N', 'Nx', 'H', 'Hx'].filter(k => T[k]).map(k => `${N[k]}: 1. Hälfte ${st(T[k].h1)} | 2. Hälfte ${st(T[k].h2)} | gesamt ${st(T[k].all)}`).join('\n') + '\n'; } }
+  { const MO = D.mom || {}; if (MO.h1 || MO.h2) { const st = x => x ? `${f1(x.cagr)} % p.a., Rückgang ${f1(x.dd)} %${x.opy != null ? `, ${f1(x.opy)} Orders/J.` : ''}` : '–';
+      const N = {hold: 'US-Gesamtmarkt halten', m12: `${MO.n12} Branchen, Top 3, monatlich`, m12q: `${MO.n12} Branchen, Top 3, vierteljährlich`, m12a: `${MO.n12} Branchen, Top 3, nur wenn besser als Tagesgeld`, m49: `${MO.n49} Branchen, Top 5, monatlich`, m49a: `${MO.n49} Branchen, Top 5, nur wenn besser als Tagesgeld`};
+      const P = {h1: '1. Hälfte', h2: '2. Hälfte', p00: 'seit 2000'};
+      o += `\n== MOMENTUM-TEST (v61, Kenneth-French-Daten inkl. verschwundener Firmen, nur Auswertung) ==\nMonatsende: Branchen mit der besten Rendite der letzten 12 Monate ohne den letzten Monat kaufen, gleich gewichtet; nur ausscheidende Branchen werden verkauft. Wie mit Branchen-ETFs: 0,1 % + 1 € je Order, Steuer jährlich (Teilfreistellung 30 %, 1.000 € frei), am Ende alles verkauft und versteuert – Messlatte ebenso. US-Markt, Renditen mit Dividenden.\n`
+        + Object.keys(P).filter(k => MO[k]).map(k => { const X = MO[k]; return `-- ${P[k]} (${X.from}–${X.to}) --\n` + Object.keys(N).filter(v => X[v]).map(v => `${N[v]}: ${st(X[v])}`).join('\n')
+          + `\nEinzelaktien-Momentum (oberste 10 %, VOR Kosten und Steuern): ${st(X.stk)} gegen Markt ebenso ${st(X.mkt0)} · Vorsprung weg bei Kosten ab ${f1(X.stk && X.stk.be)} % pro Monat`; }).join('\n')
+        + `\n10-Jahres-Zeiträume, in denen ${MO.n12} Branchen Top 3 (vor Steuern) den Markt schlug: ${MO.w10 ?? '–'} %\n`; } }
   { const PA = D.pa || {}; if (PA.d || PA.h) { const Y = d => new Date(d * 864e5).getFullYear(), M = d => new Date(d * 864e5).toLocaleDateString('de-DE', {month: '2-digit', year: 'numeric'});
       const st = x => x ? `${f1(x.cagr)} % p.a., Rückgang ${f1(x.dd)} %, ${x.n} Trades (${f1(x.py)}/J.), Treffer ${x.win ?? '–'} %, Ø Gewinn ${f1(x.avgw)} R / Ø Verlust ${f1(x.avgl)} R, Profit-Faktor ${f1(x.pf)}` : '–';
       const N = {T3: 'Ziel 3R', T4: 'Ziel 4R', TC: 'ohne Ziel (nur Stopp/Trendbruch)', T3s25: 'Ziel 3R, Stopp-Verluste +0,25 R', T3s50: 'Ziel 3R, Stopp-Verluste +0,5 R', T3x10: 'Ziel 3R, ohne die 10 % erfolgreichsten Aktien'};
