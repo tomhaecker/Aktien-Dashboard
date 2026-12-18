@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 63 – 18.12.2026 18:08
-APP_VERSION = "63 (18.12.2026 18:08)"
+# Aktien-Dashboard – Version 64 – 18.12.2026 18:47
+APP_VERSION = "64 (18.12.2026 18:47)"
 
 # ------------------------------------------------------------------ Kursarchiv (Minutenkurse) – eigener kleiner Lauf, nur Python-Bordmittel (v62/v130, v63/v131: Alpaca + schlanker Abruf)
 #   Aufruf: python3 update.py --archiv <ordner>   (Steuerdatei .github/workflows/kurse.yml, einmal täglich)
@@ -26,6 +26,7 @@ if len(_sys.argv) > 2 and _sys.argv[1] == "--archiv":
     except Exception:
         pass
     _NEW, _DEL = [], []
+    _ALP = {}
     _GIT = _os.path.isdir(_os.path.join(_OUT, ".git"))
 
     def _has(p):
@@ -45,6 +46,14 @@ if len(_sys.argv) > 2 and _sys.argv[1] == "--archiv":
         for p in _DEL: _HAVE.pop(p, None)
         _NEW.clear(); _DEL.clear()
         if final or not _GIT: return
+        try:        # v64: Zwischenstand für die Anzeige in der App (sonst erst am Ende sichtbar)
+            sb = "m1" if "Aktien" in _RN else "k1m"; _os.makedirs(_os.path.join(_OUT, sb), exist_ok=True)
+            snap = dict(_ST, files=sum(1 for k in _HAVE if k.endswith((".gz", ".xz"))), mb=round(sum(v for k, v in _HAVE.items() if k.endswith((".gz", ".xz"))) / 2 ** 20, 1), laeuft=1)
+            if "alpaca" in _ST or _ALP: snap["alpaca"] = dict(_ALP, more=True, mb=round(sum(v for k, v in _HAVE.items() if k.startswith("a1m/")) / 2 ** 20, 1))
+            with open(_os.path.join(_OUT, sb, "status.json"), "w") as f: _js.dump(snap, f, ensure_ascii=False)
+            g("add", "--", f"{sb}/status.json")
+        except Exception:
+            pass
         r = g("commit", "-q", "-m", f"Kursarchiv {_NOW:%Y-%m-%d} (Teil)")
         if r.returncode == 0:
             r = g("push", "-q", "origin", "kurse")
@@ -107,7 +116,7 @@ if len(_sys.argv) > 2 and _sys.argv[1] == "--archiv":
         _ST["syms"] = len(syms); _flush()
         # ---- Alpaca: US-Minutenhistorie ab 2016 (einmalig, in Portionen über mehrere Läufe)
         ak, asec = _os.environ.get("ALPACA_KEY", "").strip(), _os.environ.get("ALPACA_SECRET", "").strip()
-        A = {"syms": 0, "done": 0, "months": 0}
+        A = _ALP; A.update({"syms": 0, "done": 0, "months": 0})
         if not (ak and asec):
             A["info"] = "keine Secrets ALPACA_KEY / ALPACA_SECRET"
         else:
@@ -2727,6 +2736,7 @@ def mom_sim(R, rf, top, every=1, absf=False, tax=True, win=(12, 1), sgn=1):
     lg = np.log1p(np.nan_to_num(X, nan=0.0)); ok = np.isfinite(X)
     cs = np.vstack([np.zeros(N), np.cumsum(lg, axis=0)]); cnt = np.vstack([np.zeros(N), np.cumsum(ok, axis=0)])
     crf = np.r_[0.0, np.cumsum(np.log1p(rfv))]
+    inn = np.ones(N, bool)
     V = np.zeros(N); B = np.zeros(N); cash = 10000.0; yg = 0.0; carry = 0.0; orders = 0; out = np.full(T, np.nan); held = set()
     yrs = R.index.year.values
     def sell(i, amt):
@@ -2740,7 +2750,12 @@ def mom_sim(R, rf, top, every=1, absf=False, tax=True, win=(12, 1), sgn=1):
             m = cs[t - e_] - cs[t - f_]; c_ok = (cnt[t - e_] - cnt[t - f_]) >= 0.8 * (f_ - e_)
             m = np.where(c_ok & ok[t - 1], sgn * m, -np.inf)
             order = [i for i in np.argsort(-m) if np.isfinite(m[i])][:top]
-            if absf: order = [i for i in order if sgn * m[i] > crf[t - e_] - crf[t - f_]]
+            if absf is True: order = [i for i in order if sgn * m[i] > crf[t - e_] - crf[t - f_]]
+            elif absf:          # v64: raus, wenn 12 Monate schlechter als Tagesgeld – wieder rein, sobald die letzten k Monate besser als Tagesgeld sind (früherer Wiedereinstieg)
+                k_ = int(absf); ex12 = m - (crf[t - e_] - crf[t - f_]); sh = (cs[t] - cs[t - k_]) - (crf[t] - crf[t - k_])
+                for i in range(N):
+                    if np.isfinite(ex12[i]): inn[i] = (ex12[i] > 0) if inn[i] else (sh[i] > 0)
+                order = [i for i in order if inn[i]]
             new = set(order)
             for i in held - new: sell(i, V[i])
             tot = cash + V.sum(); tgt = tot / top
@@ -2786,6 +2801,7 @@ def mom_test():
     VAR = [("m12", i12, 3, 1, False, (12, 1), 1), ("m12q", i12, 3, 3, False, (12, 1), 1), ("m12a", i12, 3, 1, True, (12, 1), 1), ("m49", i49, 5, 1, False, (12, 1), 1), ("m49a", i49, 5, 1, True, (12, 1), 1),
            # v62: andere Rückblicke (jeweils ohne den letzten Monat) und die Umkehr-Strategie (Verlierer der letzten 5 Jahre ohne das letzte Jahr kaufen)
            ("l3", i12, 3, 1, False, (3, 1), 1), ("l6", i12, 3, 1, False, (6, 1), 1), ("l9", i12, 3, 1, False, (9, 1), 1), ("l1", i12, 3, 1, False, (1, 0), 1),
+           ("re1", i12, 3, 1, 1, (12, 1), 1), ("re3", i12, 3, 1, 3, (12, 1), 1), ("re6", i12, 3, 1, 6, (12, 1), 1),
            ("rv12", i12, 3, 1, False, (60, 12), -1), ("rv12y", i12, 3, 12, False, (60, 12), -1), ("rv49", i49, 5, 1, False, (60, 12), -1)]
     for pk, (a, b) in per.items():
         o = {}; s0 = pd.Timestamp(a) - pd.DateOffset(months=12)          # 12 Monate Vorlauf für das erste Signal
@@ -2850,7 +2866,7 @@ def mom_etf(rf):
         sub = lambda D: D[(D.index >= a - pd.DateOffset(months=12)) & (D.index <= b)]
         def cut(v, D): k = (D.index >= a).argmax(); w = np.asarray(v)[k:]; return w / w[0] * 10000.0
         Sp = sub(spy); v, _ = mom_sim(Sp, rfe, 1, 1, False); o["hold"] = mom_stats(cut(v, Sp), None)
-        for key, top, wn, absf in (("t3", 3, (12, 1), False), ("t3a", 3, (12, 1), True), ("t2", 2, (12, 1), False), ("t3l6", 3, (6, 1), False), ("rv", 3, (60, 12), False)):
+        for key, top, wn, absf in (("t3", 3, (12, 1), False), ("t3a", 3, (12, 1), True), ("t3r1", 3, (12, 1), 1), ("t3r3", 3, (12, 1), 3), ("t3r6", 3, (12, 1), 6), ("t2", 2, (12, 1), False), ("t3l6", 3, (6, 1), False), ("rv", 3, (60, 12), False)):
             Ss = sub(S) if key != "rv" else S[(S.index >= a - pd.DateOffset(months=60)) & (S.index <= b)]
             if key == "rv" and S.index[0] > a - pd.DateOffset(months=60): continue      # Umkehr braucht 5 Jahre Vorlauf → nur 2. Hälfte
             v, n_o = mom_sim(Ss, rfe, top, 1, absf, win=wn, sgn=(-1 if key == "rv" else 1))
@@ -4236,7 +4252,7 @@ html.shotwide *{overflow-x:visible!important}html.shotwide .wrap{max-width:none!
   const etaTxt = j => { if (j.st !== 'run' || !j.dur || !j.rs) return ''; const left = (j.rs + j.dur * 1000 - Date.now()) / 60000;
     return left > 1.5 ? `noch ca. ${Math.round(left)} Min.` : left > -Math.max(3, j.dur / 60 * 0.25) ? 'gleich fertig' : 'dauert länger als üblich'; };
   // v62/130/45: Kursarchiv – eigene Steuerdatei kurse.yml in beiden Repos, sammelt täglich Minutenkurse in den Zweig „kurse“
-  const KURSE_YML = "# Kursarchiv – Minutenkurse sammeln (eigener kleiner Lauf, getrennt vom großen) – Stand v63/v131\nname: Kursarchiv\n\non:\n  schedule:\n    - cron: \"41 6 * * *\"   # täglich früh (UTC), nach US-Börsenschluss\n  workflow_dispatch:\n\npermissions:\n  contents: write\n\nconcurrency:\n  group: kurse\n  cancel-in-progress: false\n\njobs:\n  archiv:\n    runs-on: ubuntu-latest\n    timeout-minutes: 340\n    steps:\n      - name: Code holen\n        uses: actions/checkout@v4\n        with:\n          path: code\n      - name: Archiv-Zweig vorbereiten (nur die Liste, ohne die Dateien herunterzuladen)\n        env:\n          TOKEN: ${{ github.token }}\n        run: |\n          URL=\"https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}\"\n          if git ls-remote --exit-code --heads \"$URL\" kurse >/dev/null 2>&1; then\n            git clone -q --depth 1 --filter=blob:none --no-checkout --branch kurse \"$URL\" data\n            cd data && git reset -q\n            git ls-tree -r -l HEAD > ../vorhanden.txt\n            git checkout HEAD -- m1/status.json 2>/dev/null || true\n            git checkout HEAD -- k1m/status.json 2>/dev/null || true\n          else\n            mkdir data && cd data && git init -q -b kurse && git remote add origin \"$URL\" && : > ../vorhanden.txt\n          fi\n          git config user.name \"Kursarchiv\"\n          git config user.email \"kursarchiv@users.noreply.github.com\"\n      - name: Minutenkurse holen und speichern\n        env:\n          ALPACA_KEY: ${{ secrets.ALPACA_KEY }}\n          ALPACA_SECRET: ${{ secrets.ALPACA_SECRET }}\n          ARCHIV_MIN: \"300\"\n        run: python3 code/update.py --archiv data\n";
+  const KURSE_YML = "# Kursarchiv – Minutenkurse sammeln (eigener kleiner Lauf, getrennt vom großen) – Stand v63/v131 · Finanzen 46: macht von selbst weiter, bis die Historie komplett ist\nname: Kursarchiv\n\non:\n  schedule:\n    - cron: \"41 6 * * *\"   # täglich früh (UTC), nach US-Börsenschluss\n  workflow_dispatch:\n\npermissions:\n  contents: write\n  actions: write      # nur um sich selbst noch einmal zu starten, solange Historie fehlt\n\nconcurrency:\n  group: kurse\n  cancel-in-progress: false\n\njobs:\n  archiv:\n    runs-on: ubuntu-latest\n    timeout-minutes: 340\n    steps:\n      - name: Code holen\n        uses: actions/checkout@v4\n        with:\n          path: code\n      - name: Archiv-Zweig vorbereiten (nur die Liste, ohne die Dateien herunterzuladen)\n        env:\n          TOKEN: ${{ github.token }}\n        run: |\n          URL=\"https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}\"\n          if git ls-remote --exit-code --heads \"$URL\" kurse >/dev/null 2>&1; then\n            git clone -q --depth 1 --filter=blob:none --no-checkout --branch kurse \"$URL\" data\n            cd data && git reset -q\n            git ls-tree -r -l HEAD > ../vorhanden.txt\n            git checkout HEAD -- m1/status.json 2>/dev/null || true\n            git checkout HEAD -- k1m/status.json 2>/dev/null || true\n          else\n            mkdir data && cd data && git init -q -b kurse && git remote add origin \"$URL\" && : > ../vorhanden.txt\n          fi\n          git config user.name \"Kursarchiv\"\n          git config user.email \"kursarchiv@users.noreply.github.com\"\n      - name: Minutenkurse holen und speichern\n        env:\n          ALPACA_KEY: ${{ secrets.ALPACA_KEY }}\n          ALPACA_SECRET: ${{ secrets.ALPACA_SECRET }}\n          ARCHIV_MIN: \"300\"\n        run: python3 code/update.py --archiv data\n      - name: Weitermachen, falls noch Historie fehlt\n        env:\n          GH_TOKEN: ${{ github.token }}\n        run: |\n          python3 -c \"import json,os,sys;L=[json.load(open(p)) for p in ('data/m1/status.json','data/k1m/status.json') if os.path.exists(p)];s=L[0] if L else {};m=s.get('more') or (s.get('alpaca') or {}).get('more');sys.exit(0 if m and s.get('new',0)>0 else 1)\" && gh workflow run kurse.yml --ref main -R \"$GITHUB_REPOSITORY\" && echo \"nächster Lauf gestartet\" || echo \"fertig – kein weiterer Lauf nötig\"\n";
   let arcMsg = '', arcSt = {};
   async function arcSetup(){ arcMsg = 'richte ein …'; paint(); const out = [];
     for (const app of ['Aktien', 'Krypto']) { const repo = REPOS[app], path = '.github/workflows/kurse.yml';
@@ -4254,7 +4270,7 @@ html.shotwide *{overflow-x:visible!important}html.shotwide .wrap{max-width:none!
       catch (e) { arcSt[app] = e.status === 404 ? {none: 1} : {e: errTxt(e)}; } }
     paint(); }
   const arcLine = app => { const s = arcSt[app]; if (!s) return 'lädt …'; if (s.none) return 'noch nichts gesammelt'; if (s.e) return s.e;
-    const a = s.alpaca, al = !a ? '' : a.info ? ' · Alpaca: ' + a.info : ` · Alpaca-Historie: ${a.done} von ${a.syms} Werten${a.more ? ' (geht morgen weiter)' : ' ✓'}, ${String(a.mb || 0).replace('.', ',')} MB`;
+    const a = s.alpaca, al = !a ? '' : a.info ? ' · Alpaca: ' + a.info : ` · Alpaca-Historie: ${a.done} von ${a.syms} Werten${a.more ? ' (läuft weiter)' : ' ✓'}, ${String(a.mb || 0).replace('.', ',')} MB`;
     return `zuletzt ${s.run} · ${s.files} Dateien, ${String(s.mb).replace('.', ',')} MB${s.more ? ' · holt noch Historie nach' : ''}${al}${s.err && s.err.length ? ' · ' + s.err.length + ' Hinweis(e): ' + s.err.slice(0, 2).join(' / ') : ''}`; };
   window.OPS_ETA = etaTxt;
   function jobRow(j){ const s0 = ST[j.st] || ['', ''], et = etaTxt(j), s = et ? [s0[0] + ' · ' + et, s0[1]] : s0; const age = Math.round((Date.now() - (j.te || j.t)) / 60000);
@@ -4888,13 +4904,13 @@ function rep3(){ const A = D.rows.filter(r => r.art === 'A'), W = A.filter(r => 
       o += `\n== TURTLE-TEST (v59, nur Auswertung) ==\nWerte: ${(T.assets || []).join(', ')} · ${Y(T.from)}–${Y(T.to)}, Teilung ${Y(T.mid)}. Kauf über 20-Tage-Hoch, Stopp 2 ATR bzw. 10-Tage-Tief, 2 % Risiko vom Höchststand, 0,1 % + 1 € je Order, Steuer jährlich. Gold/Silber als Terminkontrakt-Reihe von Yahoo, Hebel ohne Finanzierungskosten.\n`
         + ['L', 'N', 'Nx', 'H', 'Hx'].filter(k => T[k]).map(k => `${N[k]}: 1. Hälfte ${st(T[k].h1)} | 2. Hälfte ${st(T[k].h2)} | gesamt ${st(T[k].all)}`).join('\n') + '\n'; } }
   { const MO = D.mom || {}; if (MO.h1 || MO.h2) { const st = x => x ? `${f1(x.cagr)} % p.a., Rückgang ${f1(x.dd)} %${x.opy != null ? `, ${f1(x.opy)} Orders/J.` : ''}` : '–';
-      const N = {hold: 'US-Gesamtmarkt halten', m12: `${MO.n12} Branchen, Top 3, monatlich`, m12q: `${MO.n12} Branchen, Top 3, vierteljährlich`, m12a: `${MO.n12} Branchen, Top 3, nur wenn besser als Tagesgeld`, m49: `${MO.n49} Branchen, Top 5, monatlich`, m49a: `${MO.n49} Branchen, Top 5, nur wenn besser als Tagesgeld`, l1: 'v62: Rückblick 1 Monat', l3: 'v62: Rückblick 3 Monate (ohne letzten)', l6: 'v62: Rückblick 6 Monate (ohne letzten)', l9: 'v62: Rückblick 9 Monate (ohne letzten)', rv12: `v62: UMKEHR ${MO.n12} Branchen – 3 größte Verlierer der letzten 5 Jahre (ohne letztes Jahr), monatlich`, rv12y: `v62: UMKEHR ${MO.n12} Branchen – dasselbe, nur einmal im Jahr`, rv49: `v62: UMKEHR ${MO.n49} Branchen – 5 größte Verlierer`};
+      const N = {hold: 'US-Gesamtmarkt halten', m12: `${MO.n12} Branchen, Top 3, monatlich`, m12q: `${MO.n12} Branchen, Top 3, vierteljährlich`, m12a: `${MO.n12} Branchen, Top 3, nur wenn besser als Tagesgeld`, m49: `${MO.n49} Branchen, Top 5, monatlich`, m49a: `${MO.n49} Branchen, Top 5, nur wenn besser als Tagesgeld`, re1: 'v64: Top 3, Tagesgeld-Filter, Wiedereinstieg schon nach 1 guten Monat', re3: 'v64: Top 3, Tagesgeld-Filter, Wiedereinstieg nach 3 guten Monaten', re6: 'v64: Top 3, Tagesgeld-Filter, Wiedereinstieg nach 6 guten Monaten', l1: 'v62: Rückblick 1 Monat', l3: 'v62: Rückblick 3 Monate (ohne letzten)', l6: 'v62: Rückblick 6 Monate (ohne letzten)', l9: 'v62: Rückblick 9 Monate (ohne letzten)', rv12: `v62: UMKEHR ${MO.n12} Branchen – 3 größte Verlierer der letzten 5 Jahre (ohne letztes Jahr), monatlich`, rv12y: `v62: UMKEHR ${MO.n12} Branchen – dasselbe, nur einmal im Jahr`, rv49: `v62: UMKEHR ${MO.n49} Branchen – 5 größte Verlierer`};
       const P = {h1: '1. Hälfte', h2: '2. Hälfte', p00: 'seit 2000'};
       o += `\n== MOMENTUM-TEST (v61, Kenneth-French-Daten inkl. verschwundener Firmen, nur Auswertung) ==\nMonatsende: Branchen mit der besten Rendite der letzten 12 Monate ohne den letzten Monat kaufen, gleich gewichtet; nur ausscheidende Branchen werden verkauft. Wie mit Branchen-ETFs: 0,1 % + 1 € je Order, Steuer jährlich (Teilfreistellung 30 %, 1.000 € frei), am Ende alles verkauft und versteuert – Messlatte ebenso. US-Markt, Renditen mit Dividenden.\n`
         + Object.keys(P).filter(k => MO[k]).map(k => { const X = MO[k]; return `-- ${P[k]} (${X.from}–${X.to}) --\n` + Object.keys(N).filter(v => X[v]).map(v => `${N[v]}: ${st(X[v])}`).join('\n')
           + `\nEinzelaktien-Momentum (oberste 10 %, VOR Kosten und Steuern): ${st(X.stk)} gegen Markt ebenso ${st(X.mkt0)} · Vorsprung weg bei Kosten ab ${f1(X.stk && X.stk.be)} % pro Monat`
           + (X.lst ? `\nv62: Einzelaktien-Verlierer 3–5 Jahre (unterste 10 %, VOR Kosten und Steuern): ${st(X.lst)} · Vorsprung weg bei Kosten ab ${f1(X.lst.be)} % pro Monat` : ''); }).join('\n')
-        + (() => { const E = MO.etf; if (!E) return MO.etf_err ? `\nEchte Branchen-ETFs: Fehler ${MO.etf_err}` : ''; const EN = {hold: 'SPY (S&P 500) halten', t3: 'Top 3, Rückblick 12 Monate', t3a: 'Top 3, nur wenn besser als Tagesgeld', t2: 'Top 2, Rückblick 12 Monate', t3l6: 'Top 3, Rückblick 6 Monate', rv: 'UMKEHR: 3 größte Verlierer der letzten 5 Jahre'};
+        + (() => { const E = MO.etf; if (!E) return MO.etf_err ? `\nEchte Branchen-ETFs: Fehler ${MO.etf_err}` : ''; const EN = {hold: 'SPY (S&P 500) halten', t3: 'Top 3, Rückblick 12 Monate', t3a: 'Top 3, nur wenn besser als Tagesgeld', t3r1: 'v64: dasselbe, Wiedereinstieg nach 1 gutem Monat', t3r3: 'v64: Wiedereinstieg nach 3 guten Monaten', t3r6: 'v64: Wiedereinstieg nach 6 guten Monaten', t2: 'Top 2, Rückblick 12 Monate', t3l6: 'Top 3, Rückblick 6 Monate', rv: 'UMKEHR: 3 größte Verlierer der letzten 5 Jahre'};
             return `\n-- v62: Gegenprobe mit ECHTEN US-Branchen-ETFs (SPDR, ${E.n} Stück, Kurse ab ${E.from} bis ${E.to}, gleiche Regeln, mit Steuer) --\n` + ['all', 'h1', 'h2'].filter(k => E[k]).map(k => `${k === 'all' ? 'gesamt' : k === 'h1' ? '1. Hälfte' : '2. Hälfte'} (${E[k].from}–${E[k].to}): ` + Object.keys(EN).filter(v => E[k][v]).map(v => `${EN[v]} ${st(E[k][v])}`).join(' | ')).join('\n'); })()
         + `\n10-Jahres-Zeiträume, in denen ${MO.n12} Branchen Top 3 (vor Steuern) den Markt schlug: ${MO.w10 ?? '–'} %\n`; } }
   { const PA = D.pa || {}; if (PA.d || PA.h) { const Y = d => new Date(d * 864e5).getFullYear(), M = d => new Date(d * 864e5).toLocaleDateString('de-DE', {month: '2-digit', year: 'numeric'});
