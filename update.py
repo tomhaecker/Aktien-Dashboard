@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 69 – 18.12.2026 20:39
-APP_VERSION = "69 (18.12.2026 20:39)"
+# Aktien-Dashboard – Version 70 – 18.12.2026 21:12
+APP_VERSION = "70 (18.12.2026 21:12)"
 
 # ------------------------------------------------------------------ Kursarchiv (Minutenkurse) – eigener kleiner Lauf, nur Python-Bordmittel (v62/v130, v63/v131: Alpaca + schlanker Abruf)
 #   Aufruf: python3 update.py --archiv <ordner>   (Steuerdatei .github/workflows/kurse.yml, einmal täglich)
@@ -3241,6 +3241,7 @@ def mix_test():
     j00 = int(np.searchsorted(np.array([x.toordinal() for x in idx]), dt.date(2000, 1, 1).toordinal()))
     if j00 > a0: per["p00"] = (j00, n - 1)
     PL = {"hS": (np.zeros(n), np.ones(n, np.int8)), "s3": (W3, Inv), "zeit": (Wt, Inv), "teuer": (Wv, Inv), "woche": (WW, InvW), "halb": (np.full(n, 0.5), np.ones(n, np.int8))}
+    BOT_IN["mix_state"] = (rq, rs, r_f, dict(PL, hQ=(np.ones(n), np.ones(n, np.int8)), mS=(np.zeros(n), Inv)), idx, me)      # v70: für den Sparplan-Test
     out = {"per": {}}
     for pk, (a, b) in per.items():
         o = {"from": str(idx[a].year), "to": str(idx[b].year)}
@@ -3248,6 +3249,48 @@ def mix_test():
             o[key] = {"vor": mix_sim(rq, rs, r_f, W, I, yrs, a, b, tax=False), "nach": mix_sim(rq, rs, r_f, W, I, yrs, a, b, tax=True)}
         out["per"][pk] = o
     out["jetzt"] = {"inv": int(Inv[-1]), "zeit": round(float(Wt[-1]) * 100), "teuer": round(float(Wv[-1]) * 100), "z": None if not me or not np.isfinite(Z.get(me[-1], np.nan)) else round(float(Z[me[-1]]), 2)}
+    return out
+
+
+# ------------------------------------------------------------------ v70: Sparplan-Test fürs Altersvorsorgedepot (nur Auswertung)
+#   Im Altersvorsorgedepot fällt bis zur Rente keine Steuer an – Umschichten ist steuerfrei. Deshalb: ohne Steuer, 150 € je Monat (1.800 €/Jahr),
+#   Einzahlung am Monatsende in die aktuelle Aufteilung, Umschichten nach den Regeln aus v68/v69, 0,1 % je Umschichtung + 1 € je Order.
+#   Gemessen über viele 20-Jahres-Zeiträume (Start alle 3 Monate): Endwert in €, Mittelwert/Median/schlechtester Fall, wie oft besser als S&P-Halten.
+SAV = {}
+
+
+def sav_sim(Rq, Rs, rfd, Wq, Inv, me_set, a, b, monthly=150.0):
+    q = s = c = 0.0; paid = 0.0
+    for j in range(a + 1, b + 1):
+        q *= 1 + Rq[j]; s *= 1 + Rs[j]; c *= 1 + rfd[j]
+        if Wq[j] != Wq[j - 1] or Inv[j] != Inv[j - 1]:
+            tot = q + s + c; tq = tot * Wq[j] * Inv[j]; ts = tot * (1 - Wq[j]) * Inv[j]; moved = abs(tq - q) + abs(ts - s)
+            if moved > 0.1 * tot or Inv[j] != Inv[j - 1]:
+                tot -= moved * 0.001 + 2.0 * (moved > 0); q, s = tot * Wq[j] * Inv[j], tot * (1 - Wq[j]) * Inv[j]; c = tot - q - s
+        if j in me_set:
+            q += monthly * Wq[j] * Inv[j]; s += monthly * (1 - Wq[j]) * Inv[j]; c += monthly * (1 - Inv[j]); paid += monthly
+    return q + s + c, paid
+
+
+def sav_test():
+    st = BOT_IN.get("mix_state")
+    if not st: return {"err": "keine Daten aus dem Nasdaq-Test"}
+    rq, rs, rf, PL, idx, me = st
+    n = len(idx); ms = set(me); L = 20 * 252
+    starts = [j for k, j in enumerate(me) if k % 3 == 0 and j + L < n and j > 1300]
+    out = {"n": len(starts), "von": str(idx[starts[0]].year) if starts else None, "bis": str(idx[starts[-1]].year) if starts else None, "v": {}}
+    res = {}
+    for key, (W, I) in PL.items():
+        vals = []
+        for a in starts:
+            v, paid = sav_sim(rq, rs, rf, W, I, ms, a, a + L); vals.append(v)
+        res[key] = np.array(vals)
+    ref = res.get("hS")
+    for key, v in res.items():
+        if not len(v): continue
+        out["v"][key] = {"mittel": int(v.mean()), "median": int(np.median(v)), "schlecht": int(v.min()), "p10": int(np.percentile(v, 10)), "gut": int(v.max()),
+                         "besser": round(float((v > ref).mean() * 100)) if ref is not None and key != "hS" else None}
+    out["eingezahlt"] = int(150 * 12 * 20)
     return out
 
 
@@ -4018,6 +4061,7 @@ def main():
             STG.clear(); STG.update(three_stage()); log("Drei-Stufen-Test: fertig")
             try:
                 STG["mix"] = mix_test(); log("Nasdaq-Anteil-Test: fertig")
+                SAV.clear(); SAV.update(sav_test()); log("Sparplan-Test: fertig")
             except Exception as e:
                 STG["mix"] = {"err": str(e)[:120]}
         except Exception as e:
@@ -4032,7 +4076,7 @@ def main():
     names = {k: meta[k]["n"] for k in meta}
     payload = {"v": APP_VERSION, "updated": now.isoformat(timespec="seconds"), "rows": rows, "strats": STRATS, "pstrats": PSTRATS, "prules": PRULES, "names": names,
                "rf": rf, "rfsrc": rf_src, "infl": infl, "inflsrc": infl_src, "bmsrc": " → ".join(src), "repo": os.environ.get("GITHUB_REPOSITORY", ""),
-               "kq": KQ, "tt5": TT5, "pa": PA, "mom": MOMT, "bot": BOT, "stg": STG, "tv": tv_out(), "zts": zt_surv(), "zt": {k: {"syms": v["syms"], "n1": len(v["x1"]), "n3": len(v["x3"]), "r1": round(float(np.mean(v["r1"])), 1) if v["r1"] else None, "r3": round(float(np.mean(v["r3"])), 1) if v["r3"] else None,
+               "kq": KQ, "tt5": TT5, "pa": PA, "mom": MOMT, "bot": BOT, "stg": STG, "sav": SAV, "tv": tv_out(), "zts": zt_surv(), "zt": {k: {"syms": v["syms"], "n1": len(v["x1"]), "n3": len(v["x3"]), "r1": round(float(np.mean(v["r1"])), 1) if v["r1"] else None, "r3": round(float(np.mean(v["r3"])), 1) if v["r3"] else None,
                           "x1": round(float(np.mean(v["x1"])), 1) if v["x1"] else None, "x3": round(float(np.mean(v["x3"])), 1) if v["x3"] else None,
                           "m1": round(float(np.median(v["x1"])), 1) if v["x1"] else None, "m3": round(float(np.median(v["x3"])), 1) if v["x3"] else None,
                           "w1": round(sum(1 for x in v["x1"] if (x > 0) == (k[1] == "b")) / len(v["x1"]) * 100) if v["x1"] else None,
@@ -5317,6 +5361,10 @@ function rep3(){ const A = D.rows.filter(r => r.art === 'A'), W = A.filter(r => 
       const N = {L: 'Turtle mit Hebel (wie im Video)', N: 'Turtle ohne Hebel', Nx: 'Turtle ohne Hebel, ohne Bitcoin', H: 'Halten, 5 Werte gleich gewichtet', Hx: 'Halten, ohne Bitcoin gleich gewichtet'};
       o += `\n== TURTLE-TEST (v59, nur Auswertung) ==\nWerte: ${(T.assets || []).join(', ')} · ${Y(T.from)}–${Y(T.to)}, Teilung ${Y(T.mid)}. Kauf über 20-Tage-Hoch, Stopp 2 ATR bzw. 10-Tage-Tief, 2 % Risiko vom Höchststand, 0,1 % + 1 € je Order, Steuer jährlich. Gold/Silber als Terminkontrakt-Reihe von Yahoo, Hebel ohne Finanzierungskosten.\n`
         + ['L', 'N', 'Nx', 'H', 'Hx'].filter(k => T[k]).map(k => `${N[k]}: 1. Hälfte ${st(T[k].h1)} | 2. Hälfte ${st(T[k].h2)} | gesamt ${st(T[k].all)}`).join('\n') + '\n'; } }
+  { const S = D.sav || {}; if (S.v) { const N = {hS: 'S&P 500 halten (für Welt-ETF)', hQ: 'Nasdaq 100 halten', halb: 'halb/halb halten', mS: 'Monatsregel S&P', s3: 'Drei Stufen', zeit: 'Nasdaq-Anteil nach Zeit', teuer: 'Nasdaq-Anteil nach Teuerung', woche: 'Drei Stufen Wochenkerzen'}, e = x => Number(x).toLocaleString('de-DE') + ' €';
+      o += `\n== SPARPLAN-TEST ALTERSVORSORGEDEPOT (v70, ohne Steuer, 150 €/Monat, 20 Jahre) ==\n${S.n} Zeiträume, Start ${S.von}–${S.bis}, eingezahlt je ${e(S.eingezahlt)}. Endwert: Mittel / Median / schlechtester 10 % / schlechtester Fall · wie oft besser als S&P halten\n`
+        + Object.keys(N).filter(k => S.v[k]).map(k => { const x = S.v[k]; return `${N[k]}: ${e(x.mittel)} / ${e(x.median)} / ${e(x.p10)} / ${e(x.schlecht)}${x.besser != null ? ` · in ${x.besser} % der Fälle besser` : ''}`; }).join('\n') + '\n'; }
+    else if (S.err) o += `\n== SPARPLAN-TEST (v70) ==\n${S.err}\n`; }
   { const G = D.stg || {}; if (G.per) { const N = {hS: 'S&P 500 halten (für Welt-ETF)', hQ: 'Nasdaq 100 halten', mS: 'Monatsregel S&P 500', mQ: 'Monatsregel Nasdaq 100', s3: 'DREI STUFEN: Nasdaq → S&P → Tagesgeld', s3x: 'DREI STUFEN mit 2× Nasdaq'};
       const P = {all: 'gesamt', h1: '1. Hälfte', h2: '2. Hälfte', p00: 'ab 2000'}, st = x => `${f1(x.cagr)} %`;
       o += `\n== DREI-STUFEN-TEST (v68, nur Auswertung) ==\nMonatsende, je 10-Monats-Linie: Nasdaq darüber → Nasdaq, sonst S&P darüber → S&P, sonst Tagesgeld. S&P mit Dividenden, Nasdaq ohne. 2× Nasdaq inkl. Finanzierung + 1 % Kosten. 0,1 % je Wechsel. „nach Steuer“ wie v67 (10.000 € Start).\n`
