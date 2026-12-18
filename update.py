@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 68 – 18.12.2026 20:02
-APP_VERSION = "68 (18.12.2026 20:02)"
+# Aktien-Dashboard – Version 69 – 18.12.2026 20:39
+APP_VERSION = "69 (18.12.2026 20:39)"
 
 # ------------------------------------------------------------------ Kursarchiv (Minutenkurse) – eigener kleiner Lauf, nur Python-Bordmittel (v62/v130, v63/v131: Alpaca + schlanker Abruf)
 #   Aufruf: python3 update.py --archiv <ordner>   (Steuerdatei .github/workflows/kurse.yml, einmal täglich)
@@ -3155,6 +3155,102 @@ def three_stage():
     return out
 
 
+# ------------------------------------------------------------------ v69: Nasdaq-Anteil nach Zeit bzw. nach relativer Teuerung + Wochenkerzen (nur Auswertung)
+#   Grundregel wie Drei Stufen: S&P unter seiner 10-Monats-Linie → alles Tagesgeld. Sonst investiert; Nasdaq-Anteil w (Rest S&P), w = 0 wenn Nasdaq unter seiner Linie.
+#   „Zeit“:  nach jedem Wiedereinstieg aus dem Tagesgeld 12 Monate 100 % Nasdaq, danach je Jahr 25 Punkte weniger (nach 5 Jahren 0 %).
+#   „Teuer“: Nasdaq relativ zum S&P (Kursverhältnis) gegen seinen 5-Jahres-Schnitt – bis zum Schnitt 100 %, 1 Standardabweichung darüber 50 %, ab 2 darüber 0 %.
+#            (Ersatz für ein Nasdaq-KGV, das es kostenlos nicht weit zurück gibt.)
+#   Umgeschichtet wird nur am Monatsende und nur, wenn sich der Anteil um mehr als 10 Punkte ändert. 0,1 % je Umschichtung, Steuer wie v67/68.
+def mix_sim(Rq, Rs, rfd, Wq, Inv, years, a, b, start=10000.0, tax=True, fb=1000.0, rate=0.26375, tf=0.7):
+    q = start * Wq[a] * Inv[a]; s = start * (1 - Wq[a]) * Inv[a]; c = start - q - s; bq, bs = q, s
+    gain = 0.0; zins = 0.0; carry = 0.0; peak = start; dd = 0.0; trades = 0
+    def ytax(extra=0.0):
+        nonlocal gain, zins, carry
+        base = (gain + extra) * tf + zins + carry
+        if base < 0: carry = base; tx = 0.0
+        else: carry = 0.0; tx = max(0.0, base - fb) * rate
+        gain = 0.0; zins = 0.0
+        return tx if tax else 0.0
+    def sell(pos, basis, amt):
+        nonlocal gain
+        if pos <= 0 or amt <= 0: return pos, basis, 0.0
+        f = min(1.0, amt / pos); gain += pos * f * 0.999 - basis * f
+        return pos * (1 - f), basis * (1 - f), pos * f * 0.999
+    for j in range(a + 1, b + 1):
+        q *= 1 + Rq[j]; s *= 1 + Rs[j]; z = c * rfd[j]; c += z; zins += z
+        if Wq[j] != Wq[j - 1] or Inv[j] != Inv[j - 1]:
+            tot = q + s + c; tq = tot * Wq[j] * Inv[j]; ts = tot * (1 - Wq[j]) * Inv[j]
+            if abs(tq - q) > 0.1 * tot or abs(ts - s) > 0.1 * tot or (Inv[j] != Inv[j - 1]):
+                if q > tq: q, bq, p = sell(q, bq, q - tq); c += p; trades += 1
+                if s > ts: s, bs, p = sell(s, bs, s - ts); c += p; trades += 1
+                if tq > q and c > 0: buy = min(c, tq - q); q += buy * 0.999; bq += buy * 0.999; c -= buy; trades += 1
+                if ts > s and c > 0: buy = min(c, ts - s); s += buy * 0.999; bs += buy * 0.999; c -= buy; trades += 1
+        if years[j] != years[j - 1]:
+            tx = ytax()
+            if c >= tx: c -= tx
+            else:
+                d = tx - c; c = 0.0; tot_ = q + s
+                if tot_ > 0: fq = q / tot_; q -= d * fq; s -= d * (1 - fq)
+        v = q + s + c; peak = max(peak, v); dd = max(dd, 1 - v / peak)
+    end = q + s + c - ytax((q - bq) + (s - bs))
+    yrs = (b - a) / 252.0
+    return {"cagr": round(((end / start) ** (1 / max(0.5, yrs)) - 1) * 100, 2), "dd": round(dd * 100, 1), "swy": round(trades / max(0.5, yrs), 1)}
+
+
+def mix_test():
+    sx = BOT_IN.get("spx"); nd = BOT_IN.get("ndx"); rfd = BOT_IN.get("rfd")
+    if sx is None or nd is None or len(nd) < 2500: return {"err": "keine Nasdaq-Tageskurse"}
+    rf = pd.Series(rfd, index=sx.index)
+    idx = sx.index[sx.index >= nd.index[0]]; s = sx.reindex(idx).ffill().values.astype(float); qv = nd.reindex(idx).ffill().values.astype(float)
+    r_f = rf.reindex(idx).ffill().fillna(0).values; n = len(idx)
+    dy = np.zeros(n)
+    try:
+        if SHDF is not None and "d" in SHDF:
+            y = (SHDF["d"] / SHDF["p"]).dropna(); y.index = y.index + pd.offsets.MonthEnd(0)
+            dy = np.nan_to_num(y.reindex(idx, method="ffill").values / 252, nan=0.0)
+    except Exception:
+        pass
+    rs = np.r_[0.0, s[1:] / s[:-1] - 1] + dy; rq = np.r_[0.0, qv[1:] / qv[:-1] - 1]
+    me = [j for j in range(n - 1) if idx[j + 1].month != idx[j].month]
+    def above(px, pts, L):
+        mc = px[pts]; m = pd.Series(mc).rolling(L, min_periods=L).mean().values; return {j: (mc[i] > m[i]) if m[i] == m[i] else True for i, j in enumerate(pts)}
+    As, Aq = above(s, me, 10), above(qv, me, 10)
+    ratio = np.log(qv / s); mr = pd.Series(ratio[me]).rolling(60, min_periods=36); zr = ((pd.Series(ratio[me]) - mr.mean()) / mr.std()).values
+    Z = {j: zr[i] for i, j in enumerate(me)}
+    Inv = np.zeros(n, np.int8); Wt = np.zeros(n); Wv = np.zeros(n); W3 = np.zeros(n)
+    inv = 1; wt = 1.0; wv = 1.0; w3 = 1.0; t_in = idx[0]
+    for j in range(n):
+        if j in As:
+            was = inv; inv = 1 if As[j] else 0
+            if inv and not was: t_in = idx[j]
+            yrs_in = (idx[j] - t_in).days / 365.25
+            base_w = 1.0 if Aq[j] else 0.0
+            wt = base_w * (1.0 if yrs_in < 1 else max(0.0, 1 - 0.25 * int(yrs_in)))
+            z = Z.get(j, np.nan); wv = base_w * (1.0 if not np.isfinite(z) or z <= 0 else 0.5 if z <= 1 else 0.0 if z >= 2 else 0.5 * (2 - z))
+            w3 = base_w
+        Inv[j] = inv; Wt[j] = wt; Wv[j] = wv; W3[j] = w3
+    # Wochenkerzen: Drei Stufen mit 43-Wochen-Linie, Entscheidung am letzten Handelstag der Woche
+    wk = [j for j in range(n - 1) if idx[j + 1].isocalendar()[1] != idx[j].isocalendar()[1]]
+    Bs, Bq = above(s, wk, 43), above(qv, wk, 43)
+    InvW = np.zeros(n, np.int8); WW = np.zeros(n); inv = 1; w = 1.0
+    for j in range(n):
+        if j in Bs: inv = 1 if Bs[j] else 0; w = 1.0 if Bq[j] else 0.0
+        InvW[j] = inv; WW[j] = w
+    yrs = np.array([x.year for x in idx]); a0 = min(n - 1, 1300); mid = (a0 + n - 1) // 2      # ab ~1991 (5 Jahre Vorlauf für den Schnitt)
+    per = {"all": (a0, n - 1), "h1": (a0, mid), "h2": (mid, n - 1)}
+    j00 = int(np.searchsorted(np.array([x.toordinal() for x in idx]), dt.date(2000, 1, 1).toordinal()))
+    if j00 > a0: per["p00"] = (j00, n - 1)
+    PL = {"hS": (np.zeros(n), np.ones(n, np.int8)), "s3": (W3, Inv), "zeit": (Wt, Inv), "teuer": (Wv, Inv), "woche": (WW, InvW), "halb": (np.full(n, 0.5), np.ones(n, np.int8))}
+    out = {"per": {}}
+    for pk, (a, b) in per.items():
+        o = {"from": str(idx[a].year), "to": str(idx[b].year)}
+        for key, (W, I) in PL.items():
+            o[key] = {"vor": mix_sim(rq, rs, r_f, W, I, yrs, a, b, tax=False), "nach": mix_sim(rq, rs, r_f, W, I, yrs, a, b, tax=True)}
+        out["per"][pk] = o
+    out["jetzt"] = {"inv": int(Inv[-1]), "zeit": round(float(Wt[-1]) * 100), "teuer": round(float(Wv[-1]) * 100), "z": None if not me or not np.isfinite(Z.get(me[-1], np.nan)) else round(float(Z[me[-1]]), 2)}
+    return out
+
+
 def tv_out():
     # v57: Zusammenfassung der Trend-Varianten – Index (S&P 500, All-World) und über alle Einzelaktien (Median gegen Halten), dazu ohne die Top 10 %
     o = {"idx": TVI, "names": TV_NAMES}
@@ -3920,6 +4016,10 @@ def main():
             else:
                 BOT_IN["ndx"] = yahoo_long("^NDX", 496000000)
             STG.clear(); STG.update(three_stage()); log("Drei-Stufen-Test: fertig")
+            try:
+                STG["mix"] = mix_test(); log("Nasdaq-Anteil-Test: fertig")
+            except Exception as e:
+                STG["mix"] = {"err": str(e)[:120]}
         except Exception as e:
             log(f"Drei-Stufen-Test: {e}")
     except Exception as e:
@@ -5222,7 +5322,13 @@ function rep3(){ const A = D.rows.filter(r => r.art === 'A'), W = A.filter(r => 
       o += `\n== DREI-STUFEN-TEST (v68, nur Auswertung) ==\nMonatsende, je 10-Monats-Linie: Nasdaq darüber → Nasdaq, sonst S&P darüber → S&P, sonst Tagesgeld. S&P mit Dividenden, Nasdaq ohne. 2× Nasdaq inkl. Finanzierung + 1 % Kosten. 0,1 % je Wechsel. „nach Steuer“ wie v67 (10.000 € Start).\n`
         + Object.keys(P).filter(k => G.per[k]).map(k => { const X = G.per[k]; return `-- ${P[k]} (${X.from}–${X.to}) --\n` + Object.keys(N).filter(v => X[v]).map(v => `${N[v]}: vor Steuer ${st(X[v].vor)} p.a., nach Steuer ${st(X[v].nach)} p.a., Rückgang ${f1(X[v].vor.dd)} %, ${f1(X[v].vor.swy)} Wechsel/J.`).join('\n'); }).join('\n')
         + (G.jetzt ? `\nStand jetzt: Nasdaq ${G.jetzt.nasdaq_ueber ? 'über' : 'unter'} seiner 10-Monats-Linie, S&P ${G.jetzt.sp_ueber ? 'über' : 'unter'} seiner.` : '') + '\n'; }
-    else if (G.err) o += `\n== DREI-STUFEN-TEST (v68) ==\n${G.err}\n`; }
+    else if (G.err) o += `\n== DREI-STUFEN-TEST (v68) ==\n${G.err}\n`;
+    const M = G.mix || {}; if (M.per) { const N = {hS: 'S&P 500 halten', halb: 'halb Nasdaq / halb S&P halten', s3: 'Drei Stufen (wie v68, ab hier gleicher Zeitraum)', zeit: 'Nasdaq-Anteil nach ZEIT (12 Mon. 100 %, dann −25 Pkt./Jahr)', teuer: 'Nasdaq-Anteil nach TEUERUNG (Nasdaq/S&P gegen 5-J.-Schnitt)', woche: 'Drei Stufen mit WOCHENKERZEN (43-Wochen-Linie)'};
+      const P = {all: 'gesamt', h1: '1. Hälfte', h2: '2. Hälfte', p00: 'ab 2000'}, st = x => `${f1(x.cagr)} %`;
+      o += `-- v69: Nasdaq-Anteil schrittweise abbauen + Wochenkerzen (S&P unter Linie → alles Tagesgeld; Umschichtung ab 10 Punkten Änderung; Steuer wie v67) --\n`
+        + Object.keys(P).filter(k => M.per[k]).map(k => { const X = M.per[k]; return `${P[k]} (${X.from}–${X.to}):\n` + Object.keys(N).filter(v => X[v]).map(v => `   ${N[v]}: vor Steuer ${st(X[v].vor)}, nach Steuer ${st(X[v].nach)}, Rückgang ${f1(X[v].vor.dd)} %, ${f1(X[v].vor.swy)} Orders/J.`).join('\n'); }).join('\n')
+        + (M.jetzt ? `\nStand jetzt: ${M.jetzt.inv ? 'investiert' : 'Tagesgeld'} · Nasdaq-Anteil nach Zeit ${M.jetzt.zeit} %, nach Teuerung ${M.jetzt.teuer} % (Abstand zum 5-J.-Schnitt ${M.jetzt.z ?? '–'} Std.-Abw.)` : '') + '\n'; }
+    else if (M.err) o += `Nasdaq-Anteil-Test: Fehler ${M.err}\n`; }
   { const B = D.bot || {}; if (B.per) { const N = {hold: 'S&P 500 halten', base: 'Basis: raus/rein am Monatsende (10-Monats-Linie)', E50: 'früher rein: Kurs über 50-Tage-Linie', EHL: 'früher rein: 50-Tage-Linie + höheres Tief', EVX: 'früher rein: Angstbarometer VIX fällt nach Ausschlag', EBT: 'früher rein: Breitenschub der Branchen-ETFs', EB49: 'v66: früher rein: Breitenschub über 49 Branchen (ab 1926)'};
       const P = {all: 'gesamt', h1: '1. Hälfte', h2: '2. Hälfte', p90: 'ab 1991 (mit VIX)', p00: 'ab 1999 (mit Breitenschub)'};
       o += `\n== BODEN-TEST (v65, früherer Wiedereinstieg, nur Auswertung) ==\nS&P 500 täglich, ${B.src}. Ausstieg für alle gleich: Monatsende unter der 10-Monats-Linie. Früher Einstieg: wer zuerst kommt, Signal oder Basis; fällt der Kurs danach unter das Tief der Ausstiegsphase, sofort wieder raus. 0,1 % je Wechsel, Tagesgeld mit 3-Monats-Zins, ohne Steuern.\n`
