@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 70 – 18.12.2026 21:12
-APP_VERSION = "70 (18.12.2026 21:12)"
+# Aktien-Dashboard – Version 71 – 18.12.2026 21:46
+APP_VERSION = "71 (18.12.2026 21:46)"
 
 # ------------------------------------------------------------------ Kursarchiv (Minutenkurse) – eigener kleiner Lauf, nur Python-Bordmittel (v62/v130, v63/v131: Alpaca + schlanker Abruf)
 #   Aufruf: python3 update.py --archiv <ordner>   (Steuerdatei .github/workflows/kurse.yml, einmal täglich)
@@ -2375,7 +2375,7 @@ def _tg_prev(name):
 
 
 # ------------------------------------------------------------------ v42/v115: Benachrichtigungen – Einstellungen aus notify.json im Repo (schreibt die App), Telegram und App-Meldungen
-NDEF = {"fail": 1, "ver": 1, "lb": 1, "ls": 0, "zbd": 1, "zba": 0, "zs": 0, "n3": 0, "crash": 1, "week": 0, "sig": 1}
+NDEF = {"avd": 1, "fail": 1, "ver": 1, "lb": 1, "ls": 0, "zbd": 1, "zba": 0, "zs": 0, "n3": 0, "crash": 1, "week": 0, "sig": 1}
 
 
 
@@ -3502,6 +3502,44 @@ ASAMPLES = ("🟢 Apple (AAPL) ist in die Kaufzone gelaufen: 150,00 € (KGV 22,
             "📊 Wochenbericht Aktien (am Wochenende): beste Strategie, Vergleich mit All-World und Aktien in der Kaufzone.")
 
 
+
+# ------------------------------------------------------------------ v71: Altersvorsorgedepot – „Drei Stufen“ live (Regel aus dem Sparplan-Test v70)
+#   Monatsende: S&P 500 unter seiner 10-Monats-Linie → Geldmarkt. Sonst Nasdaq 100 über seiner Linie → Nasdaq-100-ETF, sonst Welt-ETF.
+#   Entscheidend ist nur der Schluss am letzten Handelstag des Monats; der Stand im laufenden Monat ist vorläufig.
+AVD = {}
+
+
+def avd_signal():
+    sx = BOT_IN.get("spx"); nd = BOT_IN.get("ndx")
+    if nd is None:
+        try:
+            nd = yahoo_long("^NDX", 496000000) if not OFFLINE else None
+            if nd is not None: BOT_IN["ndx"] = nd
+        except Exception as e:
+            log(f"Altersvorsorge Nasdaq: {e}")
+    if sx is None or nd is None or len(nd) < 300: return {"err": "keine Kurse"}
+    idx = sx.index[sx.index >= nd.index[0]]; s = sx.reindex(idx).ffill().values.astype(float); q = nd.reindex(idx).ffill().values.astype(float); n = len(idx)
+    me = [j for j in range(n - 1) if idx[j + 1].month != idx[j].month]
+    if len(me) < 12: return {"err": "zu wenig Monate"}
+    def line(px, k):         # 10-Monats-Linie am Monatsende me[k]
+        return float(np.mean(px[me][k - 9:k + 1]))
+    def stage(k):
+        if s[me[k]] <= line(s, k): return "cash"
+        return "nq" if q[me[k]] > line(q, k) else "w"
+    hist = [(str(idx[me[k]].date()), stage(k)) for k in range(max(9, len(me) - 36), len(me))]
+    cur = hist[-1][1]; since = hist[-1][0]
+    for d_, st_ in reversed(hist):
+        if st_ != cur: break
+        since = d_
+    k = len(me) - 1
+    live = lambda px: (float(px[-1]) / ((float(np.sum(px[me][k - 8:k + 1])) + float(px[-1])) / 10) - 1) * 100 if idx[-1] > idx[me[-1]] else None
+    nxt = (pd.Timestamp(dt.date.today()) + pd.offsets.BMonthEnd(0)).date()
+    return {"stage": cur, "since": since, "asof": str(idx[me[-1]].date()), "check": str(nxt),
+            "sp": {"pct": round((s[me[k]] / line(s, k) - 1) * 100, 1), "live": None if live(s) is None else round(live(s), 1)},
+            "nq": {"pct": round((q[me[k]] / line(q, k) - 1) * 100, 1), "live": None if live(q) is None else round(live(q), 1)},
+            "hist": hist[-24:], "last": str(idx[-1].date())}
+
+
 def tg_aktien(rows, strat_out):
     tg = TG("site")
     if not tg.on():
@@ -3547,6 +3585,13 @@ def tg_aktien(rows, strat_out):
             tg.once(f"allw-{a}-{today}", ("🟢 Welt-ETF wieder über der 10-Monats-Linie – Crash-Schutz-Regel: wieder investieren." if a == "kaufen"
                                           else "🔴 Welt-ETF unter der 10-Monats-Linie – Crash-Schutz-Regel: verkaufen bzw. absichern."), "crash")
         tg.st["allw"] = "verkaufen" if a == "verkaufen" else "halten"
+    try:   # v71: Altersvorsorge – neue Stufe am Monatsende → umschichten
+        st_ = AVD.get("stage"); prev_ = tg.st.get("avd"); NM = {"nq": "Nasdaq-100-ETF", "w": "Welt-ETF", "cash": "Geldmarkt-ETF"}
+        if st_ and prev_ and st_ != prev_:
+            tg.once(f"avd-{AVD.get('asof')}-{st_}", f"🏦 Altersvorsorge: umschichten! Neue Stufe nach dem Monatsschluss {AVD.get('asof')}: {NM.get(st_)} (vorher {NM.get(prev_)}). Auch der Sparplan geht ab jetzt dorthin.", "avd")
+        if st_: tg.st["avd"] = st_
+    except Exception as e:
+        log(f"Altersvorsorge-Meldung: {e}")
     try:   # v42: Crash-Barometer springt auf „hoch“ (ab 70) oder neuer Trendbruch beim S&P 500
         b = BARO_G or {}; sc = b.get("score"); tr = bool((b.get("trend") or {}).get("on"))
         if sc is not None:
@@ -4010,6 +4055,10 @@ def main():
         json.dump(LT, f, separators=(",", ":"), default=jdef)
     ltsum = {k: ({"lines": {a: {x: y for x, y in b.items() if x != "c"} for a, b in LT[k]["lines"].items()}, **{x: y for x, y in LT[k].items() if x != "lines"}} if LT.get(k) else None) for k in ("french", "shiller")}
     try:
+        AVD.clear(); AVD.update(avd_signal())       # v71
+    except Exception as e:
+        log(f"Altersvorsorge: {e}")
+    try:
         log("Telegram: " + tg_aktien(rows, strat_out))
     except Exception as e:
         log(f"Telegram: {e}")
@@ -4076,7 +4125,7 @@ def main():
     names = {k: meta[k]["n"] for k in meta}
     payload = {"v": APP_VERSION, "updated": now.isoformat(timespec="seconds"), "rows": rows, "strats": STRATS, "pstrats": PSTRATS, "prules": PRULES, "names": names,
                "rf": rf, "rfsrc": rf_src, "infl": infl, "inflsrc": infl_src, "bmsrc": " → ".join(src), "repo": os.environ.get("GITHUB_REPOSITORY", ""),
-               "kq": KQ, "tt5": TT5, "pa": PA, "mom": MOMT, "bot": BOT, "stg": STG, "sav": SAV, "tv": tv_out(), "zts": zt_surv(), "zt": {k: {"syms": v["syms"], "n1": len(v["x1"]), "n3": len(v["x3"]), "r1": round(float(np.mean(v["r1"])), 1) if v["r1"] else None, "r3": round(float(np.mean(v["r3"])), 1) if v["r3"] else None,
+               "kq": KQ, "tt5": TT5, "pa": PA, "mom": MOMT, "bot": BOT, "stg": STG, "sav": SAV, "avd": AVD, "tv": tv_out(), "zts": zt_surv(), "zt": {k: {"syms": v["syms"], "n1": len(v["x1"]), "n3": len(v["x3"]), "r1": round(float(np.mean(v["r1"])), 1) if v["r1"] else None, "r3": round(float(np.mean(v["r3"])), 1) if v["r3"] else None,
                           "x1": round(float(np.mean(v["x1"])), 1) if v["x1"] else None, "x3": round(float(np.mean(v["x3"])), 1) if v["x3"] else None,
                           "m1": round(float(np.median(v["x1"])), 1) if v["x1"] else None, "m3": round(float(np.median(v["x3"])), 1) if v["x3"] else None,
                           "w1": round(sum(1 for x in v["x1"] if (x > 0) == (k[1] == "b")) / len(v["x1"]) * 100) if v["x1"] else None,
@@ -4628,7 +4677,7 @@ html.shotwide *{overflow-x:visible!important}html.shotwide .wrap{max-width:none!
   // ---------- Benachrichtigungen
   const NT = {
     Aktien: [['fail', 'Lauf fehlgeschlagen', 1], ['ver', 'Update fertig (neue Version online)', 1], ['zbd', 'Depotwert oder Favorit in der Kaufzone', 1], ['crash', 'Crash-Barometer „hoch“, Trendbruch, Welt-ETF unter 10-Monats-Linie', 1],
-      ['lb', 'Kauf-Limit erreicht oder nah (Depot und Favoriten)', 1], ['ls', 'Verkaufs-Limit erreicht oder nah (nur Depot, vorerst nur zur Info)', 0], ['zba', 'Andere Aktie in der Kaufzone', 0], ['zs', 'Aktie in der Verkaufszone', 0], ['n3', 'Alle 3 Kauf-Hürden erfüllt', 0], ['week', 'Wochenbericht', 0]],
+      ['avd', 'Altersvorsorge: umschichten (Drei Stufen)', 1], ['lb', 'Kauf-Limit erreicht oder nah (Depot und Favoriten)', 1], ['ls', 'Verkaufs-Limit erreicht oder nah (nur Depot, vorerst nur zur Info)', 0], ['zba', 'Andere Aktie in der Kaufzone', 0], ['zs', 'Aktie in der Verkaufszone', 0], ['n3', 'Alle 3 Kauf-Hürden erfüllt', 0], ['week', 'Wochenbericht', 0]],
     Krypto: [['fail', 'Lauf fehlgeschlagen', 1], ['ver', 'Update fertig (neue Version online)', 1], ['sig', 'Bitcoin-Signal der Haupt-Strategie (Kauf, Verkauf, Stop, Nachkauf)', 1], ['week', 'Wochenbericht', 0]]};
   const NC = {}, NS = {};   // geladene Einstellungen je Sparte, Speicher-Status
   async function nLoad(app){ if (!tok()) return; NS[app] = 'lädt …'; paint();
@@ -5718,8 +5767,25 @@ let DEPNOW = null;
 function realAll(){ const R = {}; for (const id of Object.keys(TX)) { const r = D.rows.find(x => x.id === id); if (!r) continue; const pvs = [...new Set((TX[id] || []).map(x => x[3] || 'Scalable'))];
     if (pvs.length < 2) { R[pvs[0] || 'Scalable'] = (R[pvs[0] || 'Scalable'] || 0) + txList(r).real; continue; }
     for (const pv of pvs) { const keep = TX[id]; TX[id] = keep.filter(x => (x[3] || 'Scalable') === pv); try { R[pv] = (R[pv] || 0) + txList(r).real; } finally { TX[id] = keep; } } } return R; }
+
+// v71: Altersvorsorgedepot – Drei Stufen (Regel aus dem Sparplan-Test v70)
+const AVD_ETF = {nq: ['Nasdaq-100-ETF', 'z. B. iShares Nasdaq 100 (IE00B53SZB19)'], w: ['Welt-ETF', 'z. B. Vanguard FTSE All-World (IE00BK5BQT80)'], cash: ['Geldmarkt-ETF', 'z. B. Xtrackers EUR Overnight Rate Swap (LU0290358497)']};
+function avdCard(){ const A = D.avd || {}; if (!A.stage) return '';
+  const rate = +(localStorage.getItem('ak_avd_rate') || 150), dd = s => s ? new Date(s + 'T12:00:00').toLocaleDateString('de-DE', {day: '2-digit', month: '2-digit', year: 'numeric'}) : '–';
+  const sg = x => (x > 0 ? '+' : '') + String(x).replace('.', ',') + ' %', E = AVD_ETF[A.stage], col = {nq: '#60a5fa', w: '#34d399', cash: '#94a3b8'};
+  const lineRow = (nm, o) => `<div style="margin-top:8px"><div>${nm}</div><span><b class="${o.pct > 0 ? 'pos' : 'neg'}">${sg(o.pct)}</b> <small class="mut">zur 10-Monats-Linie (Monatsende)${o.live != null ? ` · jetzt ${sg(o.live)}, vorläufig` : ''}</small></span></div>`;
+  return `<h2>Altersvorsorge</h2><div class="card">
+    <div style="display:flex;align-items:center;gap:12px"><span style="flex:none;width:14px;height:14px;border-radius:50%;background:${col[A.stage]}"></span><div><div class="big" style="font-size:22px">${E[0]}</div><small class="mut">aktuelle Stufe seit ${dd(A.since)} · ${E[1]}</small></div></div>
+    <p class="note">Sparplan diesen Monat: <b>${rate.toLocaleString('de-DE')} €</b> → ${E[0]}. Der ganze Bestand gehört ebenfalls dorthin.<br>Nächste Prüfung: <b>${dd(A.check)}</b> (Schlusskurs am letzten Handelstag). Wechselt die Stufe, kommt eine Benachrichtigung.</p>
+    ${lineRow('S&P 500 (entscheidet: drin oder Geldmarkt)', A.sp)}${lineRow('Nasdaq 100 (entscheidet: Nasdaq oder Welt)', A.nq)}
+    <div style="display:flex;gap:3px;margin-top:10px" title="Stufen der letzten Monate">${(A.hist || []).map(([d, s]) => `<span title="${dd(d)}: ${AVD_ETF[s][0]}" style="flex:1;height:10px;border-radius:3px;background:${col[s]}"></span>`).join('')}</div>
+    <small class="mut">Letzte ${(A.hist || []).length} Monate: blau Nasdaq · grün Welt · grau Geldmarkt</small>
+    <details style="margin-top:8px"><summary>Regel und Einstellungen</summary><p class="note">Monatsende: S&P 500 unter seiner 10-Monats-Linie → alles Geldmarkt. Sonst: Nasdaq 100 über seiner Linie → Nasdaq-100-ETF, sonst Welt-ETF. Im Altersvorsorgedepot ist Umschichten steuerfrei. Im Test (150 €/Monat, 20 Jahre, 64 Zeiträume ab 1991) im Median rund 138.000 € statt 92.000 € beim S&P-Halten, schlechtester Fall 103.000 € statt 67.000 € – aber stark überlappende Zeiträume, Nasdaq im Rückblick der Gewinner, S&P als Ersatz für den Welt-Index. ETF-Vorschläge: vor dem Kauf prüfen, ob der Anbieter sie im Altersvorsorgedepot führt (Risikoklasse höchstens 5).</p>
+      <div class="ctl" style="gap:8px;align-items:center"><span>Sparrate je Monat</span><input type="number" min="0" step="10" value="${rate}" data-avdrate style="width:90px"> €</div></details>
+  </div>`; }
+document.addEventListener('change', e => { const i = e.target.closest && e.target.closest('[data-avdrate]'); if (!i) return; try { localStorage.setItem('ak_avd_rate', String(Math.max(0, +i.value || 0))); } catch (x) {} if (tab === 'dep') $('main').innerHTML = depotHtml(); });
 function depotHtml(){ const ids = Object.keys(POSA).filter(k => POSA[k] && POSA[k].length && D.rows.find(r => r.id === k)), {undated, oldImp} = depotEvents();
-  if (!ids.length) return soldHtml() + impCard() + `<h2>Depot</h2><div class="card"><p class="note" style="margin-top:0">Noch keine Positionen. Trag Käufe bei einem Wert unter „Meine Position“ ein oder lies unter „Mehr → Meine Daten“ deine Scalable-Datei ein.</p></div>`;
+  if (!ids.length) return avdCard() + soldHtml() + impCard() + `<h2>Depot</h2><div class="card"><p class="note" style="margin-top:0">Noch keine Positionen. Trag Käufe bei einem Wert unter „Meine Position“ ein oder lies unter „Mehr → Meine Daten“ deine Scalable-Datei ein.</p></div>`;
   let C = 0, V = 0; const P = {}, RA = realAll();
   ids.forEach(id => { const r = D.rows.find(x => x.id === id), all = POSA[id], pvs = [...new Set(all.map(APV))];
     pvs.forEach(pv => { POSA[id] = all.filter(t => APV(t) === pv); let o; try { o = posCalc(r); } finally { POSA[id] = all; } const {S, T} = o, tx = S.t;
@@ -5727,7 +5793,7 @@ function depotHtml(){ const ids = Object.keys(POSA).filter(k => POSA[k] && POSA[
   DEPNOW = {V, C}; const RT = Object.values(RA).reduce((a, x) => a + x, 0), GT = V - C + RT, order = ['Scalable', 'Trade Republic'].filter(p => P[p]).concat(Object.keys(P).filter(p => !['Scalable', 'Trade Republic'].includes(p)));
   const multi = order.length > 1, VIS = advis();
   const TT = Object.values(P).reduce((a, g) => a + (g.t || 0), 0), head = (lbl, v, g, base, sz) => `<div class="dvl"><div><small class="mut">${lbl}</small><div class="${sz}">${eurP(v)}</div></div><div><small class="mut">${RT ? 'Gesamtgewinn inkl. Verkäufe' : 'Gewinn'}</small><div class="${sz} ${cls(g)}">${eurP(g)} · ${pc1(base ? g / base * 100 : null)}</div></div>${TT > 0.5 ? `<div><small class="mut">Steuer bei Verkauf ca.</small><div class="${sz}" style="font-size:18px">${eurP(TT)}</div></div>` : ''}</div>`;
-  return `<h2>Depot</h2><div class="card">${head('Gesamtdepotwert', V, GT, C, 'big')}
+  return avdCard() + `<h2>Depot</h2><div class="card">${head('Gesamtdepotwert', V, GT, C, 'big')}
       ${RT ? `<p class="note" style="margin:4px 0 0">Gewinn inkl. ${eurP(RT)} realisiert aus Verkäufen.</p>` : ''}
       ${multi ? `<div class="dleg" style="margin-top:8px">${order.map(p => `<span><button class="vdot${VIS['p:' + p] !== 0 ? ' on' : ''}" data-advis="p:${esc(p)}" style="--c:${apvCol(p)}"></button>${esc(p)}</span>`).join('')}</div>` : ''}
       ${cbarHtml(`<span class="seg" id="dpseg">${DPERS.map(([k, l]) => `<button data-dper="${k}" class="${DPER() === k ? 'on' : ''}">${l}</button>`).join('')}</span>`, `<span class="seg" id="dmseg"><button data-dm="eur" class="${DM() === 'eur' ? 'on' : ''}">€</button><button data-dm="pct" class="${DM() === 'pct' ? 'on' : ''}">%</button></span>`)}
