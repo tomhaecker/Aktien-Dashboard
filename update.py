@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 66 – 18.12.2026 19:23
-APP_VERSION = "66 (18.12.2026 19:23)"
+# Aktien-Dashboard – Version 68 – 18.12.2026 20:02
+APP_VERSION = "68 (18.12.2026 20:02)"
 
 # ------------------------------------------------------------------ Kursarchiv (Minutenkurse) – eigener kleiner Lauf, nur Python-Bordmittel (v62/v130, v63/v131: Alpaca + schlanker Abruf)
 #   Aufruf: python3 update.py --archiv <ordner>   (Steuerdatei .github/workflows/kurse.yml, einmal täglich)
@@ -2935,6 +2935,39 @@ def bot_stats(v, days, a, b, sw=None):
     return {"cagr": round((w[-1] ** (1 / yrs) - 1) * 100, 2), "dd": round(float((1 - w / np.maximum.accumulate(w)).max()) * 100, 1)}
 
 
+def bot_tax(c, rfd, dy, P, years, a, b, start, fb=1000.0, rate=0.26375, tf=0.7):
+    """v67: Monatsregel/Halten MIT deutscher Steuer – Welt-ETF thesaurierend (Teilfreistellung 30 %), Zinsen voll steuerpflichtig,
+    1.000 € Freibetrag je Jahr, Verluste vorgetragen und mit Zinsen verrechnet, 0,1 % je Wechsel, am Ende alles verkauft und versteuert.
+    (Vorabpauschale nicht gerechnet – trifft Halten und Regel ähnlich.)"""
+    V = start if P[a] else 0.0; B = V; C = 0.0 if P[a] else start; gain = 0.0; zins = 0.0; carry = 0.0; paid = 0.0
+    def year_tax(extra=0.0):
+        nonlocal gain, zins, carry, V, B, C, paid
+        base = gain * tf + zins + extra * tf + carry
+        if base < 0: carry = base; tx = 0.0
+        else: carry = 0.0; tx = max(0.0, base - fb) * rate
+        gain = 0.0; zins = 0.0; paid += tx
+        return tx
+    for j in range(a + 1, b + 1):
+        if P[j - 1]:
+            V *= 1 + (c[j] / c[j - 1] - 1) + dy[j]
+        else:
+            z = C * rfd[j]; C += z; zins += z
+        if P[j] != P[j - 1]:
+            if P[j] == 0:          # Verkauf
+                gain += V * 0.999 - B; C = V * 0.999; V = 0.0; B = 0.0
+            else:                  # Kauf
+                V = C * 0.999; B = V; C = 0.0
+        if years[j] != years[j - 1]:
+            tx = year_tax()
+            if C >= tx: C -= tx
+            else: d = tx - C; C = 0.0; f = d / V if V > 0 else 0; V -= d; B *= (1 - f)
+    unreal = V - B
+    tx = year_tax(unreal)              # letztes Jahr inkl. Verkauf am Ende
+    end = V + C - tx
+    yrs = (b - a) / 252.0
+    return {"cagr": round(((end / start) ** (1 / max(0.5, yrs)) - 1) * 100, 2), "steuer": round(paid / start * 100)}
+
+
 def bottom_test():
     sx = BOT_IN.get("spx"); rfd = BOT_IN.get("rfd")
     if sx is None or rfd is None or len(sx) < 3000: return {"err": "keine S&P-Tageskurse"}
@@ -2978,6 +3011,23 @@ def bottom_test():
     if "EVX" in VAR: per["p90"] = (first(1991), n - 1)
     if "EBT" in VAR: per["p00"] = (int(np.argmax(np.isfinite(ab) & (np.arange(n) > 60))) + 1, n - 1)
     out = {"src": dsrc, "per": {}}
+    try:   # v67: dieselben Regeln nach deutscher Steuer, für verschiedene Depotgrößen
+        yrs_ = np.array([x.year for x in idx]); TX = {}
+        for pk, (a, b) in per.items():
+            if pk not in ("all", "h1", "h2", "p00"): continue
+            o = {}
+            for start in (10000, 50000, 200000):
+                row = {}
+                for key in ("hold", "base", "E50", "EB49"):
+                    if key not in R: continue
+                    Pq = np.ones(n, np.int8) if key == "hold" else BOT_POS.get(id(R[key][0]))
+                    if Pq is None: continue
+                    row[key] = bot_tax(c, rfd, dy, Pq, yrs_, a, b, float(start))
+                o[str(start)] = row
+            TX[pk] = o
+        out["tax"] = TX
+    except Exception as e:
+        out["tax_err"] = str(e)[:120]
     # v66: jeder Bärenmarkt einzeln (Schluss mindestens 20 % unter dem letzten Hoch) – wann raus, wann wieder rein, Fehlstarts
     try:
         bears = []; pk = 0; j = 1
@@ -3025,6 +3075,83 @@ def bottom_test():
             st = bot_stats(v, days, a, b)
             if st: st["swy"] = round(sw / max(1, (days[-1] - days[0]) / 365.25), 1); o[k] = st
         out["per"][pk] = o
+    return out
+
+
+# ------------------------------------------------------------------ v68: Drei-Stufen-Test (nur Auswertung)
+#   Monatsende-Entscheidung, jeweils mit 10-Monats-Linie:  Nasdaq 100 über seiner Linie → Nasdaq · sonst S&P 500 über seiner Linie → S&P 500 · sonst Tagesgeld.
+#   S&P 500 steht stellvertretend für den Welt-ETF (Welt-Tageskurse gibt es frei erst ab 2012). Nasdaq ohne Dividenden (vorsichtig), S&P mit Dividenden (Shiller).
+#   Variante mit 2× Nasdaq: täglich doppelte Bewegung, abzüglich Finanzierung (Zins) und 1 % Kosten im Jahr – nur zur Einordnung.
+#   0,1 % je Wechsel. Mit deutscher Steuer wie v67 (Teilfreistellung 30 %, 1.000 € frei, Verlustvortrag, am Ende alles verkauft).
+STG = {}
+
+
+def stage_sim(R, rfd, plan, years, a, b, start=10000.0, tax=True, fb=1000.0, rate=0.26375, tf=0.7):
+    """R: Liste Tagesrenditen je Anlage (Index 1..), plan: Anlage je Tag (0 = Tagesgeld). Gibt CAGR, Rückgang, Wechsel/J. zurück."""
+    k = int(plan[a]); V = start; B = start; gain = 0.0; zins = 0.0; carry = 0.0; sw = 0; peak = start; dd = 0.0
+    def ytax(extra=0.0):
+        nonlocal gain, zins, carry
+        base = (gain + extra) * tf + zins + carry
+        if base < 0: carry = base; tx = 0.0
+        else: carry = 0.0; tx = max(0.0, base - fb) * rate
+        gain = 0.0; zins = 0.0
+        return tx if tax else 0.0
+    for j in range(a + 1, b + 1):
+        if k == 0:
+            z = V * rfd[j]; V += z; zins += z
+        else:
+            V *= 1 + R[k][j]
+        nk = int(plan[j])
+        if nk != k:
+            if k: gain += V * 0.999 - B
+            V *= 0.999; B = V; sw += 1; k = nk
+        if years[j] != years[j - 1]:
+            tx = ytax(); f = tx / V if V > 0 else 0; V -= tx; B *= (1 - f) if k else 1
+        peak = max(peak, V); dd = max(dd, 1 - V / peak)
+    end = V - ytax(V - B if k else 0.0)
+    yrs = (b - a) / 252.0
+    return {"cagr": round(((end / start) ** (1 / max(0.5, yrs)) - 1) * 100, 2), "dd": round(dd * 100, 1), "swy": round(sw / max(0.5, yrs), 1)}
+
+
+def three_stage():
+    sx = BOT_IN.get("spx"); nd = BOT_IN.get("ndx"); rfd = BOT_IN.get("rfd")
+    if sx is None or nd is None or len(nd) < 2500: return {"err": "keine Nasdaq-Tageskurse"}
+    rf = pd.Series(rfd, index=sx.index)
+    idx = sx.index[sx.index >= nd.index[0]]; s = sx.reindex(idx).ffill().values.astype(float); q = nd.reindex(idx).ffill().values.astype(float)
+    r_f = rf.reindex(idx).ffill().fillna(0).values; n = len(idx)
+    dy = np.zeros(n)
+    try:
+        if SHDF is not None and "d" in SHDF:
+            y = (SHDF["d"] / SHDF["p"]).dropna(); y.index = y.index + pd.offsets.MonthEnd(0)
+            dy = np.nan_to_num(y.reindex(idx, method="ffill").values / 252, nan=0.0)
+    except Exception:
+        pass
+    rs = np.r_[0.0, s[1:] / s[:-1] - 1] + dy; rq = np.r_[0.0, q[1:] / q[:-1] - 1]
+    rq2 = 2 * rq - r_f - 0.01 / 252                                   # 2× Nasdaq: doppelte Bewegung, Finanzierung zum Tagesgeld-Zins + 1 % Kosten
+    me = [j for j in range(n - 1) if idx[j + 1].month != idx[j].month]
+    def above(px):
+        mc = px[me]; m10 = pd.Series(mc).rolling(10, min_periods=10).mean().values; return {j: (mc[i] > m10[i]) if m10[i] == m10[i] else True for i, j in enumerate(me)}
+    As, Aq = above(s), above(q)
+    def mk(rule):
+        p = np.zeros(n, np.int8); cur = rule(me[0]) if me else 1
+        for j in range(n):
+            if j in As: cur = rule(j)
+            p[j] = cur
+        return p
+    R = [None, rs, rq, rq2]
+    PL = {"hS": np.ones(n, np.int8), "hQ": np.full(n, 2, np.int8), "mS": mk(lambda j: 1 if As[j] else 0), "mQ": mk(lambda j: 2 if Aq[j] else 0),
+          "s3": mk(lambda j: 2 if Aq[j] else (1 if As[j] else 0)), "s3x": mk(lambda j: 3 if Aq[j] else (1 if As[j] else 0))}
+    yrs = np.array([x.year for x in idx]); a0 = min(n - 1, 260); mid = (a0 + n - 1) // 2
+    per = {"all": (a0, n - 1), "h1": (a0, mid), "h2": (mid, n - 1)}
+    j00 = int(np.searchsorted(np.array([x.toordinal() for x in idx]), dt.date(2000, 1, 1).toordinal()))
+    if j00 > a0: per["p00"] = (j00, n - 1)
+    out = {"per": {}}
+    for pk, (a, b) in per.items():
+        o = {"from": str(idx[a].year), "to": str(idx[b].year)}
+        for key, p in PL.items():
+            o[key] = {"vor": stage_sim(R, r_f, p, yrs, a, b, tax=False), "nach": stage_sim(R, r_f, p, yrs, a, b, tax=True)}
+        out["per"][pk] = o
+    out["jetzt"] = {"nasdaq_ueber": bool(Aq[me[-1]]) if me else None, "sp_ueber": bool(As[me[-1]]) if me else None}
     return out
 
 
@@ -3787,6 +3914,14 @@ def main():
             except Exception as e:
                 log(f"Boden-Test Branchen: {e}")
         BOT.clear(); BOT.update(bottom_test()); log(f"Boden-Test: {round(time.time() - t0_)} s")
+        try:   # v68: Drei-Stufen-Test (Nasdaq → S&P → Tagesgeld)
+            if OFFLINE:
+                ix_ = BOT_IN["spx"].index; ix_ = ix_[ix_ >= "1985-10-01"]; BOT_IN["ndx"] = pd.Series(100 * np.exp(np.cumsum(rng.normal(.0005, .016, len(ix_)))), index=ix_)
+            else:
+                BOT_IN["ndx"] = yahoo_long("^NDX", 496000000)
+            STG.clear(); STG.update(three_stage()); log("Drei-Stufen-Test: fertig")
+        except Exception as e:
+            log(f"Drei-Stufen-Test: {e}")
     except Exception as e:
         log(f"Boden-Test: {e}")
     try:   # v61: Momentum-Test (Kenneth French, ab 1926)
@@ -3797,7 +3932,7 @@ def main():
     names = {k: meta[k]["n"] for k in meta}
     payload = {"v": APP_VERSION, "updated": now.isoformat(timespec="seconds"), "rows": rows, "strats": STRATS, "pstrats": PSTRATS, "prules": PRULES, "names": names,
                "rf": rf, "rfsrc": rf_src, "infl": infl, "inflsrc": infl_src, "bmsrc": " → ".join(src), "repo": os.environ.get("GITHUB_REPOSITORY", ""),
-               "kq": KQ, "tt5": TT5, "pa": PA, "mom": MOMT, "bot": BOT, "tv": tv_out(), "zts": zt_surv(), "zt": {k: {"syms": v["syms"], "n1": len(v["x1"]), "n3": len(v["x3"]), "r1": round(float(np.mean(v["r1"])), 1) if v["r1"] else None, "r3": round(float(np.mean(v["r3"])), 1) if v["r3"] else None,
+               "kq": KQ, "tt5": TT5, "pa": PA, "mom": MOMT, "bot": BOT, "stg": STG, "tv": tv_out(), "zts": zt_surv(), "zt": {k: {"syms": v["syms"], "n1": len(v["x1"]), "n3": len(v["x3"]), "r1": round(float(np.mean(v["r1"])), 1) if v["r1"] else None, "r3": round(float(np.mean(v["r3"])), 1) if v["r3"] else None,
                           "x1": round(float(np.mean(v["x1"])), 1) if v["x1"] else None, "x3": round(float(np.mean(v["x3"])), 1) if v["x3"] else None,
                           "m1": round(float(np.median(v["x1"])), 1) if v["x1"] else None, "m3": round(float(np.median(v["x3"])), 1) if v["x3"] else None,
                           "w1": round(sum(1 for x in v["x1"] if (x > 0) == (k[1] == "b")) / len(v["x1"]) * 100) if v["x1"] else None,
@@ -5082,6 +5217,12 @@ function rep3(){ const A = D.rows.filter(r => r.art === 'A'), W = A.filter(r => 
       const N = {L: 'Turtle mit Hebel (wie im Video)', N: 'Turtle ohne Hebel', Nx: 'Turtle ohne Hebel, ohne Bitcoin', H: 'Halten, 5 Werte gleich gewichtet', Hx: 'Halten, ohne Bitcoin gleich gewichtet'};
       o += `\n== TURTLE-TEST (v59, nur Auswertung) ==\nWerte: ${(T.assets || []).join(', ')} · ${Y(T.from)}–${Y(T.to)}, Teilung ${Y(T.mid)}. Kauf über 20-Tage-Hoch, Stopp 2 ATR bzw. 10-Tage-Tief, 2 % Risiko vom Höchststand, 0,1 % + 1 € je Order, Steuer jährlich. Gold/Silber als Terminkontrakt-Reihe von Yahoo, Hebel ohne Finanzierungskosten.\n`
         + ['L', 'N', 'Nx', 'H', 'Hx'].filter(k => T[k]).map(k => `${N[k]}: 1. Hälfte ${st(T[k].h1)} | 2. Hälfte ${st(T[k].h2)} | gesamt ${st(T[k].all)}`).join('\n') + '\n'; } }
+  { const G = D.stg || {}; if (G.per) { const N = {hS: 'S&P 500 halten (für Welt-ETF)', hQ: 'Nasdaq 100 halten', mS: 'Monatsregel S&P 500', mQ: 'Monatsregel Nasdaq 100', s3: 'DREI STUFEN: Nasdaq → S&P → Tagesgeld', s3x: 'DREI STUFEN mit 2× Nasdaq'};
+      const P = {all: 'gesamt', h1: '1. Hälfte', h2: '2. Hälfte', p00: 'ab 2000'}, st = x => `${f1(x.cagr)} %`;
+      o += `\n== DREI-STUFEN-TEST (v68, nur Auswertung) ==\nMonatsende, je 10-Monats-Linie: Nasdaq darüber → Nasdaq, sonst S&P darüber → S&P, sonst Tagesgeld. S&P mit Dividenden, Nasdaq ohne. 2× Nasdaq inkl. Finanzierung + 1 % Kosten. 0,1 % je Wechsel. „nach Steuer“ wie v67 (10.000 € Start).\n`
+        + Object.keys(P).filter(k => G.per[k]).map(k => { const X = G.per[k]; return `-- ${P[k]} (${X.from}–${X.to}) --\n` + Object.keys(N).filter(v => X[v]).map(v => `${N[v]}: vor Steuer ${st(X[v].vor)} p.a., nach Steuer ${st(X[v].nach)} p.a., Rückgang ${f1(X[v].vor.dd)} %, ${f1(X[v].vor.swy)} Wechsel/J.`).join('\n'); }).join('\n')
+        + (G.jetzt ? `\nStand jetzt: Nasdaq ${G.jetzt.nasdaq_ueber ? 'über' : 'unter'} seiner 10-Monats-Linie, S&P ${G.jetzt.sp_ueber ? 'über' : 'unter'} seiner.` : '') + '\n'; }
+    else if (G.err) o += `\n== DREI-STUFEN-TEST (v68) ==\n${G.err}\n`; }
   { const B = D.bot || {}; if (B.per) { const N = {hold: 'S&P 500 halten', base: 'Basis: raus/rein am Monatsende (10-Monats-Linie)', E50: 'früher rein: Kurs über 50-Tage-Linie', EHL: 'früher rein: 50-Tage-Linie + höheres Tief', EVX: 'früher rein: Angstbarometer VIX fällt nach Ausschlag', EBT: 'früher rein: Breitenschub der Branchen-ETFs', EB49: 'v66: früher rein: Breitenschub über 49 Branchen (ab 1926)'};
       const P = {all: 'gesamt', h1: '1. Hälfte', h2: '2. Hälfte', p90: 'ab 1991 (mit VIX)', p00: 'ab 1999 (mit Breitenschub)'};
       o += `\n== BODEN-TEST (v65, früherer Wiedereinstieg, nur Auswertung) ==\nS&P 500 täglich, ${B.src}. Ausstieg für alle gleich: Monatsende unter der 10-Monats-Linie. Früher Einstieg: wer zuerst kommt, Signal oder Basis; fällt der Kurs danach unter das Tief der Ausstiegsphase, sofort wieder raus. 0,1 % je Wechsel, Tagesgeld mit 3-Monats-Zins, ohne Steuern.\n`
@@ -5091,6 +5232,10 @@ function rep3(){ const A = D.rows.filter(r => r.art === 'A'), W = A.filter(r => 
         o += `\n-- v66: Jeder Bärenmarkt einzeln (S&P 500, mindestens −20 %) --\n` + B.bears.map(b => `${b.hoch} → Tief ${b.tief}: −${b.minus} % in ${b.monate} Mon., erholt ${b.erholt || 'noch nicht'}\n` + Object.keys(K).filter(k => b[k]).map(k => `   ${K[k]}: ${cell(b[k])}`).join('\n')).join('\n') + '\n'; }
       if (B.thrusts) o += `-- v66: Alle Breitenschübe (49 Branchen, ab 1926): ${B.thrusts.length} --\n` + B.thrusts.map(t => `${t.tag}: S&P danach ${t.nach_3m > 0 ? '+' : ''}${f1(t.nach_3m)} % in 3 Mon., ${t.nach_12m == null ? '–' : (t.nach_12m > 0 ? '+' : '') + f1(t.nach_12m) + ' %'} in 12 Mon.`).join('\n') + '\n';
       if (B.bear_err) o += `Bärenmarkt-Liste: Fehler ${B.bear_err}\n`;
+      if (B.tax) { const PN = {all: 'gesamt', h1: '1. Hälfte', h2: '2. Hälfte', p00: 'ab 1999'}, KN = {hold: 'Halten', base: 'Monatsregel', E50: '50-Tage', EB49: 'Breitenschub'};
+        o += `-- v67: NACH STEUER (Welt-ETF thesaurierend, Teilfreistellung 30 %, 1.000 € Freibetrag/Jahr, Verlustverrechnung, Zinsen voll steuerpflichtig, am Ende alles verkauft; ohne Vorabpauschale) --\n`
+          + Object.keys(PN).filter(k => B.tax[k]).map(k => PN[k] + ': ' + Object.keys(B.tax[k]).map(st => `${Number(st).toLocaleString('de-DE')} € Start → ` + Object.keys(KN).filter(x => B.tax[k][st][x]).map(x => `${KN[x]} ${f1(B.tax[k][st][x].cagr)} %`).join(', ')).join(' | ')).join('\n') + '\n'; }
+      if (B.tax_err) o += `Steuer-Rechnung: Fehler ${B.tax_err}\n`;
     if (!B.per && B.err) o += `\n== BODEN-TEST (v65) ==\n${B.err}\n`; }
   { const MO = D.mom || {}; if (MO.h1 || MO.h2) { const st = x => x ? `${f1(x.cagr)} % p.a., Rückgang ${f1(x.dd)} %${x.opy != null ? `, ${f1(x.opy)} Orders/J.` : ''}` : '–';
       const N = {hold: 'US-Gesamtmarkt halten', m12: `${MO.n12} Branchen, Top 3, monatlich`, m12q: `${MO.n12} Branchen, Top 3, vierteljährlich`, m12a: `${MO.n12} Branchen, Top 3, nur wenn besser als Tagesgeld`, m49: `${MO.n49} Branchen, Top 5, monatlich`, m49a: `${MO.n49} Branchen, Top 5, nur wenn besser als Tagesgeld`, re1: 'v64: Top 3, Tagesgeld-Filter, Wiedereinstieg schon nach 1 guten Monat', re3: 'v64: Top 3, Tagesgeld-Filter, Wiedereinstieg nach 3 guten Monaten', re6: 'v64: Top 3, Tagesgeld-Filter, Wiedereinstieg nach 6 guten Monaten', l1: 'v62: Rückblick 1 Monat', l3: 'v62: Rückblick 3 Monate (ohne letzten)', l6: 'v62: Rückblick 6 Monate (ohne letzten)', l9: 'v62: Rückblick 9 Monate (ohne letzten)', rv12: `v62: UMKEHR ${MO.n12} Branchen – 3 größte Verlierer der letzten 5 Jahre (ohne letztes Jahr), monatlich`, rv12y: `v62: UMKEHR ${MO.n12} Branchen – dasselbe, nur einmal im Jahr`, rv49: `v62: UMKEHR ${MO.n49} Branchen – 5 größte Verlierer`};
