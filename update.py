@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 79 – 19.12.2026 12:06
-APP_VERSION = "79 (19.12.2026 12:06)"
+# Aktien-Dashboard – Version 80 – 19.12.2026 13:35
+APP_VERSION = "80 (19.12.2026 13:35)"
 
 # ------------------------------------------------------------------ Kursarchiv (Minutenkurse) – eigener kleiner Lauf, nur Python-Bordmittel (v62/v130, v63/v131: Alpaca + schlanker Abruf)
 #   Aufruf: python3 update.py --archiv <ordner>   (Steuerdatei .github/workflows/kurse.yml, einmal täglich)
@@ -1239,6 +1239,7 @@ PSTRATS = {"mom10": "Momentum: die 10 stärksten Aktien", "etfrot": "ETF-Rotatio
            "value": "Kaufzone: günstige Qualitätsaktien", "crash": "Welt-ETF mit Crash-Schutz (streng)", "crashs": "Welt-ETF mit Crash-Schutz (sanft)",
            "crashsp": "S&P 500 mit Crash-Schutz", "crashdax": "DAX mit Crash-Schutz", "multi": "Welt-ETF Mehr-Faktoren (Trend, Bewertung, Benner)",
            "zwei": "Zwei Stufen: Nasdaq 100 nur im Aufwärtstrend", "nq2": "Nasdaq 100 2× nur im Aufwärtstrend",
+           "zweik": "Nasdaq 100: raus nur, wenn Trend UND Kredit warnen", "spk": "S&P 500: raus nur, wenn Trend UND Kredit warnen",
            "allw": "All-World halten (Messlatte)", "cash": "Tagesgeld"}
 PRULES = {
     "mom10": ["Einmal im Monat: alle Aktien nach ihrem Kursplus der letzten 12 Monate ordnen (der letzte Monat zählt nicht).", "Die 10 stärksten werden zu je 10 % gehalten. Wer aus den Top 10 fällt, wird verkauft."],
@@ -1262,6 +1263,9 @@ PRULES = {
     "crashsp": ["10-Monats-Regel (streng) mit dem S&P-500-ETF statt All-World."],
     "zwei": ["Täglich nach Börsenschluss: liegt der S&P-500-ETF mehr als 3 % über seiner 200-Tage-Linie, ist alles im Nasdaq-100-ETF. Fällt er mehr als 3 % darunter, alles aufs Tagesgeld.",
              "Gehandelt wird am nächsten Tag. Etwa ein Wechsel im Jahr. Ohne Hebel – auch fürs Altersvorsorgedepot geeignet (dort steuerfrei)."],
+    "zweik": ["Wie „Zwei Stufen“, aber raus aufs Tagesgeld nur, wenn BEIDES warnt: der S&P-500-ETF liegt mehr als 3 % unter seiner 200-Tage-Linie UND der Kreditaufschlag (Zinsaufschlag riskanter Firmen, Moody's BAA − AAA) liegt deutlich über seinem 12-Monats-Schnitt.",
+              "Der Kreditaufschlag zählt erst zwei Monate später (so spät wird er veröffentlicht). Im Test 1929–2026 mit dem S&P: 11,4 % statt 9,9 % im Jahr bei weniger Wechseln, aber etwas größeren Rückgängen."],
+    "spk": ["Wie „zweik“, aber mit dem S&P-500-ETF statt dem Nasdaq: raus nur, wenn Trend UND Kreditaufschlag warnen."],
     "nq2": ["Wie „Zwei Stufen“, aber mit einem zweifach gehebelten Nasdaq-100-Fonds statt dem normalen ETF (hier nachgebildet: doppelte Tagesrendite, Finanzierung zum Tagesgeld-Zins, 1 % Kosten im Jahr).",
             "Hohes Risiko: Ein Absturz an einem Tag trifft doppelt (19.10.1987 wären es rund −30 % gewesen). Im Test seit 1986 gut 21 % im Jahr, aber Rückgänge bis 63 %. Nicht fürs Altersvorsorgedepot (Hebel dort nicht erlaubt)."],
     "crashdax": ["10-Monats-Regel (streng) mit dem DAX-ETF statt All-World."],
@@ -1448,6 +1452,19 @@ def portfolio(P, cal, meta, rfd, i0, key, budget=10000.0, log_trades=False):
             fr = sum(good) / len(good) if good else 1.0
             return {"ALLW": 1.0 if fr >= 0.999 else 0.7 if fr >= 0.5 else 0.4}
         return port_run(P, cal, keys, tf_of, rfd, i0, t, monthly, budget, tol=0.05, log_trades=log_trades)
+    if key in ("zweik", "spk"):     # v80: raus nur, wenn S&P-Linie UND Kreditaufschlag warnen
+        u = "SXRV.DE" if key == "zweik" else "SXR8.DE"; s_ = "SXR8.DE"; F_ = BOT_IN.get("fredm")
+        if u not in P or s_ not in P or F_ is None or not {"BAA", "AAA"} <= set(F_.columns): return None
+        m_ = F_[["BAA", "AAA"]].dropna(); cs = m_["BAA"] - m_["AAA"]; cs.index = cs.index + pd.offsets.MonthBegin(2)
+        stress = (cs > cs.rolling(12, min_periods=12).mean() + 0.10).reindex(pd.DatetimeIndex(cal), method="ffill").fillna(False).values.astype(bool)
+        px = P[s_]; ma = pd.Series(px).rolling(200, min_periods=200).mean().values; st = np.zeros(n, np.int8); cur = 0
+        for j in range(n):
+            if ma[j] == ma[j]:
+                if cur == 0 and px[j] > ma[j] * 1.03: cur = 1
+                elif cur == 1 and px[j] < ma[j] * 0.97: cur = 0
+            st[j] = cur
+        ok = ((st == 1) | ~stress).astype(np.int8); sg = np.r_[0, ok[:-1]]
+        return port_run(P, cal, keys, tf_of, rfd, i0, lambda j: ({u: 1.0} if sg[j] else {}), lambda j: j == i0 or sg[j] != sg[j - 1], budget, tol=0.05, log_trades=log_trades)
     if key in ("zwei", "nq2"):     # v78: Schalter = S&P-500-ETF über/unter seiner 200-Tage-Linie ±3 %, Handel am Folgetag
         u = "SXRV.DE" if key == "zwei" else "NQ2X"; s_ = "SXR8.DE"
         if u not in P or s_ not in P: return None
@@ -4094,15 +4111,34 @@ def early_test():
             B[str(int(th * 100))] = x
         out["breite"] = {"sig": B, "alle": {str(h): round(float(base[h].mean()) * 100, 1) for h in H}, "jetzt": round(float(br[-1]) * 100) if br[-1] == br[-1] else None}
         # früherer Wiedereinstieg: draußen + Breite ≥ 88 % → wieder rein; dann mindestens 63 Tage halten, danach gilt wieder die Linie
-        for th, key in ((0.85, "re85"), (0.88, "re88"), (0.90, "re90")):
-            st = 0; hold_until = -1; o_ = np.zeros(n, np.int8)
+        csd = None
+        try:   # Kreditaufschlag täglich (2 Monate verzögert) und ob er gegenüber dem Vormonat gestiegen ist
+            if F is not None and {"BAA", "AAA"} <= set(F.columns):
+                m0 = F[["BAA", "AAA"]].dropna(); c0 = m0["BAA"] - m0["AAA"]; c0.index = c0.index + pd.offsets.MonthBegin(2)
+                rising = (c0 > c0.shift(1) + 0.02); csd = rising.reindex(idx, method="ffill").fillna(False).values.astype(bool)
+        except Exception:
+            csd = None
+        bmax20 = pd.Series(br).rolling(20, min_periods=1).max().values
+        RE = {}
+        for th, key, filt in ((0.85, "re85", None), (0.88, "re88", None), (0.90, "re90", None), (0.85, "re85k", "kred"), (0.85, "re85d", "dreh"), (0.85, "re85kd", "beide")):
+            if filt in ("kred", "beide") and csd is None: continue
+            st = 0; hold_until = -1; o_ = np.zeros(n, np.int8); evs = []
             for j in range(n):
                 m_ = ma[j]
                 if m_ == m_:
-                    if st == 0 and (s[j] > m_ * 1.03 or (br[j] == br[j] and br[j] >= th)): st = 1; hold_until = j + 63 if s[j] <= m_ * 1.03 else -1
+                    if filt is None: early = br[j] == br[j] and br[j] >= th
+                    else:
+                        turn = bmax20[j] >= th and br[j] == br[j] and br[j] <= bmax20[j] - 0.25        # Breite dreht deutlich: 25 Punkte weniger Branchen unten als vor kurzem
+                        calm = not csd[j]                                                                # Kreditaufschlag steigt nicht mehr
+                        early = (br[j] == br[j] and br[j] >= th and calm) if filt == "kred" else turn if filt == "dreh" else (turn and calm)
+                    if st == 0 and (s[j] > m_ * 1.03 or early):
+                        st = 1; hold_until = j + 63 if s[j] <= m_ * 1.03 else -1
+                        if hold_until > 0: evs.append(j)
                     elif st == 1 and j > hold_until and s[j] < m_ * 0.97: st = 0
                 o_[j] = st
             PL[key] = o_
+            RE[key] = [[str(idx[j].date()), round(float(s[min(n - 1, j + 126)] / s[j] - 1) * 100, 1), round(float(s[j:min(n, j + 126)].min() / s[j] - 1) * 100, 1)] for j in evs if j > 260]
+        out["re_ev"] = RE
     # ---- Kreditaufschlag und Zinskurve (monatlich, verzögert)
     try:
         if F is not None and {"BAA", "AAA"} <= set(F.columns):
@@ -4125,19 +4161,19 @@ def early_test():
                     ke = k
                     while ke < len(inv) and inv[ke]: ke += 1
                     d1 = dts[ke] if ke < len(inv) else None
-                    jj = j0; bear = None
-                    while jj < min(n, j0 + 48 * 21):
-                        if ddv[jj] <= -0.20: bear = jj; break
+                    jj = j0; bear = None; runmax = s[j0]
+                    while jj < min(n, j0 + 48 * 21):      # v80: Bärenmarkt = 20 % unter dem Hoch SEIT dem Signal
+                        runmax = max(runmax, s[jj])
+                        if s[jj] <= runmax * 0.80: bear = jj; break
                         jj += 1
                     e = {"start": str(d0.date()), "ende": str(d1.date()) if d1 is not None else None}
                     if bear is not None:
-                        jp = j0 + int(np.argmax(s[j0:bear + 1])) if bear > j0 else j0
-                        if s[jp] < pk[j0] * 0.999: jp = int(np.flatnonzero(s[:j0 + 1] >= pk[j0] * 0.999)[-1])
+                        jp = j0 + int(np.argmax(s[j0:bear + 1]))
                         e["hoch"] = str(idx[jp].date()); e["mon_hoch"] = round((idx[jp] - d0).days / 30.4, 1)
                         jb = next((x for x in range(j0, bear + 1) if sg[x] == 0 and sg[x - 1] == 1), None)
                         e["mon_bruch"] = round((idx[jb] - d0).days / 30.4, 1) if jb is not None else None
                         if d1 is not None: e["mon_hoch_ende"] = round((idx[jp] - d1).days / 30.4, 1)
-                        e["tief"] = round(float(ddv[j0:min(n, bear + 400)].min()) * 100)
+                        e["tief"] = round(float((s[jp:min(n, bear + 500)] / s[jp]).min() - 1) * 100)
                     else:
                         e["fehl"] = True
                     E.append(e)
@@ -6442,7 +6478,7 @@ function rep3(){ const A = D.rows.filter(r => r.art === 'A'), W = A.filter(r => 
         o += `Stand jetzt: ${Object.keys(B.jetzt || {}).map(k => `${NS[k].split(' (')[0]} ${B.jetzt[k] ? 'AN' : 'aus'}`).join(' · ')}\n`; } }
     else if (Lv.sw && Lv.sw.err) o += `\nSCHALTER-TEST: ${Lv.sw.err}\n`;
     else if (Lv.err) o += `\n== HEBEL-TEST (v76) ==\n${Lv.err}\n`; }
-  { const E = D.early || {}; if (E.per) { const N = {sp: 'S&P über 200-Tage-Linie ±3 % (wie bisher)', re85: 'dazu früher wieder rein, wenn 85 % der Branchen unter beiden Linien', re88: 'dazu früher wieder rein bei 88 %', re90: 'dazu früher wieder rein bei 90 %', kred: 'nur Kreditaufschlag (raus bei Stress)', sp_kred: 'raus, wenn Linie ODER Kreditaufschlag warnt', sp_o_kred: 'raus nur, wenn Linie UND Kreditaufschlag warnen', kurve_eng: 'Zinskurve als Vorwarnung: dann ohne Puffer raus', kurve_kred: 'raus bei Linie oder (Zinskurven-Vorwarnung und Kreditstress)'}, P = {all: 'gesamt', h1: '1. Hälfte', h2: '2. Hälfte'};
+  { const E = D.early || {}; if (E.per) { const N = {sp: 'S&P über 200-Tage-Linie ±3 % (wie bisher)', re85: 'dazu früher wieder rein, wenn 85 % der Branchen unter beiden Linien', re88: 'dazu früher wieder rein bei 88 %', re90: 'dazu früher wieder rein bei 90 %', re85k: 'früher rein bei 85 %, aber nur wenn der Kreditaufschlag nicht mehr steigt (v80)', re85d: 'früher rein erst, wenn die Breite deutlich dreht (v80)', re85kd: 'früher rein nur mit beiden Filtern (v80)', kred: 'nur Kreditaufschlag (raus bei Stress)', sp_kred: 'raus, wenn Linie ODER Kreditaufschlag warnt', sp_o_kred: 'raus nur, wenn Linie UND Kreditaufschlag warnen', kurve_eng: 'Zinskurve als Vorwarnung: dann ohne Puffer raus', kurve_kred: 'raus bei Linie oder (Zinskurven-Vorwarnung und Kreditstress)'}, P = {all: 'gesamt', h1: '1. Hälfte', h2: '2. Hälfte'};
       o += `\n== BREITEN- UND FRÜHWARN-TEST (v79, nur Auswertung): S&P 500 mit Dividenden, 1 Tag später gehandelt, sonst Tagesgeld, ohne Steuer. Je Regel: 1× | 2× ==\n`;
       Object.keys(P).forEach(pk => { const X = E.per[pk]; if (!X) return; o += `-- ${P[pk]} (${X.from}–${X.to}) · halten ${f1(X.hold['1'].cagr)} % p.a., Rückg. ${f1(X.hold['1'].dd)} % --\n` + Object.keys(N).filter(k => X[k]).map(k => `${N[k]}: ${f1(X[k]['1'].cagr)} % (Rückg. ${f1(X[k]['1'].dd)} %, ${f1(X[k]['1'].swy)} Wechsel/J.) | ${f1(X[k]['2'].cagr)} % (Rückg. ${f1(X[k]['2'].dd)} %)`).join('\n') + '\n'; });
       const B = E.breite; if (B) { o += `-- Kaufsignal Breite (49 US-Branchen, Kenneth French): S&P danach nach 1 | 3 | 6 Monaten (Ø / Median / Anteil im Plus / schlechtester) · alle Tage im Schnitt: ${f1(B.alle['21'])} | ${f1(B.alle['63'])} | ${f1(B.alle['126'])} % --\n`;
@@ -6450,6 +6486,8 @@ function rep3(){ const A = D.rows.filter(r => r.art === 'A'), W = A.filter(r => 
         Object.keys(B.sig).forEach(th => { const x = B.sig[th]; o += `ab ${th} % unter beiden Linien (${x.n} Signale): ${z(x['21'])} | ${z(x['63'])} | ${z(x['126'])} · schlechteste Fälle nach 6 Monaten: ${(x.schlecht || []).map(t => `${t[0]} ${f1(t[1])} %`).join(', ')} · letzte Signale: ${(x.fall || []).map(t => `${t[0]} ${f1(t[1])} %`).join(', ')}\n`; });
         o += `Stand jetzt: ${B.jetzt ?? '–'} % der Branchen unter beiden Linien\n`; }
       const K = E.kurve; if (K) { o += `-- Zinskurve (10 Jahre − 3 Monate): jede Umkehrung · Monate bis zum Börsenhoch | bis zum Bruch der 200-Tage-Linie | vom Ende der Umkehrung bis zum Hoch · größter Rückgang danach --\n` + (K.fälle || []).map(e => e.offen ? `${e.start}: läuft noch` : e.fehl ? `${e.start}: Fehlalarm (kein Rückgang von 20 % in 4 Jahren)` : `${e.start}${e.ende ? ' bis ' + e.ende : ''}: ${f1(e.mon_hoch)} | ${e.mon_bruch == null ? '–' : f1(e.mon_bruch)} | ${e.mon_hoch_ende == null ? '–' : f1(e.mon_hoch_ende)} Monate · ${e.tief} %`).join('\n') + `\nStand jetzt: Kurve ${f1(K.jetzt)} Prozentpunkte${K.invers ? ' (umgekehrt)' : ''}\n`; }
+      if (E.re_ev) { const NR = {re85: 'ohne Filter', re85k: 'Kreditfilter', re85d: 'Dreh-Filter', re85kd: 'beide Filter'}; o += `-- Früher Wiedereinstieg, jeder Fall: Datum, S&P 6 Monate danach, tiefster Stand in diesen 6 Monaten (schlechte Fälle = Einstieg mitten in den Crash) --\n`;
+        Object.keys(NR).filter(k => E.re_ev[k]).forEach(k => { const L = E.re_ev[k]; const bad = L.filter(x => x[1] < 0).length; o += `${NR[k]} (${L.length} Einstiege, ${bad} danach im Minus): ${L.map(x => `${x[0]} ${f1(x[1])} % (tief ${f1(x[2])} %)`).join(' · ')}\n`; }); }
       if (E.kred_jetzt) o += `Kreditaufschlag jetzt: ${f1(E.kred_jetzt.wert)} Prozentpunkte${E.kred_jetzt.stress ? ' – Stress (deutlich über seinem 12-Monats-Schnitt)' : ' – unauffällig'}\n`;
       if (E.br_err || E.fred_err) o += `Hinweise: ${[E.br_err, E.fred_err].filter(Boolean).join(' · ')}\n`; }
     else if (E.err) o += `\n== BREITEN- UND FRÜHWARN-TEST (v79): ${E.err}\n`; }
