@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 73 – 19.12.2026 00:29
-APP_VERSION = "73 (19.12.2026 00:29)"
+# Aktien-Dashboard – Version 74 – 19.12.2026 02:01
+APP_VERSION = "74 (19.12.2026 02:01)"
 
 # ------------------------------------------------------------------ Kursarchiv (Minutenkurse) – eigener kleiner Lauf, nur Python-Bordmittel (v62/v130, v63/v131: Alpaca + schlanker Abruf)
 #   Aufruf: python3 update.py --archiv <ordner>   (Steuerdatei .github/workflows/kurse.yml, einmal täglich)
@@ -178,6 +178,38 @@ if len(_sys.argv) > 2 and _sys.argv[1] == "--archiv":
                 if stop: break
             A["pages"] = npage; A["feed"] = feed; A["more"] = stop
         _ST["alpaca"] = A
+        # ---- v74: 5-Minuten-Kerzen für den Chart der App (a5m/SYM/JJJJ/SYM-JJJJ-MM.csv.gz, Spalten t,o,h,l,c,v) – aus den Alpaca-Monaten,
+        #      gzip statt xz, damit der Browser sie ohne Zusatzbaustein entpacken kann. Nur fehlende Monate, mit Zeitlimit.
+        try:
+            T5 = _tm.time(); a5 = 0; lim = float(_os.environ.get("A5M_MIN", "25")) * 60
+            src = sorted(p for p in list(_HAVE) + _NEW if p.startswith("a1m/") and p.endswith(".txt.xz"))
+            todo = [p for p in src if not _has("a5m/" + p[4:-7] + ".csv.gz")]
+            bysym = {}
+            for p in todo: bysym.setdefault(p.split("/")[1], []).append(p)
+            for sym_, L in bysym.items():
+                if _tm.time() - T5 > lim or _tm.time() - _T0 > _BUDGET + 20 * 60: break
+                if _GIT: _sp.run(["git", "-C", _OUT, "checkout", "HEAD", "--"] + [p for p in L if not _os.path.exists(_os.path.join(_OUT, p))], capture_output=True)
+                for p in L:
+                    full = _os.path.join(_OUT, p)
+                    if not _os.path.exists(full): continue
+                    try:
+                        Ls = _xz.decompress(open(full, "rb").read()).decode().split("\n"); _, t, p0 = Ls[0][1:].split(","); t = int(t); pc = round(float(p0) * 100)
+                        bars = {}
+                        for ln in Ls[1:]:
+                            if not ln: continue
+                            d_, do, dh, dl, dc, v = ln.split(","); t += int(d_) * 60
+                            o = pc + int(do); c = o + int(dc); h = o + int(dh); l = o + int(dl); pc = c; k = t - t % 300
+                            b = bars.get(k)
+                            if b is None: bars[k] = [o, h, l, c, int(v)]
+                            else: b[1] = max(b[1], h); b[2] = min(b[2], l); b[3] = c; b[4] += int(v)
+                        rows = "t,o,h,l,c,v\n" + "".join(f"{k},{b[0] / 100:g},{b[1] / 100:g},{b[2] / 100:g},{b[3] / 100:g},{b[4]}\n" for k, b in sorted(bars.items()))
+                        _write("a5m/" + p[4:-7] + ".csv.gz", rows.encode()); a5 += 1
+                    except Exception as e:
+                        _err(f"a5m {p}: {str(e)[:60]}")
+                if len(_NEW) >= 200: _flush()
+            _ST["a5m"] = {"neu": a5, "offen": max(0, len(todo) - a5)}
+        except Exception as e:
+            _err(f"a5m: {str(e)[:80]}")
     else:
         base = "k1m"; BACK = ["BTCUSDT", "ETHUSDT"]
         TOP = BACK + ["SOLUSDT", "XRPUSDT", "BNBUSDT", "DOGEUSDT", "ADAUSDT", "LINKUSDT", "AVAXUSDT", "TRXUSDT"]
@@ -2963,6 +2995,156 @@ def pa_aktien(calD, mkt, rfd, syms):
     return out
 
 
+# ------------------------------------------------------------------ v74/v136: BNF-Test (Takashi Kotegawa) – Kauf weit unter der 25-Tage-Linie, nur Auswertung
+#   Signal: Schluss liegt weit unter der 25-Tage-Linie UND am selben Tag Volumen-Spitze (über 2× Median der 20 Tage davor) UND langer unterer Docht
+#   (Docht ≥ 40 % der Tagesspanne). Kauf zum Schluss, Stopp knapp unter dem Tagestief, raus an der 25-Tage-Linie (Wert vom Vortag) oder nach 5 Tagen zum Schluss.
+#   „Weit unter“: fest −15/−20/−25/−30 % wie BNF · nach eigener Schwankung (Abstand ≥ 2/2,5/3 × übliche Abweichung der letzten 250 Tage) ·
+#   Jahr für Jahr: je Kalenderjahr die Schwelle, die in ALLEN Jahren davor im Schnitt am meisten R brachte (nur Jahre davor, mind. 30 Trades).
+#   Topf: 1 % Risiko je Trade, max. 10 Positionen, max. 20 % je Position; Kosten und Steuer wie im übrigen Test der App.
+BNF_CAND = [("F15", "f", 0.15), ("F20", "f", 0.20), ("F25", "f", 0.25), ("F30", "f", 0.30), ("Z2", "z", 2.0), ("Z25", "z", 2.5), ("Z3", "z", 3.0)]
+
+
+def bnf_prep(o, h, l, c, v):
+    ma = pd.Series(c).rolling(25, min_periods=25).mean().values
+    dev = c / ma - 1
+    sdv = pd.Series(dev).rolling(250, min_periods=120).std().shift(1).values
+    vm = pd.Series(v).rolling(20, min_periods=10).median().shift(1).values if v is not None else None
+    rng = h - l
+    wick = np.where(rng > 0, (np.minimum(o, c) - l) / np.where(rng > 0, rng, 1), 0)
+    conf = (wick >= 0.4) & ((vm is None) | (np.nan_to_num(v) > 2 * np.nan_to_num(vm, nan=np.inf))) if v is not None else (wick >= 0.4)
+    sdr = pd.Series(np.r_[np.nan, np.diff(np.log(c))]).rolling(250, min_periods=120).std().values
+    return {"ma": ma, "dev": dev, "sdv": sdv, "conf": conf, "sdr": sdr}
+
+
+def bnf_mask(P, kind, thr, need_conf=True):
+    with np.errstate(invalid="ignore"):
+        m = (P["dev"] <= -thr) if kind == "f" else (P["dev"] <= -thr * P["sdv"])
+        m = m & np.isfinite(P["dev"]) & (np.isfinite(P["sdv"]) if kind == "z" else True)
+    return m & P["conf"] if need_conf else m
+
+
+def bnf_trade(a, j, n, slip=0.0):
+    """Einzeltrade ab Signal j (Kauf zum Schluss). Gibt (R, Haltetage) – ohne Kosten."""
+    e = a["c"][j]; st = a["l"][j] * 0.999; rk = e - st
+    if not (rk > e * 0.005): st = e * 0.97; rk = e - st
+    for k in range(j + 1, min(n, j + 6)):
+        o, h, l, c, mp = a["o"][k], a["h"][k], a["l"][k], a["c"][k], a["P"]["ma"][k - 1]
+        if not (c == c and o == o): continue
+        if o <= st: return ((o - e) / rk - slip, k - j)
+        if l <= st: return (-1.0 - slip, k - j)
+        if mp == mp and h >= mp: return ((max(o, mp) - e) / rk, k - j)
+        if k == j + 5: return ((c - e) / rk, k - j)
+    return None
+
+
+def bnf_sim(A, sigs, yr, rfb, i0, i1, slip=0.0, risk=0.01, maxpos=10, taxr=0.26375, fee=0.001, fix=1.0):
+    """sigs: sym → bool-Array der Signaltage. Topf wie im Price-Action-Test."""
+    n = len(yr); S = {}
+    for k, m in sigs.items():
+        for j in np.flatnonzero(m[i0:i1 + 1]) + i0: S.setdefault(int(j), []).append((-float(A[k]["P"]["dev"][j]), k))
+    cash = 10000.0; pos = {}; curve = np.full(n, np.nan); trades = []; yg = 0.0; carry = 0.0; taxp = 0.0
+    def close(sy, px, j):
+        nonlocal cash, yg
+        p = pos.pop(sy); proc = p["q"] * px * (1 - fee) - fix; cash += proc; g = proc - p["q"] * p["e"]; yg += g; trades.append((j, g / p["r"], g))
+    for j in range(i0, i1 + 1):
+        if j > i0 and yr[j] != yr[j - 1]:
+            base = yg + carry; tax = max(0.0, base - 1000.0) * taxr if base > 0 else 0.0; carry = min(0.0, base); cash -= tax; taxp += tax; yg = 0.0
+        if cash > 0: cash *= 1 + rfb[j]
+        for sy in list(pos):
+            a = A[sy]; p = pos[sy]; o, h, l, c = a["o"][j], a["h"][j], a["l"][j], a["c"][j]
+            if not (c == c and o == o and l == l and h == h): continue
+            p["last"] = c; mp = a["P"]["ma"][j - 1]; rk = p["e0"] - p["st"]
+            if o <= p["st"]: close(sy, o - slip * rk, j); continue
+            if l <= p["st"]: close(sy, p["st"] - slip * rk, j); continue
+            if mp == mp and h >= mp: close(sy, max(o, mp), j); continue
+            if j - p["j"] >= 5: close(sy, c, j)
+        eqv = cash + sum(p["q"] * p["last"] for p in pos.values()); curve[j] = eqv
+        if j in S and len(pos) < maxpos:
+            for _, sy in sorted(S[j], reverse=True):
+                if len(pos) >= maxpos: break
+                if sy in pos: continue
+                a = A[sy]; e = a["c"][j]; st = a["l"][j] * 0.999; rk = e - st
+                if not (rk > e * 0.005): st = e * 0.97; rk = e - st
+                q = min(risk * eqv / rk, 0.20 * eqv / e); cost = q * e * (1 + fee) + fix
+                if cost > cash or q * e < 100: continue
+                cash -= cost; ee = e * (1 + fee) + fix / q
+                pos[sy] = {"q": q, "e": ee, "e0": e, "st": st, "r": max(1e-9, q * (ee - st)), "last": e, "j": j}
+            curve[j] = cash + sum(p["q"] * p["last"] for p in pos.values())
+    return curve, trades, taxp
+
+
+def bnf_run(A, days, yr, rfb, bench, taxr=0.26375, fee=0.001, fix=1.0):
+    n = len(days); i0 = 260; mid = (i0 + n - 1) // 2
+    per = {"h1": (i0, mid), "h2": (mid, n - 1), "all": (i0, n - 1)}
+    out = {"from": float(days[i0]), "mid": float(days[mid]), "to": float(days[-1]), "n": len(A), "hold": {k: pa_hold(bench, days, *v) for k, v in per.items()}, "v": {}}
+    def perf(k):
+        c = A[k]["c"]; ok = np.flatnonzero(np.isfinite(c)); return c[ok[-1]] / c[ok[0]] if len(ok) > 1 else 1
+    ks = sorted(A, key=perf); x10 = set(ks[:int(round(len(ks) * 0.9))])
+    M = {key: {s: bnf_mask(A[s]["P"], kd, th) for s in A} for key, kd, th in BNF_CAND}
+    M["F20x"] = {s: bnf_mask(A[s]["P"], "f", 0.20, False) for s in A}
+    # Einzeltrades je Kandidat mit Jahr (für die Jahr-für-Jahr-Wahl und die Aufteilungen)
+    bma = pd.Series(bench).rolling(200, min_periods=150).mean().values
+    vols = {s: np.nanmedian(A[s]["P"]["sdr"]) for s in A}; vmed = np.nanmedian(list(vols.values()))
+    TR = {}
+    for key in M:
+        L = []
+        for s, m in M[key].items():
+            last = -10
+            for j in np.flatnonzero(m):
+                if j < i0 or j - last < 3: continue
+                r = bnf_trade(A[s], j, n)
+                if r: L.append((int(yr[j]), r[0], s, bool(bench[j] == bench[j] and bma[j] == bma[j] and bench[j] > bma[j]), vols[s] <= vmed)); last = j
+        TR[key] = L
+    # Jahr für Jahr: Schwelle aus allen Vorjahren
+    years = sorted(set(int(y) for y in yr[i0:]))
+    pick = {}; WF = {s: np.zeros(n, bool) for s in A}
+    for y in years:
+        best = None
+        for key, _, _ in BNF_CAND:
+            rs = [r for (yy, r, *_rest) in TR[key] if yy < y]
+            if len(rs) >= 30:
+                m_ = float(np.mean(rs))
+                if best is None or m_ > best[1]: best = (key, m_)
+        if best:
+            pick[y] = best[0]; sel = (yr == y)
+            for s in A: WF[s] |= M[best[0]][s] & sel
+    M["WF"] = WF; out["pick"] = {str(y): k for y, k in pick.items()}
+    for key in list(M):
+        cv, tr, tx = bnf_sim(A, M[key], yr, rfb, i0, n - 1, taxr=taxr, fee=fee, fix=fix)
+        out["v"][key] = {k: pa_stats(cv, tr, days, *v) for k, v in per.items()}
+    for key, sub, sl in (("F20x10", "x10", 0.0), ("F20s25", None, 0.25), ("WFx10", "x10", 0.0), ("WFs25", None, 0.25)):
+        base = "F20" if key.startswith("F20") else "WF"; sg = {s: m for s, m in M[base].items() if sub is None or s in x10}
+        cv, tr, tx = bnf_sim(A, sg, yr, rfb, i0, n - 1, slip=sl, taxr=taxr, fee=fee, fix=fix)
+        out["v"][key] = {k: pa_stats(cv, tr, days, *v) for k, v in per.items()}
+    # Einzeltrades: Ø R vor Kosten je Kandidat, nach Marktlage und nach Art der Werte
+    def avg(L):
+        return {"n": len(L), "r": round(float(np.mean(L)), 3) if L else None, "win": round(100 * float(np.mean([x > 0 for x in L]))) if L else None}
+    out["tr"] = {key: {"alle": avg([t[1] for t in L]), "bulle": avg([t[1] for t in L if t[3]]), "baer": avg([t[1] for t in L if not t[3]]),
+                       "ruhig": avg([t[1] for t in L if t[4]]), "wild": avg([t[1] for t in L if not t[4]])} for key, L in TR.items()}
+    return out
+
+
+BNF = {}
+
+
+def bnf_aktien(calD, mkt, rfd, syms):
+    cal = pd.to_datetime(np.asarray(calD, dtype="int64") * 86400, unit="s").normalize(); A = {}
+    for sym in syms:
+        if sym not in YX: continue
+        try:
+            df = YX[sym][0]; f = (df["adj"] / df["c"]).values
+            d = pd.DataFrame({"o": df["o"].values * f, "h": df["h"].values * f, "l": df["l"].values * f, "c": df["adj"].values, "v": df["v"].values}, index=df.index)
+            d = d[~d.index.duplicated(keep="last")].reindex(cal)
+            if d["c"].notna().sum() < 400: continue
+            o, h, l, c, v = (d[k].values.astype(float) for k in "ohlcv")
+            A[sym] = {"o": o, "h": h, "l": l, "c": c, "P": bnf_prep(o, h, l, c, v if np.isfinite(v).sum() > 300 else None)}
+        except Exception:
+            continue
+    if len(A) < 20: return {"err": f"zu wenige Aktien ({len(A)})"}
+    yr = np.array([x.year for x in cal]); rfb = np.asarray(rfd, float) / 100 / 252
+    return bnf_run(A, np.asarray(calD, float), yr, rfb, np.asarray(mkt, float))
+
+
 # ------------------------------------------------------------------ v61: Momentum-Test mit Kenneth-French-Daten (Monatsrenditen ab 1926, inkl. verschwundener Firmen; nur Auswertung)
 #   Regeln (vorher festgelegt): Am Monatsende die Branchen mit der besten Rendite der letzten 12 Monate OHNE den letzten Monat („12-2“) wählen,
 #   im Folgemonat gleich gewichtet halten. Nur Branchen, die ausscheiden, werden verkauft (keine Umschichtung der übrigen).
@@ -4346,6 +4528,7 @@ def main():
                 kf_ = float(c[-1]) / float(INTRA[sym].get("5m", INTRA[sym].get("1h"))[-1][4])
                 if not (0 < kf_ < 1e6): kf_ = 1.0
                 io_ = {k: [[r_[0]] + [sig(x_ * kf_) for x_ in r_[1:5]] + [r_[5]] for r_ in v] for k, v in INTRA[sym].items()}
+                io_["k"] = round(kf_, 6)        # v74: Umrechnung für die Archiv-Monate (Kursarchiv, US-Dollar) im Chart
                 with open(f"site/data/i/{fid}.json", "w") as f: json.dump(io_, f, separators=(",", ":"))
             except Exception as e:
                 log(f"Kurze Kerzen {sym}: {e}")
@@ -4399,6 +4582,10 @@ def main():
         t0_ = time.time(); PA.update(pa_aktien(calD, np.asarray(P["ALLW"], float), rfd, [k for k in S if meta.get(k, {}).get("art") == "A"])); log(f"Price-Action-Test: {round(time.time() - t0_)} s, Tag {(PA.get('d') or {}).get('n')} / Stunde {(PA.get('h') or {}).get('n')} Aktien")
     except Exception as e:
         log(f"Price-Action-Test: {e}")
+    try:
+        t0_ = time.time(); BNF.clear(); BNF.update(bnf_aktien(calD, np.asarray(P["ALLW"], float), rfd, [k for k in S if meta.get(k, {}).get("art") == "A"])); log(f"BNF-Test: {round(time.time() - t0_)} s")
+    except Exception as e:
+        BNF.clear(); BNF["err"] = str(e)[:120]; log(f"BNF-Test: {e}")
     try:   # v65: Boden-Test (früherer Wiedereinstieg)
         t0_ = time.time()
         if OFFLINE:
@@ -4447,7 +4634,7 @@ def main():
     names = {k: meta[k]["n"] for k in meta}
     payload = {"v": APP_VERSION, "updated": now.isoformat(timespec="seconds"), "rows": rows, "strats": STRATS, "pstrats": PSTRATS, "prules": PRULES, "names": names,
                "rf": rf, "rfsrc": rf_src, "infl": infl, "inflsrc": infl_src, "bmsrc": " → ".join(src), "repo": os.environ.get("GITHUB_REPOSITORY", ""),
-               "kq": KQ, "tt5": TT5, "pa": PA, "mom": MOMT, "bot": BOT, "stg": STG, "sav": SAV, "rob": ROB, "itest": itest_load("m1"), "avd": AVD, "tv": tv_out(), "zts": zt_surv(), "zt": {k: {"syms": v["syms"], "n1": len(v["x1"]), "n3": len(v["x3"]), "r1": round(float(np.mean(v["r1"])), 1) if v["r1"] else None, "r3": round(float(np.mean(v["r3"])), 1) if v["r3"] else None,
+               "kq": KQ, "tt5": TT5, "pa": PA, "mom": MOMT, "bot": BOT, "stg": STG, "sav": SAV, "rob": ROB, "bnf": BNF, "itest": itest_load("m1"), "avd": AVD, "tv": tv_out(), "zts": zt_surv(), "zt": {k: {"syms": v["syms"], "n1": len(v["x1"]), "n3": len(v["x3"]), "r1": round(float(np.mean(v["r1"])), 1) if v["r1"] else None, "r3": round(float(np.mean(v["r3"])), 1) if v["r3"] else None,
                           "x1": round(float(np.mean(v["x1"])), 1) if v["x1"] else None, "x3": round(float(np.mean(v["x3"])), 1) if v["x3"] else None,
                           "m1": round(float(np.median(v["x1"])), 1) if v["x1"] else None, "m3": round(float(np.median(v["x3"])), 1) if v["x3"] else None,
                           "w1": round(sum(1 for x in v["x1"] if (x > 0) == (k[1] == "b")) / len(v["x1"]) * 100) if v["x1"] else None,
@@ -4853,6 +5040,10 @@ html.shotwide *{overflow-x:visible!important}html.shotwide .wrap{max-width:none!
         // v45/118: auch keine feste Höhe – sonst ragt die Tabelle über den Text darunter (Krypto „Meine Transaktionen“)
         if (cs.maxHeight !== 'none') n.style.setProperty('max-height', 'none', 'important'); if (n.style.height || /px$/.test(cs.height) && n.scrollHeight > n.clientHeight + 2) n.style.setProperty('height', 'auto', 'important');
         undo.push(() => { n.style.overflow = o0; n.style.maxWidth = m0; n.style.maxHeight = h0; n.style.height = hh; }); } } }); }
+    // v74/v136/v48: Charts (Canvas) vorher als Bild einsetzen – sonst fehlen sie auf dem Bild
+    el.querySelectorAll('canvas').forEach(cv => { try { const r = cv.getBoundingClientRect(); if (!r.width || !r.height) return; const url = cv.toDataURL('image/png'); if (!url || url.length < 200) return;
+      const im = document.createElement('img'); im.src = url; im.style.cssText = cv.style.cssText; im.style.width = r.width + 'px'; im.style.height = r.height + 'px'; im.width = cv.width; im.height = cv.height;
+      cv.before(im); const d0 = cv.style.display; cv.style.display = 'none'; undo.push(() => { im.remove(); cv.style.display = d0; }); } catch (e) {} });
     try { await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
     const H = full ? document.documentElement.scrollHeight : el.scrollHeight, W = (full ? document.documentElement.clientWidth : el.clientWidth) + Math.min(900, ex);
     const pr = Math.max(0.6, Math.min(1.5, 15000 / Math.max(1, H)));
@@ -4871,6 +5062,7 @@ html.shotwide *{overflow-x:visible!important}html.shotwide .wrap{max-width:none!
         ov.style.visibility = ''; }
       try { const s0 = (window.SHOT_DONE || (() => {})); await s0(); } catch (e) {}
     } catch (e) { out.push({nm: 'Start', err: String(e && e.message || e)}); }
+    for (const x of out) { if (x.url) { try { x.blob = await (await fetch(x.url)).blob(); x.burl = URL.createObjectURL(x.blob); } catch (e) {} } }   // v74/v136/v48: Speichern über Blob – große Bilder klappen so auch am PC
     const ok = out.filter(x => x.url), ts = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '');
     const app = (document.title || 'App').split(/[ ·–-]/)[0].toLowerCase();
     ov.innerHTML = `<b style="font-size:17px">Bilder für Claude</b>
@@ -4879,10 +5071,10 @@ html.shotwide *{overflow-x:visible!important}html.shotwide .wrap{max-width:none!
         <button id="shsh" style="padding:10px 14px;border-radius:12px;border:0;background:#60a5fa;color:#071018;font-weight:700">Teilen</button>
         <button id="shsv" style="padding:10px 14px;border-radius:12px;border:1px solid #333a46;background:#1c1f26;color:#e6e9ef;font-weight:700">Speichern</button>
         <button id="shcl" style="padding:10px 14px;border-radius:12px;border:1px solid #333a46;background:#1c1f26;color:#e6e9ef;font-weight:700">Schließen</button></div>
-      ${out.map((x, i) => `<p style="margin:14px 0 6px"><b>${i + 1}. ${x.nm}</b>${x.err ? ` <span style="color:#ef4444">– fehlgeschlagen: ${x.err.replace(/</g, '&lt;')}</span>` : ''}</p>${x.url ? `<img src="${x.url}" style="width:100%;border:1px solid #333a46;border-radius:10px"><a href="${x.url}" download="${app}-${ts}-${i + 1}.png" style="display:inline-block;margin:6px 0 0;color:#60a5fa;font-weight:700">⤓ Dieses Bild speichern</a>` : ''}`).join('')}`;
-    const files = async () => Promise.all(ok.map(async (x, i) => new File([await (await fetch(x.url)).blob()], `${app}-${ts}-${i + 1}.png`, {type: 'image/png'})));
+      ${out.map((x, i) => `<p style="margin:14px 0 6px"><b>${i + 1}. ${x.nm}</b>${x.err ? ` <span style="color:#ef4444">– fehlgeschlagen: ${x.err.replace(/</g, '&lt;')}</span>` : ''}</p>${x.url ? `<img src="${x.url}" style="width:100%;border:1px solid #333a46;border-radius:10px"><a href="${x.burl || x.url}" download="${app}-${ts}-${i + 1}.png" style="display:inline-block;margin:6px 0 0;color:#60a5fa;font-weight:700">⤓ Dieses Bild speichern</a>` : ''}`).join('')}`;
+    const files = async () => Promise.all(ok.map(async (x, i) => new File([x.blob || await (await fetch(x.url)).blob()], `${app}-${ts}-${i + 1}.png`, {type: 'image/png'})));
     document.getElementById('shsh').onclick = async () => { try { const f = await files(); if (navigator.canShare && navigator.canShare({files: f})) await navigator.share({files: f, title: 'Bilder für Claude'}); else alert('Teilen geht hier nicht – bitte „Speichern“.'); } catch (e) {} };
-    document.getElementById('shsv').onclick = async () => { for (const [i, x] of ok.entries()) { const a = document.createElement('a'); a.href = x.url; a.download = `${app}-${ts}-${i + 1}.png`; document.body.appendChild(a); a.click(); a.remove(); await sleep(450); } };
+    document.getElementById('shsv').onclick = async () => { for (const [i, x] of ok.entries()) { const a = document.createElement('a'); a.href = x.burl || x.url; a.download = `${app}-${ts}-${i + 1}.png`; document.body.appendChild(a); a.click(); a.remove(); await sleep(450); } };
     document.getElementById('shcl').onclick = () => { const p = SS('shots_prev'); SS('incog', p === '1' ? '1' : null); SS('shots_prev', null); location.reload(); }; }
   window.addEventListener('load', () => { if (SS('shots') !== '1') return; SS('shots', null); setTimeout(run, 2500); });
   document.addEventListener('click', e => { if (e.target.closest && e.target.closest('[data-shots]')) window.claudeShots(); });
@@ -5739,6 +5931,16 @@ function rep3(){ const A = D.rows.filter(r => r.art === 'A'), W = A.filter(r => 
         (x => o += x + "\n")(`-- ${s}: ${o.von} bis ${o.bis}, ${o.tage} Tage · Halten ${f(o.halten.all)} % p.a. (1. Hälfte ${f(o.halten.h1)} | 2. Hälfte ${f(o.halten.h2)}) --`);
         Object.keys(N).filter(k => o.s[k]).forEach(k => { const x = o.s[k]; (x => o += x + "\n")(`${N[k]}: gesamt ${g(x.all)} | 1. Hälfte Ø ${x.h1 ? f(x.h1.avgR) + ' R, ' + f(x.h1.cagr) + ' %' : '–'} | 2. Hälfte Ø ${x.h2 ? f(x.h2.avgR) + ' R, ' + f(x.h2.cagr) + ' %' : '–'} | doppelte Kosten Ø ${x.x2 ? f(x.x2.avgR) + ' R' : '–'}`); }); }); }
     else if (IT && IT.err) (x => o += x + "\n")(`\n## INTRADAY-TEST (v73/v134): ${IT.err}`); }
+  { const B = D.bnf; if (B && B.v) { const N = {F15: 'fest −15 %', F20: 'fest −20 % (wie BNF)', F25: 'fest −25 %', F30: 'fest −30 %', Z2: 'nach Schwankung 2×', Z25: 'nach Schwankung 2,5×', Z3: 'nach Schwankung 3×', F20x: 'fest −20 % OHNE Docht/Volumen', WF: 'Jahr für Jahr gewählt (nur aus Vorjahren)', F20x10: '−20 % ohne die 10 % besten Werte', F20s25: '−20 %, Stopps +0,25 R teurer', WFx10: 'Jahr für Jahr, ohne die 10 % besten', WFs25: 'Jahr für Jahr, Stopps +0,25 R teurer'}, f = x => x == null ? '–' : String(x).replace('.', ','), Y = d => new Date(d * 864e5).getUTCFullYear();
+    const st = x => x ? `${f(x.cagr)} % p.a., Rückg. ${f(x.dd)} %, ${x.n} Trades (${f(x.py)}/J.), Treffer ${x.win ?? '–'} %, Ø ${f(x.avgw)} / ${f(x.avgl)} R, PF ${f(x.pf)}` : '–', H = B.hold || {};
+    (x => o += x + "\n")(`\n== BNF-TEST (v74/v136, Kauf weit unter der 25-Tage-Linie bei Docht + Volumen-Spitze, Stopp unter Tagestief, raus an der 25-Tage-Linie oder nach 5 Tagen; 1 % Risiko, max. 10 Positionen, mit Kosten und Steuer) – ${B.n} Werte, ${Y(B.from)}–${Y(B.to)}, Teilung ${Y(B.mid)}`);
+    (x => o += x + "\n")(`Messlatte halten: 1. Hälfte ${H.h1 ? f(H.h1.cagr) + ' %' : '–'} | 2. Hälfte ${H.h2 ? f(H.h2.cagr) + ' %' : '–'} | gesamt ${H.all ? f(H.all.cagr) + ' % (Rückg. ' + f(H.all.dd) + ' %)' : '–'}`);
+    Object.keys(N).filter(k => B.v[k]).forEach(k => { const x = B.v[k]; (x => o += x + "\n")(`${N[k]}: 1. Hälfte ${st(x.h1)} | 2. Hälfte ${st(x.h2)} | gesamt ${st(x.all)}`); });
+    if (B.pick) (x => o += x + "\n")(`Jahr für Jahr gewählte Schwelle: ${Object.entries(B.pick).map(([y, k]) => y + ' ' + k).join(', ')}`);
+    if (B.tr) { (x => o += x + "\n")('Einzeltrades vor Kosten, Ø R (Anzahl, Treffer): alle | Messlatte über 200-Tage-Linie (Bulle) | darunter (Bär) | ruhige Werte | wilde Werte');
+      const a = x => x && x.n ? `${f(x.r)} R (${x.n}, ${x.win} %)` : '–';
+      Object.keys(B.tr).forEach(k => { const t = B.tr[k]; (x => o += x + "\n")(`${N[k] || k}: ${a(t.alle)} | ${a(t.bulle)} | ${a(t.baer)} | ${a(t.ruhig)} | ${a(t.wild)}`); }); } }
+  else if (B && B.err) (x => o += x + "\n")(`\n== BNF-TEST (v74/v136): ${B.err}`); }
   { const R = D.rob || {}; if (R.v) { const e = x => Number(x).toLocaleString('de-DE') + ' €', g = x => x ? `${f1(x.cagr)} % (Rückg. ${f1(x.dd)} %)` : '–';
       const nm = k => k === 'hS' ? 'S&P 500 halten' : k[0] === 'L' ? `${k.slice(1)} Mon., Monatsende` : `10 Mon., am ${k.slice(1)}.`;
       o += `\n== GEGENPROBE DREI STUFEN (v72, ohne Steuer wie im Altersvorsorgedepot) ==\nLinienlänge 1–12 Monate (1 = über dem Vorschluss) und Stichtag statt Monatsende. Einmalanlage p.a.: gesamt ${(R.per.all||[]).join('–')} | 1. Hälfte | 2. Hälfte · Sparplan 150 €/Monat, 20 J., ${R.n} Zeiträume: Median / schlechtester Fall / wie oft besser als S&P\n`
@@ -5840,6 +6042,14 @@ function iResample(rows, sec){ const out = []; let s0 = null, prev = null, cur =
   for (const r of rows) { if (prev == null || r[0] - prev > 3 * 3600) s0 = r[0]; prev = r[0]; const k = s0 + Math.floor((r[0] - s0) / sec) * sec;
     if (k !== key) { if (cur) out.push(cur); key = k; cur = [k, r[1], r[2], r[3], r[4], r[5] || 0]; } else { cur[2] = Math.max(cur[2], r[2]); cur[3] = Math.min(cur[3], r[3]); cur[4] = r[4]; cur[5] += r[5] || 0; } }
   if (cur) out.push(cur); return out; }
+// v74: Archiv-Monat (5-Minuten-Kerzen) aus dem Zweig „kurse“ – einmal geladen, bleibt er auf dem Gerät (IndexedDB)
+const ARC_DB = () => new Promise((ok, no) => { try { const r = indexedDB.open('kursarchiv', 1); r.onupgradeneeded = () => r.result.createObjectStore('m'); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); } catch (e) { no(e); } });
+async function arcMonth(sym, y, m){ const key = `a5m/${sym}/${y}/${sym}-${y}-${String(m).padStart(2, '0')}`; let db = null, txt = null;
+  try { db = await ARC_DB(); txt = await new Promise(ok => { const q = db.transaction('m').objectStore('m').get(key); q.onsuccess = () => ok(q.result || null); q.onerror = () => ok(null); }); } catch (e) {}
+  if (!txt) { const own = location.hostname.split('.')[0], repo = location.pathname.split('/').filter(Boolean)[0] || 'Aktien-Dashboard';
+    try { const r = await fetch(`https://raw.githubusercontent.com/${own}/${repo}/kurse/${key}.csv.gz`); if (!r.ok) return null;   // fehlt (noch) – nicht merken, das Archiv wächst
+      txt = await new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).text(); try { db && db.transaction('m', 'readwrite').objectStore('m').put(txt, key); } catch (e) {} } catch (e) { return null; } }
+  return txt.trim().split('\n').slice(1).map(l => l.split(',').map(Number)).filter(a => a.length >= 6 && a[4] > 0); }
 async function intraChart(el, id, iv, line){ const L = window.LightweightCharts; if (!L || !el) return; const src = ISRC[iv]; if (!src) return;
   el.innerHTML = '<p class="note" style="padding:24px 12px">Lade kurze Kerzen …</p>';
   if (!(id in ICACHE)) { try { const r = await fetch('data/i/' + id + '.json?v=' + encodeURIComponent(D.updated || '')); ICACHE[id] = r.ok ? await r.json() : null; } catch (e) { ICACHE[id] = null; } }
@@ -5849,7 +6059,24 @@ async function intraChart(el, id, iv, line){ const L = window.LightweightCharts;
   el.innerHTML = ''; const cs = getComputedStyle(document.documentElement), up = cs.getPropertyValue('--up').trim(), dn = cs.getPropertyValue('--dn').trim(), o = chartOpts();
   const chh = L.createChart(el, Object.assign(o, {timeScale: Object.assign({}, o.timeScale || {}, {timeVisible: true, secondsVisible: false})})); charts.push(chh);
   const ser = line ? chh.addLineSeries({color: ACC(), lineWidth: 2, priceLineVisible: false}) : chh.addCandlestickSeries({upColor: up, downColor: dn, borderUpColor: up, borderDownColor: dn, wickUpColor: up, wickDownColor: dn, priceLineVisible: false});
-  ser.setData(bars.map(b => line ? {time: b[0] + off(b[0]), value: b[4]} : {time: b[0] + off(b[0]), open: b[1], high: b[2], low: b[3], close: b[4]}));
+  const toD = B => B.map(b => line ? {time: b[0] + off(b[0]), value: b[4]} : {time: b[0] + off(b[0]), open: b[1], high: b[2], low: b[3], close: b[4]});
+  ser.setData(toD(bars));
+  // v74: beim Zurückschieben ältere Monate aus dem Kursarchiv nachladen (US-Werte, 5-Minuten-Kerzen ab 2016), danach auf dem Gerät gespeichert
+  const row = (D.rows || []).find(x => x.id === id), sym = row && row.sym;
+  if (sym && !/[.^=]/.test(sym) && iv !== 'i1') { let base = rows.slice(), cur = bars, busy = false, done = false, ym = null, miss = 0;
+    { const d = new Date(base[0][0] * 1000); ym = [d.getUTCFullYear(), d.getUTCMonth()]; }
+    const more = async () => { if (busy || done || !el.isConnected) return; busy = true; tag.textContent = `${VINTL[iv]} · lädt ältere Kerzen …`;
+      try { let got = null;
+        while (!got && miss < 3) { ym = ym[1] === 0 ? [ym[0] - 1, 11] : [ym[0], ym[1] - 1]; if (ym[0] < 2016) { done = true; break; }
+          got = await arcMonth(sym, ym[0], ym[1] + 1); if (!got) miss++; }
+        if (!got) { done = true; tag.textContent = `${VINTL[iv]} · keine älteren Kerzen im Kursarchiv`; return; } miss = 0;
+        const k = (J && J.k) || 1, t0 = base[0][0], add = got.filter(r => r[0] < t0).map(r => [r[0], r[1] * k, r[2] * k, r[3] * k, r[4] * k, r[5]]);
+        const addR = src[0] === '1h' ? iResample(add, 3600) : add; if (!addR.length) { busy = false; return more(); }
+        const ts = chh.timeScale(), lr = ts.getVisibleLogicalRange(); base = addR.concat(base); const nb = iResample(base, src[1]), shift = nb.length - cur.length; cur = nb; ser.setData(toD(cur));
+        if (lr) ts.setVisibleLogicalRange({from: lr.from + shift, to: lr.to + shift});
+        tag.textContent = `${VINTL[iv]} · nur Kurs · ab ${new Date(cur[0][0] * 1000).toLocaleDateString('de-DE', {month: '2-digit', year: 'numeric'})} (Archiv)`; }
+      catch (e) { done = true; } finally { busy = false; } };
+    chh.timeScale().subscribeVisibleLogicalRangeChange(r => { if (r && r.from < 15) more(); }); }
   try { chh.applyOptions({localization: {locale: 'de-DE', priceFormatter: v => eurAx(v)}}); const n = bars.length; chh.timeScale().setVisibleLogicalRange({from: Math.max(0, n - 120), to: n + 3}); } catch (e) {}
   const lt = new Date(rows[rows.length - 1][0] * 1000), tag = document.createElement('div'); tag.className = 'note'; tag.style.cssText = 'position:absolute;left:8px;top:4px;z-index:3;margin:0;font-size:11px;pointer-events:none';
   tag.textContent = `${VINTL[iv]} · nur Kurs · Stand ${lt.toLocaleString('de-DE', {day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'})}`; if (getComputedStyle(el).position === 'static') el.style.position = 'relative'; el.appendChild(tag); }
