@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 81 – 19.12.2026 15:45
-APP_VERSION = "81 (19.12.2026 15:45)"
+# Aktien-Dashboard – Version 82 – 19.12.2026 18:55
+APP_VERSION = "82 (19.12.2026 18:55)"
 
 # ------------------------------------------------------------------ Kursarchiv (Minutenkurse) – eigener kleiner Lauf, nur Python-Bordmittel (v62/v130, v63/v131: Alpaca + schlanker Abruf)
 #   Aufruf: python3 update.py --archiv <ordner>   (Steuerdatei .github/workflows/kurse.yml, einmal täglich)
@@ -736,7 +736,8 @@ ICONS = {'icon-192.png': 'iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAYAAABS3GwHAAAuSklEQV
 OFFLINE = os.environ.get("OFFLINE") == "1"
 UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36", "Accept": "application/json,text/plain,*/*"}
 S = requests.Session(); S.headers.update(UA)
-RATE, FREE, FEE = 0.26375, 1000.0, 0.001          # Abgeltungsteuer + Soli, Sparerpauschbetrag, Gebühr je Trade
+RATE, FREE, FEE = 0.26375, 1000.0, 0.001
+NOTAX = [False]     # v82: True = ohne Abgeltungsteuer rechnen (Altersvorsorgedepot)          # Abgeltungsteuer + Soli, Sparerpauschbetrag, Gebühr je Trade
 LOG = []
 
 
@@ -1241,6 +1242,7 @@ PSTRATS = {"mom10": "Momentum: die 10 stärksten Aktien", "etfrot": "ETF-Rotatio
            "zwei": "Zwei Stufen: Nasdaq 100 nur im Aufwärtstrend", "nq2": "Nasdaq 100 2× nur im Aufwärtstrend",
            "zweik": "Nasdaq 100: raus nur, wenn Trend UND Kredit warnen", "spk": "S&P 500: raus nur, wenn Trend UND Kredit warnen",
            "mixk": "Halb Nasdaq-Kredit-Regel, halb All-World",
+           "drei": "Drei Stufen: Nasdaq, Welt oder Geldmarkt (Monatsende)",
            "allw": "All-World halten (Messlatte)", "cash": "Tagesgeld"}
 PRULES = {
     "mom10": ["Einmal im Monat: alle Aktien nach ihrem Kursplus der letzten 12 Monate ordnen (der letzte Monat zählt nicht).", "Die 10 stärksten werden zu je 10 % gehalten. Wer aus den Top 10 fällt, wird verkauft."],
@@ -1266,6 +1268,8 @@ PRULES = {
              "Gehandelt wird am nächsten Tag. Etwa ein Wechsel im Jahr. Ohne Hebel – auch fürs Altersvorsorgedepot geeignet (dort steuerfrei)."],
     "zweik": ["Wie „Zwei Stufen“, aber raus aufs Tagesgeld nur, wenn BEIDES warnt: der S&P-500-ETF liegt mehr als 3 % unter seiner 200-Tage-Linie UND der Kreditaufschlag (Zinsaufschlag riskanter Firmen, Moody's BAA − AAA) liegt deutlich über seinem 12-Monats-Schnitt.",
               "Der Kreditaufschlag zählt erst zwei Monate später (so spät wird er veröffentlicht). Im Test 1929–2026 mit dem S&P: 11,4 % statt 9,9 % im Jahr bei weniger Wechseln, aber etwas größeren Rückgängen."],
+    "drei": ["Einmal im Monat nach dem Monatsschluss: liegt der S&P-500-ETF unter seiner 10-Monats-Linie, alles aufs Tagesgeld (Geldmarkt).",
+             "Sonst: liegt der Nasdaq-100-ETF über seiner 10-Monats-Linie, alles in den Nasdaq-100-ETF, sonst in den All-World-ETF. Gehandelt am ersten Handelstag des neuen Monats. Die bisherige Regel des Altersvorsorgedepots."],
     "mixk": ["Zum Start die Hälfte in die Regel „Nasdaq 100: raus nur, wenn Trend UND Kredit warnen“, die andere Hälfte in den All-World-ETF und liegen lassen.",
              "Beide Hälften laufen getrennt weiter, es wird nicht nachgeglichen (spart Steuern). So hängt nicht alles am Nasdaq."],
     "spk": ["Wie „zweik“, aber mit dem S&P-500-ETF statt dem Nasdaq: raus nur, wenn Trend UND Kreditaufschlag warnen."],
@@ -1293,7 +1297,7 @@ def port_run(P, cal, keys, tf_of, rfd, i0, target, rebal, budget=10000.0, tol=0.
         if y != yr:
             g = yG + carry
             if g < 0: carry = g
-            else: carry = 0.0; cash -= max(0.0, g - FREE) * RATE
+            else: carry = 0.0; cash -= 0.0 if NOTAX[0] else max(0.0, g - FREE) * RATE
             yG, yr = 0.0, y
         if j > i0 and cash > 0:
             cash *= 1 + rfd[j] / 100 / 252
@@ -1329,7 +1333,7 @@ def port_run(P, cal, keys, tf_of, rfd, i0, target, rebal, budget=10000.0, tol=0.
         v = cash + sum(U(k) * P[k][j] for k in H); eq[j] = v; pk = max(pk, v); mdd = min(mdd, v / pk - 1)
     v = cash + sum(U(k) * P[k][n - 1] for k in H)
     g = yG + carry + sum((sum(l[0] for l in lots[k]) * P[k][n - 1] - sum(l[1] for l in lots[k])) * tf_of[k] for k in H)
-    net = v - max(0.0, g - FREE) * RATE
+    net = v - (0.0 if NOTAX[0] else max(0.0, g - FREE) * RATE)
     hold = {k: round(U(k) * P[k][n - 1] / v, 3) for k in H if v > 0}
     return {"net": net, "eq": eq, "mdd": mdd * 100, "trades": trades, "hold": hold, "tl": tl}
 
@@ -1489,6 +1493,18 @@ def portfolio(P, cal, meta, rfd, i0, key, budget=10000.0, log_trades=False):
             if len(prev) < 10: return {u: 1.0}
             px = P[u][j]; ma = np.nanmean(P[u][prev])
             return {u: 1.0 if not (ma > 0) or px > ma else lo_w}
+        return port_run(P, cal, keys, tf_of, rfd, i0, t, monthly, budget, tol=0.05, log_trades=log_trades)
+    if key == "drei":     # v82: Drei Stufen (bisherige Altersvorsorge-Regel) mit ETFs
+        s_, q_ = "SXR8.DE", "SXRV.DE"
+        if s_ not in P or q_ not in P or "ALLW" not in P: return None
+        mends = [j for j in range(n - 1) if first[j + 1]]; pos = {j: i for i, j in enumerate(mends)}
+        def t(j):
+            if j == 0 or (j - 1) not in pos: return None
+            k = pos[j - 1]
+            if k < 9: return {"ALLW": 1.0}
+            ix = mends[k - 9:k + 1]; ls = float(np.mean(P[s_][ix])); lq = float(np.mean(P[q_][ix]))
+            if not P[s_][j - 1] > ls: return {}
+            return {q_: 1.0} if P[q_][j - 1] > lq else {"ALLW": 1.0}
         return port_run(P, cal, keys, tf_of, rfd, i0, t, monthly, budget, tol=0.05, log_trades=log_trades)
     if key == "mixk":     # v81: halb Nasdaq-Kredit-Regel, halb All-World, getrennt, ohne Nachgleichen
         b = portfolio(P, cal, meta, rfd, i0, "zweik", budget * 0.5, log_trades)
@@ -4470,10 +4486,39 @@ def avd_signal():
     k = len(me) - 1
     live = lambda px: (float(px[-1]) / ((float(np.sum(px[me][k - 8:k + 1])) + float(px[-1])) / 10) - 1) * 100 if idx[-1] > idx[me[-1]] else None
     nxt = (pd.Timestamp(dt.date.today()) + pd.offsets.BMonthEnd(0)).date()
-    return {"stage": cur, "since": since, "asof": str(idx[me[-1]].date()), "check": str(nxt),
-            "sp": {"pct": round((s[me[k]] / line(s, k) - 1) * 100, 1), "live": None if live(s) is None else round(live(s), 1)},
-            "nq": {"pct": round((q[me[k]] / line(q, k) - 1) * 100, 1), "live": None if live(q) is None else round(live(q), 1)},
-            "hist": hist[-24:], "last": str(idx[-1].date())}
+    out = {"stage": cur, "since": since, "asof": str(idx[me[-1]].date()), "check": str(nxt),
+           "sp": {"pct": round((s[me[k]] / line(s, k) - 1) * 100, 1), "live": None if live(s) is None else round(live(s), 1)},
+           "nq": {"pct": round((q[me[k]] / line(q, k) - 1) * 100, 1), "live": None if live(q) is None else round(live(q), 1)},
+           "hist": hist[-24:], "last": str(idx[-1].date())}
+    # v82: weitere wählbare Regeln fürs Altersvorsorgedepot – täglich geprüft (S&P-Linie ±3 %, gehandelt am nächsten Tag)
+    alt = {"drei": {"stage": cur, "since": since, "hist": hist[-24:], "ev": hist[-24:], "daily": 0}}
+    try:
+        ma = pd.Series(s).rolling(200, min_periods=200).mean().values; st = np.zeros(n, np.int8); c_ = 0
+        for j in range(n):
+            if ma[j] == ma[j]:
+                if c_ == 0 and s[j] > ma[j] * 1.03: c_ = 1
+                elif c_ == 1 and s[j] < ma[j] * 0.97: c_ = 0
+            st[j] = c_
+        F_ = BOT_IN.get("fredm"); stress = np.zeros(n, bool); kred = None
+        if F_ is not None and {"BAA", "AAA"} <= set(F_.columns):
+            m_ = F_[["BAA", "AAA"]].dropna(); cs = m_["BAA"] - m_["AAA"]; cs.index = cs.index + pd.offsets.MonthBegin(2)
+            thr = cs.rolling(12, min_periods=12).mean() + 0.10
+            stress = (cs > thr).reindex(pd.DatetimeIndex(idx), method="ffill").fillna(False).values.astype(bool)
+            kred = {"jetzt": round(float(cs.iloc[-1]), 2), "grenze": round(float(thr.iloc[-1]), 2) if thr.iloc[-1] == thr.iloc[-1] else None, "stress": bool(stress[-1])}
+        lin = {"pct": round((s[-1] / ma[-1] - 1) * 100, 1) if ma[-1] == ma[-1] else None}
+        for key, ok in (("zwei", st == 1), ("zweik", (st == 1) | ~stress)):
+            if key == "zweik" and kred is None: continue
+            stg = np.where(ok, 1, 0)
+            ev = []; prev = None
+            for j in range(n):
+                v = "nq" if stg[j] else "cash"
+                if v != prev: ev.append((str(idx[j].date()), v)); prev = v
+            hm = [(str(idx[me[k_]].date()), "nq" if stg[me[k_]] else "cash") for k_ in range(max(0, len(me) - 24), len(me))]
+            alt[key] = {"stage": "nq" if stg[-1] else "cash", "since": ev[-1][0], "hist": hm, "ev": ev[-40:], "daily": 1, "sp200": lin, "kred": kred}
+    except Exception as e:
+        log(f"Altersvorsorge-Regeln: {e}")
+    out["alt"] = alt
+    return out
 
 
 def tg_aktien(rows, strat_out):
@@ -4529,10 +4574,14 @@ def tg_aktien(rows, strat_out):
                                           else "🔴 Welt-ETF unter der 10-Monats-Linie – Crash-Schutz-Regel: verkaufen bzw. absichern."), "crash")
         tg.st["allw"] = "verkaufen" if a == "verkaufen" else "halten"
     try:   # v71: Altersvorsorge – neue Stufe am Monatsende → umschichten
-        st_ = AVD.get("stage"); prev_ = tg.st.get("avd"); NM = {"nq": "Nasdaq-100-ETF", "w": "Welt-ETF", "cash": "Geldmarkt-ETF"}
+        NM = {"nq": "Nasdaq-100-ETF", "w": "Welt-ETF", "cash": "Geldmarkt-ETF"}; ALT = AVD.get("alt") or {}
+        ak = tg.cfg.get("avds") if tg.cfg.get("avds") in ALT else "drei"        # v82: gewählte Regel aus der App (notify.json)
+        X = ALT.get(ak) or {"stage": AVD.get("stage"), "since": AVD.get("asof")}
+        st_ = X.get("stage"); sk = "avd" if ak == "drei" else f"avd_{ak}"; prev_ = tg.st.get(sk); RN = {"drei": "Drei Stufen", "zwei": "Zwei Stufen", "zweik": "Nasdaq mit Kredit-Regel"}
         if st_ and prev_ and st_ != prev_:
-            tg.once(f"avd-{AVD.get('asof')}-{st_}", f"🏦 Altersvorsorge: umschichten! Neue Stufe nach dem Monatsschluss {AVD.get('asof')}: {NM.get(st_)} (vorher {NM.get(prev_)}). Auch der Sparplan geht ab jetzt dorthin.", "avd")
-        if st_: tg.st["avd"] = st_
+            wann = f"nach dem Monatsschluss {AVD.get('asof')}" if ak == "drei" else f"nach dem Börsenschluss {X.get('since')}"
+            tg.once(f"avd-{ak}-{X.get('since')}-{st_}", f"🏦 Altersvorsorge ({RN.get(ak, ak)}): umschichten! {wann}: alles in den {NM.get(st_)} (vorher {NM.get(prev_)}). Auch der Sparplan geht ab jetzt dorthin.", "avd")
+        if st_: tg.st[sk] = st_
     except Exception as e:
         log(f"Altersvorsorge-Meldung: {e}")
     try:   # v42: Crash-Barometer springt auf „hoch“ (ab 70) oder neuer Trendbruch beim S&P 500
@@ -4789,8 +4838,42 @@ def main():
             if e[j] > 0 and b[j] > 0 and e[j + 1260] > 0:
                 d5 += 1; gs, gb = e[j + 1260] / e[j], b[j + 1260] / b[j]; w5 += gs > gb; ex.append((gs ** 0.2 - gb ** 0.2) * 100)
         res["max"]["roll5"] = [w5, d5, round(float(np.mean(ex)), 2) if ex else None, round(float(np.min(ex)), 2) if ex else None]
+    # v82: Rangliste fürs Altersvorsorgedepot – ohne Abgeltungsteuer (dort steuerfrei), nur ETF-Strategien ohne Hebel
+    AVDK = [k for k in ("allw", "drei", "zwei", "zweik", "mixk", "spk", "crash", "crashs", "crashsp", "crashdax", "reserve", "etfrot", "secrot", "multi", "revetf", "revcty") if k in PSTRATS]
+    AVR = {}
+    try:
+        NOTAX[0] = True; t0_ = time.time()
+        for key in AVDK:
+            r = portfolio(P, cal, meta, rfd, i_min, key)
+            if r is None: continue
+            idx = list(range(i_min, n, 5)) + ([n - 1] if (n - 1 - i_min) % 5 else [])
+            AVR[key] = {"e": r["eq"], "o": {"s": int(calD[i_min]), "net": round(r["net"], 2), "mdd": round(r["mdd"], 1), "trades": r["trades"],
+                                            "c": [[int(calD[j]), round(float(r["eq"][j]), 2)] for j in idx if not np.isnan(r["eq"][j])]}}
+        log(f"Altersvorsorge-Rangliste: {len(AVR)} Strategien, {round(time.time() - t0_)} s")
+    except Exception as e:
+        log(f"Altersvorsorge-Rangliste: {e}")
+    finally:
+        NOTAX[0] = False
+    AVRANK, AVSCORE = [], {}
+    if "allw" in AVR:
+        bA = AVR["allw"]["e"]
+        for key, x in AVR.items():
+            e = x["e"]; w5 = d5 = 0; ex = []
+            for j in range(i_min, n - 1260, 21):
+                if e[j] > 0 and bA[j] > 0 and e[j + 1260] > 0:
+                    d5 += 1; gs, gb = e[j + 1260] / e[j], bA[j + 1260] / bA[j]; w5 += gs > gb; ex.append((gs ** 0.2 - gb ** 0.2) * 100)
+            x["o"]["roll5"] = [w5, d5, round(float(np.mean(ex)), 2) if ex else None, round(float(np.min(ex)), 2) if ex else None]
+            j10 = int(np.searchsorted(calD, calD[-1] - 10 * 365.25)); x["o"]["n10"] = float(e[n - 1] / e[j10]) if e[j10] > 0 else 0.0
+        cA = [k for k in AVR if k != "allw"]
+        if cA:
+            nzA = lambda vals: (lambda lo, hi: {k: (v - lo) / (hi - lo) if hi > lo else 0.5 for k, v in vals.items()})(min(vals.values()), max(vals.values()))
+            A_ = nzA({k: AVR[k]["o"]["roll5"][0] / AVR[k]["o"]["roll5"][1] if AVR[k]["o"]["roll5"][1] else 0 for k in cA})
+            B_ = nzA({k: AVR[k]["o"]["roll5"][2] or 0 for k in cA}); C_ = nzA({k: AVR[k]["o"]["mdd"] for k in cA}); D_ = nzA({k: AVR[k]["o"]["n10"] for k in cA})
+            AVSCORE = {k: round((0.4 * A_[k] + 0.25 * B_[k] + 0.15 * D_[k] + 0.2 * C_[k]) * 100) for k in cA}
+            AVRANK = sorted(cA, key=lambda k: -AVSCORE[k])
+        strat_out["_avd"] = {k: x["o"] for k, x in AVR.items()}
     ARCH = {"mom10", "lowvol", "core", "rev", "revq", "value"}       # Einzelaktien: Liste aus heutigen Großkonzernen → geschönt
-    cand = [k for k in strat_out if k not in ("allw", "cash")]
+    cand = [k for k in strat_out if k not in ("allw", "cash", "_avd")]
     def nz(vals):
         lo, hi = min(vals.values()), max(vals.values()); return {k: (v - lo) / (hi - lo) if hi > lo else 0.5 for k, v in vals.items()}
     A = nz({k: (strat_out[k]["max"]["roll5"][0] / strat_out[k]["max"]["roll5"][1]) if strat_out[k]["max"]["roll5"][1] else 0 for k in cand})
@@ -5153,7 +5236,7 @@ def main():
                           "w3": round(sum(1 for x in v["x3"] if (x > 0) == (k[1] == "b")) / len(v["x3"]) * 100) if v["x3"] else None} for k, v in ZT.items()},
                "zbt": {k: {"n": len(v["r1"]), "r1": round(float(np.mean(v["r1"])), 1) if v["r1"] else None, "h1": round(sum(1 for x in v["r1"] if x > 0) / len(v["r1"]) * 100) if v["r1"] else None,
                            "r3": round(float(np.mean(v["r3"])), 1) if v["r3"] else None, "n3": len(v["r3"])} for k, v in ZBT.items()},
-               "ltrank": [k for k in LTR if k not in ARCH] + [k for k in LTR if k in ARCH], "ltscore": LTS, "arch": sorted(ARCH), "wish": winfo, "log": [x for x in LOG if ": ok (" not in x and "fertig" not in x][:500], "lt": ltsum, "sectn": SECT_N, "nval": len(VS), "secs": round(time.time() - t0), "tax": {"rate": RATE, "free": FREE, "fee": FEE},
+               "ltrank": [k for k in LTR if k not in ARCH] + [k for k in LTR if k in ARCH], "ltscore": LTS, "avdrank": AVRANK, "avdscore": AVSCORE, "arch": sorted(ARCH), "wish": winfo, "log": [x for x in LOG if ": ok (" not in x and "fertig" not in x][:500], "lt": ltsum, "sectn": SECT_N, "nval": len(VS), "secs": round(time.time() - t0), "tax": {"rate": RATE, "free": FREE, "fee": FEE},
                "sum": {k: {pk: {kk: vv for kk, vv in o.items() if kk not in ("c", "tl")} for pk, o in r.items()} for k, r in strat_out.items()}}
     html = HTML.replace("__DATA__", json.dumps(payload, separators=(",", ":"), ensure_ascii=False, default=jdef)).replace("__VER__", APP_VERSION)
     with open("site/index.html", "w", encoding="utf-8") as f:
@@ -5705,7 +5788,7 @@ html.shotwide *{overflow-x:visible!important}html.shotwide .wrap{max-width:none!
   // ---------- Benachrichtigungen
   const NT = {
     Aktien: [['fail', 'Lauf fehlgeschlagen', 1], ['ver', 'Update fertig (neue Version online)', 1], ['zbd', 'Depotwert oder Favorit in der Kaufzone', 1], ['eck', 'Eckert-Alarm: Depot-Aktie 25 % unter Jahreshoch, obwohl der Markt normal läuft', 1], ['crash', 'Crash-Barometer „hoch“, Trendbruch, Welt-ETF unter 10-Monats-Linie', 1],
-      ['avd', 'Altersvorsorge: umschichten (Drei Stufen)', 1], ['lb', 'Kauf-Limit erreicht oder nah (Depot und Favoriten)', 1], ['ls', 'Verkaufs-Limit erreicht oder nah (nur Depot, vorerst nur zur Info)', 0], ['zba', 'Andere Aktie in der Kaufzone', 0], ['zs', 'Aktie in der Verkaufszone', 0], ['n3', 'Alle 3 Kauf-Hürden erfüllt', 0], ['week', 'Wochenbericht', 0]],
+      ['avd', 'Altersvorsorge: umschichten (gewählte Strategie)', 1], ['lb', 'Kauf-Limit erreicht oder nah (Depot und Favoriten)', 1], ['ls', 'Verkaufs-Limit erreicht oder nah (nur Depot, vorerst nur zur Info)', 0], ['zba', 'Andere Aktie in der Kaufzone', 0], ['zs', 'Aktie in der Verkaufszone', 0], ['n3', 'Alle 3 Kauf-Hürden erfüllt', 0], ['week', 'Wochenbericht', 0]],
     Krypto: [['fail', 'Lauf fehlgeschlagen', 1], ['ver', 'Update fertig (neue Version online)', 1], ['sig', 'Bitcoin-Signal der Haupt-Strategie (Kauf, Verkauf, Stop, Nachkauf)', 1], ['week', 'Wochenbericht', 0]]};
   const NC = {}, NS = {};   // geladene Einstellungen je Sparte, Speicher-Status
   async function nLoad(app){ if (!tok()) return; NS[app] = 'lädt …'; paint();
@@ -5724,7 +5807,8 @@ html.shotwide *{overflow-x:visible!important}html.shotwide .wrap{max-width:none!
   async function nSave(app, extra){ const c = NC[app]; if (!c) return; NS[app] = 'speichert …'; paint();
     try { const o = {tg: c.tg !== 0 ? 1 : 0, push: c.push !== 0 ? 1 : 0, t: c.t || {}, subs: c.subs || [], dep: c.dep || []};
       if (extra) Object.assign(o, extra(o));
-      if (app === 'Aktien') { const h = await depHashes(); if (h) o.dep = h; const hh = await depHashes(window.OPS_HOLD); if (hh) o.hold = hh; else if (c.hold) o.hold = c.hold; }   // v49: „hold“ = nur Depot (für Verkaufs-Limits)
+      if (app === 'Aktien') { const av = localStorage.getItem('ak_avd_strat') || c.avds; if (av) o.avds = av;   // v82 (Hub 51): gewählte Altersvorsorge-Strategie für die Benachrichtigung
+        const h = await depHashes(); if (h) o.dep = h; const hh = await depHashes(window.OPS_HOLD); if (hh) o.hold = hh; else if (c.hold) o.hold = c.hold; }   // v49: „hold“ = nur Depot (für Verkaufs-Limits)
       const body = {message: 'Benachrichtigungen geändert (über die App)', content: b64(JSON.stringify(o, null, 1))}; if (c._sha) body.sha = c._sha;
       const r = await gh(`/repos/${OW}/${REPOS[app]}/contents/notify.json`, {method: 'PUT', body});
       Object.assign(c, o, {_sha: r.content && r.content.sha, _dirty: 0}); NS[app] = 'gespeichert ✓ – gilt ab dem nächsten Lauf'; }
@@ -5852,6 +5936,7 @@ html.shotwide *{overflow-x:visible!important}html.shotwide .wrap{max-width:none!
     if (act.length) { p.textContent = `⏳ Update: ${act.map(j => j.app + ' ' + (ST[j.st] || [''])[0] + (etaTxt(j) ? ' ' + etaTxt(j) : '')).join(' · ')}`; p.className = 'on'; }
     else if (rec.length) { p.textContent = rec.map(j => `${j.st === 'ok' ? '✅' : '❌'} ${j.app} ${j.st === 'ok' ? 'fertig' : 'Fehler'}`).join(' · '); p.className = 'on'; }
     else p.className = ''; }
+  window.OPS_AVDSYNC = async () => { if (!tok()) return false; if (!NC.Aktien) await nLoad('Aktien'); if (!NC.Aktien) return false; await nSave('Aktien'); return /gespeichert/.test(NS.Aktien || ''); };
   window.OPS_HTML = () => { setTimeout(() => { if (tok()) { ['Aktien', 'Krypto'].forEach(a => { if (!NC[a] && !NS[a]) nLoad(a); }); poll(); } }, 0); return html(); };
 
   // v46/119/37: das Auswahlfeld liegt fest außerhalb des Bereichs, der alle 10 s neu gezeichnet wird – sonst geht die Auswahl verloren, während ein Upload läuft
@@ -6121,6 +6206,28 @@ const mddOf = c => { let pk = -Infinity, m = 0; c.forEach(([, v]) => { pk = Math
 function rowsA(withArch){ const B = curveA('allw'); if (!B.length) return []; const ARCH = new Set(D.arch || []), ORD = (D.ltrank || PORDER).filter(k => withArch ? ARCH.has(k) : !ARCH.has(k)), bret = (B[B.length - 1][1] / 10000 - 1) * 100;
   return ORD.map(k => { const c = curveA(k); if (c.length < 2) return null; const m = sumOf(k, 'max') || {}, r5 = m.roll5 || [0, 0, null, null], ret = (c[c.length - 1][1] / 10000 - 1) * 100;
     return {k, ret, bret, diff: ret - bret, mdd: mddOf(c), ro5: r5, s: c[0][0], sc: ((D.ltscore || {})[k] ?? 50) / 100}; }).filter(Boolean); }
+// v82: Rangliste fürs Altersvorsorgedepot (ohne Steuer, nur ETF-Strategien ohne Hebel) und Trading-Tests
+function curveAV(k){ const o = STR && STR._avd && STR._avd[k]; if (!o || !o.c || !o.c.length) return []; const d0 = aDay(); let L = o.c.filter(([d, v]) => d >= d0 && v > 0); if (L.length < 2) L = o.c.filter(([, v]) => v > 0).slice(-2); if (!L.length) return []; const b = L[0][1], s0 = L[0][0];
+  return L.map(([d, v]) => [d, 10000 * v / b * realF(s0, d)]); }
+function rowsAV(){ const B = curveAV('allw'); if (!B.length) return []; const bret = (B[B.length - 1][1] / 10000 - 1) * 100;
+  return (D.avdrank || []).map(k => { const c = curveAV(k); if (c.length < 2) return null; const o = STR._avd[k] || {}, ret = (c[c.length - 1][1] / 10000 - 1) * 100;
+    return {k, ret, bret, diff: ret - bret, mdd: mddOf(c), ro5: o.roll5 || [0, 0, null, null], s: c[0][0], sc: ((D.avdscore || {})[k] ?? 50) / 100}; }).filter(Boolean); }
+function avRow(r, i){ const r5 = r.ro5, sel = (localStorage.getItem('ak_avd_strat') || 'drei') === r.k;
+  return `<div class="sr" data-st="${r.k}" style="grid-template-columns:auto 1fr auto"><span class="pos">${i + 1}</span><span class="nm"><b>${esc(PS[r.k])}</b>${sel ? ' <span class="tag">gewählt</span>' : ''}<small>All-World ${pp(r.bret)} · <span class="${cls(r.diff)}">Vorsprung ${ppk(r.diff)}</span> · Rückgang ${pp(r.mdd)}${r5[1] ? ` · 5-J.-Abschnitte vorn ${Math.round(r5[0] / r5[1] * 100)} %` : ''}</small></span><span class="rt"><b class="${cls(r.ret)}">${pp(r.ret)}</b><small class="mut">Note ${Math.round(r.sc * 100)}</small></span></div>`; }
+let moreAV = false, moreTR = false;
+function tradeRows(){ const R = [], f1 = x => x == null ? null : Math.round(x * 10) / 10, T = D.tt5 || {};
+  if (T.H) { const yrs = T.from && T.to ? (T.to - T.from) / 365.25 : null, N = {L: 'Turtle mit Hebel (Ausbruch, wie im Video)', N: 'Turtle ohne Hebel', Nx: 'Turtle ohne Hebel, ohne Bitcoin'}, HH = {L: T.H, N: T.H, Nx: T.Hx || T.H};
+    Object.keys(N).forEach(k => { const x = T[k]; if (!x || !x.all) return; const h = HH[k] || {}, both = x.h1 && x.h2 && h.h1 && h.h2 && x.h1.cagr > h.h1.cagr && x.h2.cagr > h.h2.cagr;
+      R.push({nm: N[k], src: (k === 'Nx' ? 'Gold, Silber, S&P, Nasdaq ' : 'Gold, Silber, S&P, Nasdaq, Bitcoin ') + new Date(T.from * 864e5).getFullYear() + '–heute' + (k === 'L' ? ' · Hebel ohne Finanzierungskosten gerechnet, in echt deutlich weniger' : ''), ret: f1(x.all.cagr), hold: f1(h.all && h.all.cagr), dd: f1(x.all.dd), py: yrs && x.all.n != null ? f1(x.all.n / yrs) : null, ok: both}); }); }
+  const IT = D.itest, NI = {r80: '80-%-Regel (Value Area)', rand: 'Rand-Abpraller an der Value Area', aus: 'Ausbruch angenommen (2× 30 Min.)', rs15: 'Rücksetzer, Ziel 1,5R', rshi: 'Rücksetzer, Ziel Hoch', rsoh: 'Rücksetzer ohne Volumenfilter', rsnv: 'Rücksetzer ohne Value Area'};
+  if (IT && IT.syms) Object.keys(IT.syms).forEach(sy => { const q = IT.syms[sy]; if (!q || q.err || !q.s) return; Object.keys(NI).forEach(k => { const x = q.s[k]; if (!x || !x.all) return;
+      R.push({nm: 'Intraday: ' + NI[k], src: sy + ', Minutenkurse', ret: f1(x.all.cagr), hold: f1(q.halten && q.halten.all), dd: f1(x.all.dd), py: f1(x.all.py), ok: !!(x.h1 && x.h2 && x.h1.cagr > 0 && x.h2.cagr > 0 && x.all.cagr > (q.halten ? q.halten.all : 0))}); }); });
+  else R.push({nm: 'Intraday-Regeln aus den Trading-Videos (7 Regeln)', src: 'QQQ, SPY 2016–2026', txt: 'keine Regel verdient Geld (−12 % bis +0,1 % im Jahr)', ok: false});
+  R.push({nm: 'Price Action (Tages- und 4-Stunden-Kerzen)', src: 'gestrichen', txt: 'weit hinter Halten', ok: false});
+  R.push({nm: 'BNF (Abweichung vom 25-Tage-Schnitt)', src: 'gestrichen', txt: '1–2 % im Jahr mit sauberen Kursen', ok: false});
+  return R.sort((a, b) => (b.ok - a.ok) || ((b.ret ?? -1e9) - (a.ret ?? -1e9))); }
+function trRow(r, i){ const n = v => v == null ? '–' : (v >= 0 ? '+' : '−') + Math.abs(v).toLocaleString('de-DE', {maximumFractionDigits: 1}) + ' %';
+  return `<div class="sr" style="grid-template-columns:auto 1fr auto"><span class="pos">${i + 1}</span><span class="nm"><b>${esc(r.nm)}</b> <span class="tag${r.ok ? '' : ' l'}">${r.ok ? 'bestanden' : 'durchgefallen'}</span><small>${esc(r.src)}${r.txt ? ' · ' + esc(r.txt) : ` · Halten ${n(r.hold)} im Jahr · Rückgang ${r.dd == null ? '–' : '−' + String(r.dd).replace('.', ',') + ' %'}${r.py != null ? ` · ${String(r.py).replace('.', ',')} Trades/J.` : ''}`}</small></span><span class="rt">${r.ret != null ? `<b class="${cls(r.ret)}">${n(r.ret)}</b><small class="mut">im Jahr</small>` : ''}</span></div>`; }
 const yrsTxt = () => { const y = (Date.now() / 864e5 - aDay()) / 365.25; return y >= 1.95 ? `${Math.round(y)} Jahre bis heute` : y >= 0.95 ? '1 Jahr bis heute' : `${Math.max(1, Math.round(y * 12))} Monate bis heute`; };
 function dateCtl(){ const m = STR && STR.allw && STR.allw.max, first = m && m.c && m.c.length ? isoD(m.c[0][0]) : '2000-01-01';
   return `<div class="ctl dctl"><label class="dfl">Zeitraum ab <input type="date" id="astart" value="${AST()}" min="${first}" max="${isoD(Math.floor(Date.now() / 864e5) - 30)}"></label><small class="mut">${yrsTxt()}</small></div>`; }
@@ -6224,9 +6331,17 @@ function stratListHtml(){ if (!STR) { strLoad().then(() => { if (tab === 'strat'
       <div class="sub">${pp(best.ret)} seit ${dstr(best.s)}, All-World im selben Zeitraum ${pp(best.bret)} · <b class="${cls(best.diff)}">Vorsprung ${ppk(best.diff)}</b></div>
       <div class="chart" id="hc" style="height:240px"></div><div class="tstrip" id="hcs">${HINT()}</div>
       <div class="legend lg"><button data-hid="allw" class="${hidden.has('allw') ? 'off' : ''}"><i style="background:${GREY}"></i>All-World</button><button data-hid="infl" class="${hidden.has('infl') ? 'off' : ''}"><i style="background:var(--dn)"></i>Inflation</button></div></div>
-    <h2>Top 5 auf lange Sicht</h2><div class="card" style="padding:6px 14px">${top.map((r, i) => stRow(r, i, SCOL[i])).join('')}
+    <h2>Langfristig investieren · Top 5</h2><div class="card" style="padding:6px 14px">${top.map((r, i) => stRow(r, i, SCOL[i])).join('')}
       ${rest.length ? `<button class="more" data-more="1">${moreOpen ? '▴ weniger' : `▾ weitere Strategien (${rest.length})`}</button>${moreOpen ? rest.map((r, i) => stRow(r, i + 5, SCOL[(i + 5) % SCOL.length])).join('') : ''}` : ''}
       <p class="note">Reihenfolge fest nach Langfrist-Wertung: wie oft die Strategie in jedem 5-Jahres-Abschnitt vor dem All-World-ETF lag, Vorsprung pro Jahr, Ergebnis über 10 Jahre und größter Rückgang. Das Datum oben ändert nur die Zahlen. Alles nach Steuern. Der Schalter vorn blendet die Linie im Chart ein oder aus, Antippen der Zeile = Regeln, Trades und Bilanz.</p></div>
+    ${(() => { const V = rowsAV(); if (!V.length) return ''; const t5 = V.slice(0, 5), rs = V.slice(5);
+      return `<h2>Altersvorsorgedepot · Top 5</h2><div class="card" style="padding:6px 14px">${t5.map(avRow).join('')}
+      ${rs.length ? `<button class="more" data-more="2">${moreAV ? '▴ weniger' : `▾ weitere Strategien (${rs.length})`}</button>${moreAV ? rs.map((r, i) => avRow(r, i + 5)).join('') : ''}` : ''}
+      <p class="note">Gleiche Wertung wie oben, aber so gerechnet, wie es im Altersvorsorgedepot läuft: <b>ohne Abgeltungsteuer</b> (Umschichten ist dort steuerfrei) und nur ETF-Strategien <b>ohne Hebel</b>. Die Zulage ist nicht eingerechnet – sie ist bei jeder Strategie gleich. Welche Regel dein Altersvorsorgedepot fährt, stellst du im Depot unter „Altersvorsorge“ ein.</p></div>`; })()}
+    ${(() => { const T = tradeRows(); if (!T.length) return ''; const t5 = T.slice(0, 5), rs = T.slice(5);
+      return `<h2>Trading · kurzfristig</h2><div class="card" style="padding:6px 14px">${t5.map(trRow).join('')}
+      ${rs.length ? `<button class="more" data-more="3">${moreTR ? '▴ weniger' : `▾ weitere Tests (${rs.length})`}</button>${moreTR ? rs.map((r, i) => trRow(r, i + 5)).join('') : ''}` : ''}
+      <p class="note">Kurzfristige Regeln aus Trading-Videos und Büchern, gegen einfaches Halten derselben Werte. „Bestanden“ nur, wenn die Regel in beiden Hälften des Zeitraums vorn lag. Gerechnet ohne Steuern (Turtle mit Hebel zudem ohne Finanzierungskosten) – in echt also eher schlechter. ${T.some(r => r.ok) ? '' : 'Bisher hat keine Regel bestanden.'}</p></div>`; })()}
     ${bret != null ? `<div class="card"><div class="ctl"><b>All-World halten <span class="tag l">Messlatte</span></b><span class="big" style="font-size:22px">${pp(bret)}</span></div></div>` : ''}
     ${tvHtml()}
     <details class="card"><summary>Rangliste: alle Strategien im Detail (${R.length})</summary>${R.map((r, i) => card(r, i, i === 0 ? '<span class="tag">Langfristig vorn</span>' : '')).join('')}</details>
@@ -6943,17 +7058,28 @@ function avdMine(A, rate){ const px = A.px || {}, st = avdGet('start', '2027-01'
     <div class="mrow"><span>Zulage erwartet (noch nicht gebucht)</span><span>${eur(exp)}</span></div><div class="mrow"><span>Kursgewinn</span><b class="${g >= 0 ? 'pos' : 'neg'}">${eur(g)}</b></div>
     ${log.length ? `<small class="mut">Zuletzt: ${log.slice(-3).reverse().map(x => new Date(x[0] * 864e5).toLocaleDateString('de-DE') + ' ' + x[1]).join(' · ')}</small>` : ''}
     <p class="note">Gerechnet mit den Schlusskursen der ETFs (Geldmarkt mit dem aktuellen Zins), Zulage angenommen im März des Folgejahres. Weicht dein echtes Depot ab, trage Sonderzahlungen unter „Regel und Einstellungen“ ein.</p></div>`; }
-function avdCard(){ const A = D.avd || {}; if (!A.stage) return '';
+const AVD_S = {drei: ['Drei Stufen', 'Nasdaq, Welt oder Geldmarkt – geprüft am Monatsende'], zwei: ['Zwei Stufen', 'Nasdaq oder Geldmarkt nach der 200-Tage-Linie des S&P 500 – täglich'], zweik: ['Nasdaq mit Kredit-Regel', 'raus in den Geldmarkt nur, wenn Trend UND Kreditaufschlag warnen – täglich']};
+const AVD_SK = {drei: 'drei', zwei: 'zwei', zweik: 'zweik'};   // Schlüssel der Strategie in der Rangliste
+function avdSel(){ const A = D.avd || {}, k = localStorage.getItem('ak_avd_strat') || 'drei'; return (A.alt && A.alt[k]) || k === 'drei' ? k : 'drei'; }
+document.addEventListener('change', e => { const r = e.target.closest && e.target.closest('[data-avds]'); if (!r || !r.checked) return; try { localStorage.setItem('ak_avd_strat', r.value); } catch (x) {}
+  if (tab === 'dep') $('main').innerHTML = depotHtml(); try { if (window.OPS_AVDSYNC) { const m = $('avdmsg'); if (m) m.textContent = 'speichert …'; window.OPS_AVDSYNC().then(ok => { const m = $('avdmsg'); if (m) m.textContent = ok ? 'Gespeichert ✓ – Benachrichtigungen folgen ab dem nächsten Lauf dieser Strategie.' : 'Auf diesem Gerät gespeichert. Damit auch die Benachrichtigungen umstellen, einmal unter „Mehr“ mit GitHub verbinden und die Strategie erneut wählen.'; }); } } catch (x) {} });
+function avdCard(){ const A0 = D.avd || {}; if (!A0.stage) return ''; const sk = avdSel(), X = (A0.alt || {})[sk] || {stage: A0.stage, since: A0.since, hist: A0.hist, ev: A0.hist}, A = Object.assign({}, A0, {stage: X.stage, since: X.since, hist: X.ev || X.hist});
   const rate = +(localStorage.getItem('ak_avd_rate') || 150), dd = s => s ? new Date(s + 'T12:00:00').toLocaleDateString('de-DE', {day: '2-digit', month: '2-digit', year: 'numeric'}) : '–';
   const sg = x => (x > 0 ? '+' : '') + String(x).replace('.', ',') + ' %', E = AVD_ETF[A.stage], col = {nq: '#60a5fa', w: '#34d399', cash: '#94a3b8'};
   const lineRow = (nm, o) => `<div style="margin-top:8px"><div>${nm}</div><span><b class="${o.pct > 0 ? 'pos' : 'neg'}">${sg(o.pct)}</b> <small class="mut">zur 10-Monats-Linie (Monatsende)${o.live != null ? ` · jetzt ${sg(o.live)}, vorläufig` : ''}</small></span></div>`;
+  const AV = (() => { try { return rowsAV(); } catch (e) { return []; } })(), avInfo = k => { const i = AV.findIndex(r => r.k === AVD_SK[k]); return i < 0 ? '' : ` · Platz ${i + 1} der Altersvorsorge-Rangliste, Note ${Math.round(AV[i].sc * 100)}`; };
   return `<h2>Altersvorsorge</h2><div class="card">
+    <details class="avsel" style="margin-bottom:10px"><summary>Strategie: <b>${AVD_S[sk][0]}</b> <small class="mut">– antippen zum Ändern</small></summary>
+      ${Object.keys(AVD_S).filter(k => k === 'drei' || (A0.alt || {})[k]).map(k => `<label style="display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-bottom:1px solid var(--line);cursor:pointer"><input type="radio" name="avds" data-avds value="${k}"${k === sk ? ' checked' : ''} style="margin-top:3px"><span><b>${AVD_S[k][0]}</b><br><small class="mut">${AVD_S[k][1]}${avInfo(k)}</small></span></label>`).join('')}
+      <p class="note">Nach dieser Strategie richten sich Stufe, Umschicht-Benachrichtigung und die Rechnung „Mein Altersvorsorgedepot“. Vergleich aller Strategien: Reiter Strategien → „Altersvorsorgedepot · Top 5“.</p><small class="mut" id="avdmsg"></small></details>
     <div style="display:flex;align-items:center;gap:12px"><span style="flex:none;width:14px;height:14px;border-radius:50%;background:${col[A.stage]}"></span><div><div class="big" style="font-size:22px">${E[0]}</div><small class="mut">aktuelle Stufe seit ${dd(A.since)} · ${E[1]}</small></div></div>
-    <p class="note">Sparplan diesen Monat: <b>${rate.toLocaleString('de-DE')} €</b> → ${E[0]}. Der ganze Bestand gehört ebenfalls dorthin.<br>Nächste Prüfung: <b>${dd(A.check)}</b> (Schlusskurs am letzten Handelstag). Wechselt die Stufe, kommt eine Benachrichtigung.</p>
-    ${lineRow('S&P 500 (entscheidet: drin oder Geldmarkt)', A.sp)}${lineRow('Nasdaq 100 (entscheidet: Nasdaq oder Welt)', A.nq)}
-    <div style="display:flex;gap:3px;margin-top:10px" title="Stufen der letzten Monate">${(A.hist || []).map(([d, s]) => `<span title="${dd(d)}: ${AVD_ETF[s][0]}" style="flex:1;height:10px;border-radius:3px;background:${col[s]}"></span>`).join('')}</div>
-    <small class="mut">Letzte ${(A.hist || []).length} Monate: blau Nasdaq · grün Welt · grau Geldmarkt</small>
-    <details style="margin-top:8px"><summary>Regel und Einstellungen</summary><p class="note">Monatsende: S&P 500 unter seiner 10-Monats-Linie → alles Geldmarkt. Sonst: Nasdaq 100 über seiner Linie → Nasdaq-100-ETF, sonst Welt-ETF. Im Altersvorsorgedepot ist Umschichten steuerfrei. Im Test (150 €/Monat, 20 Jahre, 64 Zeiträume ab 1991) im Median rund 138.000 € statt 92.000 € beim S&P-Halten, schlechtester Fall 103.000 € statt 67.000 € – aber stark überlappende Zeiträume, Nasdaq im Rückblick der Gewinner, S&P als Ersatz für den Welt-Index. ETF-Vorschläge: vor dem Kauf prüfen, ob der Anbieter sie im Altersvorsorgedepot führt (Risikoklasse höchstens 5).</p>
+    <p class="note">Sparplan diesen Monat: <b>${rate.toLocaleString('de-DE')} €</b> → ${E[0]}. Der ganze Bestand gehört ebenfalls dorthin.<br>${sk === 'drei' ? `Nächste Prüfung: <b>${dd(A.check)}</b> (Schlusskurs am letzten Handelstag)` : 'Geprüft wird jeden Handelstag nach Börsenschluss, umgeschichtet am nächsten Handelstag'}. Wechselt die Stufe, kommt eine Benachrichtigung.</p>
+    ${sk === 'drei' ? lineRow('S&P 500 (entscheidet: drin oder Geldmarkt)', A.sp) + lineRow('Nasdaq 100 (entscheidet: Nasdaq oder Welt)', A.nq)
+      : `${X.sp200 && X.sp200.pct != null ? `<div style="margin-top:8px"><div>S&P 500 zur 200-Tage-Linie (rein über +3 %, raus unter −3 %)</div><b class="${X.sp200.pct > 0 ? 'pos' : 'neg'}">${sg(X.sp200.pct)}</b></div>` : ''}
+         ${sk === 'zweik' && X.kred ? `<div style="margin-top:8px"><div>Kreditaufschlag (BAA − AAA, 2 Monate verzögert)</div><b class="${X.kred.stress ? 'neg' : 'pos'}">${String(X.kred.jetzt).replace('.', ',')} Punkte</b> <small class="mut">Warnung ab ${X.kred.grenze == null ? '–' : String(X.kred.grenze).replace('.', ',')} · ${X.kred.stress ? 'warnt' : 'unauffällig'}</small></div>` : ''}`}
+    <div style="display:flex;gap:3px;margin-top:10px" title="Stufen der letzten Monate">${(X.hist || []).map(([d, s]) => `<span title="${dd(d)}: ${AVD_ETF[s][0]}" style="flex:1;height:10px;border-radius:3px;background:${col[s]}"></span>`).join('')}</div>
+    <small class="mut">Letzte ${(X.hist || []).length} Monate (Stand am Monatsende): blau Nasdaq · grün Welt · grau Geldmarkt</small>
+    <details style="margin-top:8px"><summary>Regel und Einstellungen</summary>${sk === 'zwei' ? '<p class="note">Jeden Handelstag nach Börsenschluss: liegt der S&P 500 mehr als 3 % über seiner 200-Tage-Linie, alles in den Nasdaq-100-ETF. Fällt er mehr als 3 % darunter, alles in den Geldmarkt. Dazwischen bleibt es, wie es ist. Umgeschichtet wird am nächsten Handelstag, im Altersvorsorgedepot steuerfrei.</p>' : sk === 'zweik' ? '<p class="note">Wie „Zwei Stufen“, aber raus in den Geldmarkt nur, wenn ZUSÄTZLICH der Kreditaufschlag (Zinsaufschlag riskanter Firmen, Moody’s BAA − AAA) mehr als 0,1 Punkte über seinem 12-Monats-Schnitt liegt. Er zählt erst zwei Monate später, so spät wird er veröffentlicht. Im Test seit 1929 besser als die reine Linie, aber mit etwas tieferen Rückgängen.</p>' : ''}<p class="note"${sk === 'drei' ? '' : ' hidden'}>Monatsende: S&P 500 unter seiner 10-Monats-Linie → alles Geldmarkt. Sonst: Nasdaq 100 über seiner Linie → Nasdaq-100-ETF, sonst Welt-ETF. Im Altersvorsorgedepot ist Umschichten steuerfrei. Im Test (150 €/Monat, 20 Jahre, 64 Zeiträume ab 1991) im Median rund 138.000 € statt 92.000 € beim S&P-Halten, schlechtester Fall 103.000 € statt 67.000 € – aber stark überlappende Zeiträume, Nasdaq im Rückblick der Gewinner, S&P als Ersatz für den Welt-Index. ETF-Vorschläge: vor dem Kauf prüfen, ob der Anbieter sie im Altersvorsorgedepot führt (Risikoklasse höchstens 5).</p>
       <div class="ctl" style="gap:8px;align-items:center"><span>Sparrate je Monat</span><input type="number" min="0" step="10" value="${rate}" data-avdrate style="width:90px"> €</div>
       <div class="ctl" style="gap:8px;align-items:center"><span>Start des Sparplans</span><input type="month" value="${avdGet('start', '2027-01')}" data-avdset="start" style="width:150px"></div>
       <div class="ctl" style="gap:8px;align-items:center"><span>Kinder mit Kinderzulage</span><input type="number" min="0" step="1" value="${+avdGet('kids', 0)}" data-avdset="kids" style="width:70px"></div>
@@ -7199,7 +7325,7 @@ document.addEventListener('click', e => { const g = s => e.target.closest(s);
   if ((b = g('[data-real]'))) { real = b.dataset.real === '1'; store('real', real ? '1' : '0'); if ($('ov').classList.contains('open')) reopen(); else render(); return; }
   if ((b = g('[data-vper]'))) { vper = b.dataset.vper; store('vper', vper); reopen(); return; }
   if ((b = g('[data-hid]'))) { const k = b.dataset.hid; hidden.has(k) ? hidden.delete(k) : hidden.add(k); store('hid', JSON.stringify([...hidden])); render(); return; }
-  if ((b = g('[data-more]'))) { moreOpen = !moreOpen; render(); return; }
+  if ((b = g('[data-more]'))) { if (b.dataset.more === '2') moreAV = !moreAV; else if (b.dataset.more === '3') moreTR = !moreTR; else moreOpen = !moreOpen; render(); return; }
   if ((b = g('[data-vmode]'))) { vmode = b.dataset.vmode; store('vmode', vmode); reopen(); return; }
   if ((b = g('[data-lt]'))) { ltSel = b.dataset.lt; store('lt', ltSel); renderLT(); return; }
   if ((b = g('[data-pk]'))) { report(+b.dataset.pk); return; }
