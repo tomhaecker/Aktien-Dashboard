@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 76 – 19.12.2026 04:51
-APP_VERSION = "76 (19.12.2026 04:51)"
+# Aktien-Dashboard – Version 77 – 19.12.2026 10:39
+APP_VERSION = "77 (19.12.2026 10:39)"
 
 # ------------------------------------------------------------------ Kursarchiv (Minutenkurse) – eigener kleiner Lauf, nur Python-Bordmittel (v62/v130, v63/v131: Alpaca + schlanker Abruf)
 #   Aufruf: python3 update.py --archiv <ordner>   (Steuerdatei .github/workflows/kurse.yml, einmal täglich)
@@ -6129,9 +6129,9 @@ function rep3(){ const A = D.rows.filter(r => r.art === 'A'), W = A.filter(r => 
   { const IT = D.itest; if (IT && IT.syms) { const N = {r80: '80-%-Regel (Henrik/Value Area)', rand: 'Rand-Abpraller an der Value Area', aus: 'Ausbruch angenommen (2× 30 Min außerhalb)', rs15: 'Rücksetzer Chris, Ziel 1,5R', rshi: 'Rücksetzer Chris, Ziel Hoch', rsoh: 'Rücksetzer Chris ohne Volumenfilter', rsnv: 'Rücksetzer Chris ohne Value-Area-Bedingung'}, f = x => String(x).replace('.', ','),
       g = x => x ? `${x.n} Trades (${f(x.py)}/J.), Treffer ${x.hit} %, Ø ${f(x.avgR)} R, PF ${x.pf == null ? '–' : f(x.pf)}, Topf ${f(x.cagr)} % p.a., Rückg. ${f(x.dd)} %` : '–';
       (x => o += x + "\n")(`\n## INTRADAY-TEST aus dem Kursarchiv (v73/v134, Regeln aus den Trading-Videos, nur Auswertung, OHNE Steuern) – Stand ${IT.stand || '?'}, Kosten je Seite ${f(IT.kosten)} %, Topf 0,5 % Risiko je Trade`);
-      Object.keys(IT.syms).forEach(s => { const o = IT.syms[s]; if (o.err) { (x => o += x + "\n")(`${s}: ${o.err}`); return; }
-        (x => o += x + "\n")(`-- ${s}: ${o.von} bis ${o.bis}, ${o.tage} Tage · Halten ${f(o.halten.all)} % p.a. (1. Hälfte ${f(o.halten.h1)} | 2. Hälfte ${f(o.halten.h2)}) --`);
-        Object.keys(N).filter(k => o.s[k]).forEach(k => { const x = o.s[k]; (x => o += x + "\n")(`${N[k]}: gesamt ${g(x.all)} | 1. Hälfte Ø ${x.h1 ? f(x.h1.avgR) + ' R, ' + f(x.h1.cagr) + ' %' : '–'} | 2. Hälfte Ø ${x.h2 ? f(x.h2.avgR) + ' R, ' + f(x.h2.cagr) + ' %' : '–'} | doppelte Kosten Ø ${x.x2 ? f(x.x2.avgR) + ' R' : '–'}`); }); }); }
+      Object.keys(IT.syms).forEach(s => { const q = IT.syms[s]; if (q.err) { (x => o += x + "\n")(`${s}: ${q.err}`); return; }   // v77: hieß vorher auch „o“ und überdeckte den Berichtstext → Paket 3 und 5 brachen ab
+        (x => o += x + "\n")(`-- ${s}: ${q.von} bis ${q.bis}, ${q.tage} Tage · Halten ${f(q.halten.all)} % p.a. (1. Hälfte ${f(q.halten.h1)} | 2. Hälfte ${f(q.halten.h2)}) --`);
+        Object.keys(N).filter(k => q.s[k]).forEach(k => { const x = q.s[k]; (x => o += x + "\n")(`${N[k]}: gesamt ${g(x.all)} | 1. Hälfte Ø ${x.h1 ? f(x.h1.avgR) + ' R, ' + f(x.h1.cagr) + ' %' : '–'} | 2. Hälfte Ø ${x.h2 ? f(x.h2.avgR) + ' R, ' + f(x.h2.cagr) + ' %' : '–'} | doppelte Kosten Ø ${x.x2 ? f(x.x2.avgR) + ' R' : '–'}`); }); }); }
     else if (IT && IT.err) (x => o += x + "\n")(`\n## INTRADAY-TEST (v73/v134): ${IT.err}`); }
   { const B = D.bnf; if (B && B.v) { const N = {F15: 'fest −15 %', F20: 'fest −20 % (wie BNF)', F25: 'fest −25 %', F30: 'fest −30 %', Z2: 'nach Schwankung 2×', Z25: 'nach Schwankung 2,5×', Z3: 'nach Schwankung 3×', F20x: 'fest −20 % OHNE Docht/Volumen', WF: 'Jahr für Jahr gewählt (nur aus Vorjahren)', F20x10: '−20 % ohne die 10 % besten Werte', F20s25: '−20 %, Stopps +0,25 R teurer', WFx10: 'Jahr für Jahr, ohne die 10 % besten', WFs25: 'Jahr für Jahr, Stopps +0,25 R teurer'}, f = x => x == null ? '–' : String(x).replace('.', ','), Y = d => new Date(d * 864e5).getUTCFullYear();
     const st = x => x ? `${f(x.cagr)} % p.a., Rückg. ${f(x.dd)} %, ${x.n} Trades (${f(x.py)}/J.), Treffer ${x.win ?? '–'} %, Ø ${f(x.avgw)} / ${f(x.avgl)} R, PF ${f(x.pf)}` : '–', H = B.hold || {};
