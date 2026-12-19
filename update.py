@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 83 – 19.12.2026 19:31
-APP_VERSION = "83 (19.12.2026 19:31)"
+# Aktien-Dashboard – Version 84 – 19.12.2026 21:11
+APP_VERSION = "84 (19.12.2026 21:11)"
 
 # ------------------------------------------------------------------ Kursarchiv (Minutenkurse) – eigener kleiner Lauf, nur Python-Bordmittel (v62/v130, v63/v131: Alpaca + schlanker Abruf)
 #   Aufruf: python3 update.py --archiv <ordner>   (Steuerdatei .github/workflows/kurse.yml, einmal täglich)
@@ -1244,7 +1244,7 @@ PSTRATS = {"mom10": "Momentum: die 10 stärksten Aktien", "etfrot": "ETF-Rotatio
            "zweik": "Nasdaq 100: raus nur, wenn Trend UND Kredit warnen", "spk": "S&P 500: raus nur, wenn Trend UND Kredit warnen",
            "mixk": "Halb Nasdaq-Kredit-Regel, halb All-World",
            "drei": "Drei Stufen: Nasdaq, Welt oder Geldmarkt (Monatsende)",
-           "allw": "All-World halten (Messlatte)", "cash": "Tagesgeld"}
+           "allw": "All-World halten (Messlatte)", "holdsp": "S&P 500 halten (Messlatte)", "holdnq": "Nasdaq 100 halten (Messlatte)", "cash": "Tagesgeld"}
 PRULES = {
     "mom10": ["Einmal im Monat: alle Aktien nach ihrem Kursplus der letzten 12 Monate ordnen (der letzte Monat zählt nicht).", "Die 10 stärksten werden zu je 10 % gehalten. Wer aus den Top 10 fällt, wird verkauft."],
     "etfrot": ["Einmal im Monat: Welt, USA, Europa, Schwellenländer, Nasdaq 100 und Gold nach ihrem Plus der letzten 6 Monate ordnen.", "Die zwei stärksten mit Plus werden zu je 50 % gehalten. Liegen alle im Minus: Tagesgeld."],
@@ -1286,10 +1286,33 @@ PRULES = {
     "multi": ["Einmal im Monat drei Faktoren prüfen: Trend (über der 10-Monats-Linie), Bewertung (Shiller-KGV unter seinem 20-Jahres-Median) und Benner-Zyklus (zwischen Kauf- und Verkaufsjahr).",
               "Es zählen nur Faktoren, die im Langzeit-Test ab 1871 allein etwas gebracht haben. Alle gut: 100 % im All-World-ETF, mindestens die Hälfte: 70 %, sonst 40 %. Rest Tagesgeld."],
     "allw": ["Zum Start alles in den All-World-ETF und liegen lassen.", "Die Messlatte: so legt jemand an, der sich nicht kümmern will."],
+    "holdsp": ["Zum Start alles in den S&P-500-ETF und liegen lassen.", "Messlatte für alle Regeln, die mit dem S&P handeln."],
+    "holdnq": ["Zum Start alles in den Nasdaq-100-ETF und liegen lassen.", "Messlatte für alle Nasdaq-Regeln: lohnt sich das Umschalten überhaupt gegenüber einfach halten?"],
     "cash": ["Alles auf dem Tagesgeld, verzinst mit dem EZB-Einlagezins.", "Zeigt, ob sich das Risiko überhaupt gelohnt hat."]}
 ETF_ROT = ["ALLW", "SXR8.DE", "EXSA.DE", "IS3N.DE", "SXRV.DE", "4GLD.DE"]
 CTY = ["SXR8.DE", "EXSA.DE", "EXS1.DE", "DBXJ.DE", "XCS6.DE", "QDV5.DE", "IS3N.DE"]
 FV = {}           # Bewertung je Aktie auf dem gemeinsamen Kalender: pe, lo, hi, q
+
+
+def hold_band(tl, eq, P, cal, step=5):
+    """v84: wo lag das Geld? Wechselpunkte [Tag, Anlage] aus der Trade-Liste – Anlage = größter Anteil (ab 50 %), Aktien zusammengefasst, sonst Geldmarkt."""
+    ETFS = {"SXRV.DE", "ALLW", "SXR8.DE", "NQ2X", "SP2X", "EXS1.DE", "EXSA.DE", "IS3N.DE", "4GLD.DE", "DBXJ.DE", "XCS6.DE", "QDV5.DE"}
+    u = {}; byd = {}; out = []; last = None
+    for t_, sym, buy, amt, px_, _r in tl: byd.setdefault(t_, []).append((sym, buy, amt, px_))
+    jx = {int(cal[j].timestamp() // 86400): j for j in range(len(cal))}
+    for t_ in sorted(byd):
+        for sym, buy, amt, px_ in byd[t_]:
+            if buy: u[sym] = u.get(sym, 0.0) + amt * (1 - FEE) / px_
+            else: u[sym] = max(0.0, u.get(sym, 0.0) - amt / (px_ * (1 - FEE)))
+        j = jx.get(t_)
+        if j is None or not eq[j] > 0: continue
+        w = {}
+        for k, q in u.items():
+            if q > 1e-9 and P[k][j] > 0:
+                g = k if k in ETFS else "Aktien"; w[g] = w.get(g, 0.0) + q * P[k][j] / eq[j]
+        top = max(w, key=w.get) if w else None; lab = top if top and w[top] >= 0.5 else ("mix" if sum(w.values()) >= 0.5 else "cash")
+        if lab != last: out.append([t_, lab]); last = lab
+    return out
 
 
 def port_run(P, cal, keys, tf_of, rfd, i0, target, rebal, budget=10000.0, tol=0.025, log_trades=False):
@@ -1358,6 +1381,10 @@ def portfolio(P, cal, meta, rfd, i0, key, budget=10000.0, log_trades=False):
         return r
     if key == "allw":
         return port_run(P, cal, keys, tf_of, rfd, i0, lambda j: {"ALLW": 1.0}, lambda j: j == i0, budget, log_trades=log_trades)
+    if key in ("holdsp", "holdnq"):     # v84: weitere Messlatten
+        u = "SXR8.DE" if key == "holdsp" else "SXRV.DE"
+        if u not in P: return None
+        return port_run(P, cal, keys, tf_of, rfd, i0, lambda j: {u: 1.0}, lambda j: j == i0, budget, log_trades=log_trades)
     if key == "cash":
         return port_run(P, cal, keys, tf_of, rfd, i0, lambda j: {}, lambda j: False, budget)
     if key == "mom10":
@@ -2924,12 +2951,14 @@ def turtle_test():
                 w = {k: val / len(live) / A[k]["c"][j] for k in live} if live else {}
             val = sum(q * A[k]["c"][j] for k, q in w.items()) if w else val; v[j] = val
         x = v[a0:a1 + 1]; x = x[np.isfinite(x)]; yrs = (days[a1] - days[a0]) / 365.25
-        return {"cagr": round(((x[-1] / x[0]) ** (1 / yrs) - 1) * 100, 2), "dd": round(float((1 - x / np.maximum.accumulate(x)).max()) * 100, 1)}
+        return {"cagr": round(((x[-1] / x[0]) ** (1 / yrs) - 1) * 100, 2), "dd": round(float((1 - x / np.maximum.accumulate(x)).max()) * 100, 1),
+                "c": [[int(days[j]), round(float(v[j] / x[0] * 10000), 2)] for j in range(a0, a1 + 1, 5) if np.isfinite(v[j])] if a0 <= 25 and a1 == n - 1 else None}   # v84: Kurve für den Trading-Chart
     per = {"h1": (0, mid), "h2": (mid, n - 1), "all": (0, n - 1)}
     all5 = [k for k, _ in TURTLE if k in A]; no_btc = [k for k in all5 if k != "BTC-USD"]
     out = {"from": int(days[25]), "mid": int(days[mid]), "to": int(days[-1]), "assets": [nm for k, nm in TURTLE if k in A]}
     for key, ks, lev in (("L", all5, True), ("N", all5, False), ("Nx", no_btc, False)):
         cv, trs, tx = sim(ks, lev); out[key] = {k: stats(cv, trs, *v) for k, v in per.items()}; out[key]["tax"] = round(tx)
+        out[key]["c"] = [[int(days[j]), round(float(cv[j]), 2)] for j in range(25, n, 5) if np.isfinite(cv[j])]   # v84: Kurve für den Trading-Chart
     out["H"] = {k: hold(all5, *v) for k, v in per.items()}; out["Hx"] = {k: hold(no_btc, *v) for k, v in per.items()}
     return out
 
@@ -3958,6 +3987,10 @@ def long_strats():
     dr = late(np.where(mS == 0, 0, np.where(mQ == 1, 2, 1))); W["drei"] = np.where(dr == 2, rq, np.where(dr == 1, rs, r_f))
     if has_k:
         okk = late((sg == 1) | ~stress); W["zweik"] = np.where(okk, rq, r_f); W["spk"] = np.where(okk, rs, r_f)
+    W["holdnq"] = rq                                                # v84: Nasdaq halten (vor 1985 S&P als Ersatz)
+    LB = {"allw": np.full(n, "SXR8.DE", object), "holdnq": np.full(n, "SXRV.DE", object), "zwei": np.where(zw, "SXRV.DE", "cash"), "nq2": np.where(zw, "NQ2X", "cash"),
+          "crashsp": np.where(late(mS == 1), "SXR8.DE", "cash"), "drei": np.where(dr == 2, "SXRV.DE", np.where(dr == 1, "ALLW", "cash"))}
+    if has_k: LB["zweik"] = np.where(okk, "SXRV.DE", "cash"); LB["spk"] = np.where(okk, "SXR8.DE", "cash")
     out = {"from": str(idx[260].date()), "nq_from": str(idx[q0].date()) if q0 is not None else None, "s": {}}
     a0 = 260; yrs = (n - 1 - a0) / 252
     eqs = {k: np.cumprod(1 + np.nan_to_num(r[a0:], nan=0.0)) for k, r in W.items()}
@@ -3969,6 +4002,12 @@ def long_strats():
         for i in range(0, len(mo) - 120, 1):
             j1, j2 = mo[i], mo[i + 120]; d += 1; w += (e[j2] / e[j1]) > (b[j2] / b[j1])
         out["s"][k] = {"cagr": round(cagr, 1), "mdd": round(mdd, 1), "w10": [w, d], "c": [[idx[j + a0].year, idx[j + a0].month, round(float(e[j]) * 100, 2)] for j in mo]}
+        if k in LB:      # v84: wo lag das Geld (Wechselpunkte je Monat)
+            hb = []; lastl = None
+            for j in mo:
+                l_ = LB[k][j + a0]
+                if l_ != lastl: hb.append([idx[j + a0].year, idx[j + a0].month, str(l_)]); lastl = l_
+            out["s"][k]["hb"] = hb
     try:   # v83: Einzahl-Test fürs Altersvorsorgedepot – jedes Jahr genau 1.800 € (volle Zulage), nur der Zeitpunkt unterscheidet sich
         STG_ = {"drei": dr != 0, "zwei": zw}
         if has_k: STG_["zweik"] = okk
@@ -4224,6 +4263,23 @@ def early_test():
         b = n - 1 if b is None else b; p = late(p)
         return {"1": lev_sim(R, r_f, p, yrs, a, b, tax=False), "2": lev_sim(R, r_f, (p * 2).astype(np.int8), yrs, a, b, tax=False, tfs={2: 1.0})}
     PL = {"sp": sg.copy()}
+    # ---- v84: Arbeitslosigkeit (USA): ab 1948 FRED UNRATE (1 Monat verzögert), davor grobe Ersatzreihe aus Jahreswerten (Lebergott) – nur als Gegenprobe
+    urd = sahm = urrise = None
+    try:
+        LEB = {1928: 4.2, 1929: 3.2, 1930: 8.7, 1931: 15.9, 1932: 23.6, 1933: 24.9, 1934: 21.7, 1935: 20.1, 1936: 16.9, 1937: 14.3, 1938: 19.0, 1939: 17.2, 1940: 14.6, 1941: 9.9, 1942: 4.7, 1943: 1.9, 1944: 1.2, 1945: 1.9, 1946: 3.9, 1947: 3.9}
+        lm = pd.Series({pd.Timestamp(f"{y}-07-01"): v for y, v in LEB.items()}).resample("MS").interpolate()
+        u = None
+        if F is not None and "UNRATE" in F.columns:
+            u = F["UNRATE"].dropna(); u.index = pd.DatetimeIndex(u.index) + pd.offsets.MonthBegin(1)
+        um = pd.concat([lm[lm.index < (u.index[0] if u is not None and len(u) else pd.Timestamp("1948-02-01"))], u if u is not None else pd.Series(dtype=float)]).sort_index()
+        a3 = um.rolling(3, min_periods=3).mean(); sh = (a3 - a3.rolling(12, min_periods=12).min().shift(1)) >= 0.5
+        sahm = sh.reindex(idx, method="ffill").fillna(False).values.astype(bool)
+        urrise = (a3 > a3.shift(1) + 0.05).reindex(idx, method="ffill").fillna(False).values.astype(bool)
+        urd = um.reindex(idx, method="ffill").values
+        PL["sp_o_ur"] = ((sg == 1) | ~sahm).astype(np.int8)                     # raus nur, wenn Linie UND Arbeitslosigkeit (Sahm) warnen
+        out["ur_jetzt"] = {"wert": round(float(um.iloc[-1]), 1), "sahm": bool(sh.iloc[-1]), "anstieg": round(float(a3.iloc[-1] - a3.rolling(12, min_periods=12).min().shift(1).iloc[-1]), 2) if len(a3) > 13 else None, "ab": str(u.index[0].date()) if u is not None and len(u) else None}
+    except Exception as e:
+        out["ur_err"] = str(e)[:100]
     # ---- Breite
     br = None
     try:
@@ -4259,13 +4315,15 @@ def early_test():
             csd = None
         bmax20 = pd.Series(br).rolling(20, min_periods=1).max().values
         RE = {}
-        for th, key, filt in ((0.85, "re85", None), (0.88, "re88", None), (0.90, "re90", None), (0.85, "re85k", "kred"), (0.85, "re85d", "dreh"), (0.85, "re85kd", "beide")):
+        for th, key, filt in ((0.85, "re85", None), (0.88, "re88", None), (0.90, "re90", None), (0.85, "re85k", "kred"), (0.85, "re85d", "dreh"), (0.85, "re85kd", "beide"), (0.85, "re85u", "ur")):
             if filt in ("kred", "beide") and csd is None: continue
+            if filt == "ur" and urrise is None: continue
             st = 0; hold_until = -1; o_ = np.zeros(n, np.int8); evs = []
             for j in range(n):
                 m_ = ma[j]
                 if m_ == m_:
                     if filt is None: early = br[j] == br[j] and br[j] >= th
+                    elif filt == "ur": early = br[j] == br[j] and br[j] >= th and not urrise[j]      # v84: erst rein, wenn die Arbeitslosigkeit nicht mehr steigt
                     else:
                         turn = bmax20[j] >= th and br[j] == br[j] and br[j] <= bmax20[j] - 0.25        # Breite dreht deutlich: 25 Punkte weniger Branchen unten als vor kurzem
                         calm = not csd[j]                                                                # Kreditaufschlag steigt nicht mehr
@@ -4287,6 +4345,7 @@ def early_test():
             PL["kred"] = (~cup).astype(np.int8)                                              # nur Kreditaufschlag
             PL["sp_kred"] = ((sg == 1) & ~cup).astype(np.int8)                               # raus, wenn einer von beiden warnt
             PL["sp_o_kred"] = ((sg == 1) | ~cup).astype(np.int8)                             # raus nur, wenn beide warnen
+            if sahm is not None: PL["sp_o_kur"] = ((sg == 1) | ~(cup | sahm)).astype(np.int8)   # v84: raus nur, wenn Linie UND (Kredit ODER Arbeitslosigkeit) warnen
             out["kred_jetzt"] = {"wert": round(float(cs.iloc[-1]), 2), "stress": bool(up.iloc[-1])}
         if F is not None and {"GS10", "TB3MS"} <= set(F.columns):
             m_ = F[["GS10", "TB3MS"]].dropna(); yc = (m_["GS10"] - m_["TB3MS"]); yc.index = yc.index + pd.offsets.MonthBegin(2)
@@ -4340,6 +4399,14 @@ def early_test():
         x = {"from": str(idx[a].year), "to": str(idx[b].year), "hold": {"1": lev_sim(R, r_f, np.ones(n, np.int8), yrs, a, b, tax=False)}}
         for k, p in PL.items(): x[k] = ev(p, a, b)
         out["per"][pk_] = x
+    try:   # v84: dieselben Regeln nur ab 1948 (echte Arbeitslosenzahlen) – Hauptergebnis für die Arbeitslosigkeits-Regeln
+        a48 = int(np.searchsorted(idx, pd.Timestamp("1948-03-01")))
+        if a48 > 260:
+            x = {"from": str(idx[a48].year), "to": str(idx[n - 1].year), "hold": {"1": lev_sim(R, r_f, np.ones(n, np.int8), yrs, a48, n - 1, tax=False)}}
+            for k, p in PL.items(): x[k] = ev(p, a48, n - 1)
+            out["per"]["p48"] = x
+    except Exception as e:
+        out["p48_err"] = str(e)[:100]
     out["jetzt"] = {k: bool(p[-1]) for k, p in PL.items()}
     return out
 
@@ -4716,7 +4783,7 @@ def tg_aktien(rows, strat_out):
         best = None
         try:
             B = strat_out["allw"]["5"]["net"]
-            best = max(((k, v["5"]["net"]) for k, v in strat_out.items() if k not in ("allw", "cash") and "5" in v), key=lambda x: x[1])
+            best = max(((k, v["5"]["net"]) for k, v in strat_out.items() if k not in ("allw", "cash", "holdsp", "holdnq", "_avd") and "5" in v), key=lambda x: x[1])
         except Exception:
             pass
         tg.once(f"week-{wk}", "📊 Wochenbericht Aktien\n" + (f"Beste Strategie (5 Jahre): {PSTRATS.get(best[0], best[0])} – {best[1]:,.0f} € aus 10.000 € (All-World {B:,.0f} €)\n".replace(",", ".") if best else "")
@@ -4937,6 +5004,8 @@ def main():
             o = {"s": int(calD[i0]), "y": round((calD[-1] - calD[i0]) / 365.25, 2), "net": round(r["net"], 2), "mdd": round(r["mdd"], 1), "trades": r["trades"],
                  "c": [[int(calD[j]), round(float(r["eq"][j]), 2)] for j in idx if not np.isnan(r["eq"][j])]}
             if pk == "max":
+                try: o["hb"] = hold_band(r["tl"], r["eq"], P, cal)
+                except Exception: pass
                 o["hold"] = r["hold"]; o["tl"] = r["tl"][-60:]; o["eqfull"] = r["eq"]
             res[pk] = o
         if "max" in res:
@@ -4957,7 +5026,7 @@ def main():
                 d5 += 1; gs, gb = e[j + 1260] / e[j], b[j + 1260] / b[j]; w5 += gs > gb; ex.append((gs ** 0.2 - gb ** 0.2) * 100)
         res["max"]["roll5"] = [w5, d5, round(float(np.mean(ex)), 2) if ex else None, round(float(np.min(ex)), 2) if ex else None]
     # v82: Rangliste fürs Altersvorsorgedepot – ohne Abgeltungsteuer (dort steuerfrei), nur ETF-Strategien ohne Hebel
-    AVDK = [k for k in ("allw", "drei", "zwei", "zweik", "mixk", "spk", "nqeig", "nqbeide", "crash", "crashs", "crashsp", "crashdax", "reserve", "etfrot", "secrot", "multi", "revetf", "revcty") if k in PSTRATS]
+    AVDK = [k for k in ("allw", "holdsp", "holdnq", "drei", "zwei", "zweik", "mixk", "spk", "nqeig", "nqbeide", "crash", "crashs", "crashsp", "crashdax", "reserve", "etfrot", "secrot", "multi", "revetf", "revcty") if k in PSTRATS]
     AVR = {}; AVTL = {}
     try:
         NOTAX[0] = True; t0_ = time.time()
@@ -4983,7 +5052,7 @@ def main():
                     d5 += 1; gs, gb = e[j + 1260] / e[j], bA[j + 1260] / bA[j]; w5 += gs > gb; ex.append((gs ** 0.2 - gb ** 0.2) * 100)
             x["o"]["roll5"] = [w5, d5, round(float(np.mean(ex)), 2) if ex else None, round(float(np.min(ex)), 2) if ex else None]
             j10 = int(np.searchsorted(calD, calD[-1] - 10 * 365.25)); x["o"]["n10"] = float(e[n - 1] / e[j10]) if e[j10] > 0 else 0.0
-        cA = [k for k in AVR if k != "allw"]
+        cA = [k for k in AVR if k not in ("allw", "holdsp", "holdnq")]
         if cA:
             nzA = lambda vals: (lambda lo, hi: {k: (v - lo) / (hi - lo) if hi > lo else 0.5 for k, v in vals.items()})(min(vals.values()), max(vals.values()))
             A_ = nzA({k: AVR[k]["o"]["roll5"][0] / AVR[k]["o"]["roll5"][1] if AVR[k]["o"]["roll5"][1] else 0 for k in cA})
@@ -4991,6 +5060,9 @@ def main():
             AVSCORE = {k: round((0.4 * A_[k] + 0.25 * B_[k] + 0.15 * D_[k] + 0.2 * C_[k]) * 100) for k in cA}
             AVRANK = sorted(cA, key=lambda k: -AVSCORE[k])
         strat_out["_avd"] = {k: x["o"] for k, x in AVR.items()}
+        for k in AVR:
+            try: strat_out["_avd"][k]["hb"] = hold_band(AVTL[k][0], AVTL[k][1], P, cal)
+            except Exception: pass
     try:   # v83: Haltung und Wechsel je wählbarer Altersvorsorge-Strategie (Top der Rangliste + bisherige drei), für Depot-Karte, Tabelle und Meldung
         sel_ = list(dict.fromkeys(AVRANK[:8] + [k for k in ("drei", "zwei", "zweik") if k in AVTL]))
         for key in sel_:
@@ -5019,7 +5091,7 @@ def main():
     except Exception as e:
         log(f"Altersvorsorge-Haltungen: {e}")
     ARCH = {"mom10", "lowvol", "core", "rev", "revq", "value"}       # Einzelaktien: Liste aus heutigen Großkonzernen → geschönt
-    cand = [k for k in strat_out if k not in ("allw", "cash", "_avd")]
+    cand = [k for k in strat_out if k not in ("allw", "cash", "_avd", "holdsp", "holdnq")]
     def nz(vals):
         lo, hi = min(vals.values()), max(vals.values()); return {k: (v - lo) / (hi - lo) if hi > lo else 0.5 for k, v in vals.items()}
     A = nz({k: (strat_out[k]["max"]["roll5"][0] / strat_out[k]["max"]["roll5"][1]) if strat_out[k]["max"]["roll5"][1] else 0 for k in cand})
@@ -6176,7 +6248,8 @@ html.shotwide *{overflow-x:visible!important}html.shotwide .wrap{max-width:none!
   // Wer „Mehr“ über die Leiste verlässt, landet beim nächsten Mal wieder auf der Liste
   window.MORE_LEAVE = key => { SS('more_' + key, null); };
 })();
-</script><!--/GLOSS--><style>html.locked body>*:not(#lockov){visibility:hidden!important}
+</script><!--/GLOSS--><style>.stab tr.mlast td{border-bottom:2px solid var(--mut)!important}.sr.mlast{border-bottom:2px solid var(--mut)!important}
+html.locked body>*:not(#lockov){visibility:hidden!important}
 .dctl{margin:12px 0 0;gap:10px;flex-wrap:wrap}.dfl{display:inline-flex;align-items:center;gap:8px;font-size:13px;font-weight:700;color:var(--mut)}.dfl input{background:var(--card);color:var(--txt);border:1px solid var(--line2);border-radius:10px;padding:7px 10px;font:inherit;font-weight:600;color-scheme:dark}
 .ybars{display:flex;align-items:flex-end;gap:3px;height:66px;margin-top:12px;overflow-x:auto}.yb{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;min-width:18px;flex:1}.yb span{width:70%;border-radius:3px 3px 0 0}.yb span.p{background:var(--up)}.yb span.n{background:var(--dn);opacity:.85}.yb small{font-size:9px;color:var(--mut);margin-top:2px}
 .dfields{margin-top:10px}.dfields .kv.wide{grid-column:1/-1}.dfields .kv small.mut{display:block;font-size:11px;margin-top:2px}
@@ -6488,34 +6561,106 @@ function tvHtml(){ const V = D.tv || {}, I = V.idx || {}, S = V.stk || {}, X = V
       <div class="tw"><table class="tbl" style="font-size:12.5px"><tr><th>Variante</th><th class="v">1. Hälfte</th><th class="v">2. Hälfte</th><th class="v">besser als Halten</th><th class="v">Rückgang</th><th class="v">ohne Top 10 %</th></tr>
       ${['e', 'p', 'b', 't'].filter(k => S[k]).map(k => { const a = S[k], x = X[k] || {}; return `<tr><td>${esc(N[k] || k)}</td><td class="v ${a.h1 > 0 ? 'up' : 'dn'}">${f(a.h1)}</td><td class="v ${a.h2 > 0 ? 'up' : 'dn'}">${f(a.h2)}</td><td class="v">${a.win ?? '–'} %</td><td class="v">${f(a.dd)}</td><td class="v">${f(x.h2)}</td></tr>`; }).join('')}</table></div>
       <p class="note">„Rückgang“ = Unterschied beim größten Rückgang (minus = kleiner als beim Halten). „ohne Top 10 %“ = 2. Hälfte ohne die 10 % Aktien mit der besten Rendite (Überlebenden-Test). Die Liste enthält nur heutige Firmen.</p></div>` : ''}`; }
+// ====== v84: Strategieseite – drei Ranglisten mit je eigenem Chart, Messlatten in der Tabelle, feste Farben, Startkapital + Sparplan, 30-Jahre-Ausblick, „wo investiert“-Band
+const MESS = ['allw', 'holdsp', 'holdnq'], MCOL = {allw: '#eab308', holdsp: '#fb7185', holdnq: '#38bdf8'};
+const KPAL = ['#0f9d8a', '#6366f1', '#f59e0b', '#ec4899', '#0ea5e9', '#84cc16', '#a855f7', '#f97316', '#14b8a6', '#ef4444', '#22c55e', '#8b5cf6', '#06b6d4', '#d946ef', '#facc15', '#10b981', '#f43f5e', '#3b82f6', '#a3e635', '#fb923c', '#c084fc', '#2dd4bf', '#e11d48', '#65a30d'];
+const KCOL = k => MCOL[k] || (k.startsWith('tt:') || k.startsWith('it:') ? KPAL[[...k].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7) % KPAL.length] : KPAL[Math.max(0, Object.keys(D.pstrats || {}).filter(x => !MESS.includes(x)).indexOf(k)) % KPAL.length]);
+const ACOL = {'SXRV.DE': '#60a5fa', ALLW: '#34d399', 'SXR8.DE': '#a78bfa', NQ2X: '#1d4ed8', SP2X: '#7c3aed', 'EXS1.DE': '#f59e0b', 'EXSA.DE': '#f472b6', 'IS3N.DE': '#fb923c', '4GLD.DE': '#eab308', cash: '#94a3b8', Aktien: '#14b8a6', mix: '#e879f9'};
+const ANM = {'SXRV.DE': 'Nasdaq 100', ALLW: 'Welt', 'SXR8.DE': 'S&P 500', NQ2X: 'Nasdaq 2×', SP2X: 'S&P 2×', 'EXS1.DE': 'DAX', 'EXSA.DE': 'Europa', 'IS3N.DE': 'Schwellenländer', '4GLD.DE': 'Gold', cash: 'Geldmarkt', Aktien: 'Einzelaktien', mix: 'gemischt'};
+const CAP = () => Math.max(0, +(store('cap') || 10000) || 0), SPR = () => Math.max(0, +(store('spar') || 0) || 0);
+// Kurve (Start 10.000) → mit Startkapital und monatlichem Sparplan; Rate kauft am ersten Kurspunkt jedes neuen Monats Anteile der Strategie (Steuer dabei nur näherungsweise)
+function scaleC(c){ if (!c || c.length < 2) return {d: c || [], paid: CAP(), end: 0}; const C = CAP(), S = SPR(); let u = C / c[0][1], paid = C, lastM = new Date(c[0][0] * 864e5).getUTCMonth(); const d = [];
+  for (const [t, v] of c) { const m = new Date(t * 864e5).getUTCMonth(); if (S > 0 && m !== lastM) { u += S / v; paid += S; lastM = m; } d.push([t, u * v]); }
+  return {d, paid, end: d[d.length - 1][1]}; }
+const SHOWN = {}; function shownOf(id, def){ if (!SHOWN[id]) { try { const v = store('sh_' + id); SHOWN[id] = v ? new Set(JSON.parse(v)) : new Set(def); } catch (e) { SHOWN[id] = new Set(def); } } return SHOWN[id]; }
+document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('[data-sw2]'); if (!b) return; e.stopPropagation(); e.preventDefault(); const [id, k] = b.dataset.sw2.split('|'), S = SHOWN[id]; if (!S) return;
+  S.has(k) ? S.delete(k) : S.add(k); store('sh_' + id, JSON.stringify([...S])); const y = window.scrollY; render(); window.scrollTo(0, y); }, true);
+const swBtn = (id, k) => { const on = SHOWN[id] && SHOWN[id].has(k); return `<button class="lsw${on ? ' on' : ''}" data-sw2="${id}|${k}" style="--c:${KCOL(k)}" title="Linie im Chart ein/aus"></button>`; };
+function rowsX(src){ const cv = k => src === 'av' ? curveAV(k) : curveA(k), B = scaleC(cv('allw')); if (!B.d.length) return {M: [], R: []}; const bret = (B.end / B.paid - 1) * 100;
+  const mk = (k, i, mess) => { const c = cv(k); if (c.length < 2) return null; const X = scaleC(c), o = src === 'av' ? ((STR._avd || {})[k] || {}) : (sumOf(k, 'max') || {}), r5 = o.roll5 || [0, 0, null, null], ret = (X.end / X.paid - 1) * 100;
+    return {k, i, mess, nm: (PS[k] || k).replace(' (Messlatte)', ''), ret, end: X.end, paid: X.paid, bret, diff: ret - bret, mdd: mddOf(X.d.map(([t, v], j) => [t, c[j][1]])), ro5: r5, p5: mess ? null : r5[1] ? r5[0] / r5[1] * 100 : null, a5: mess ? null : r5[2], tpy: src === 'av' ? (o.trades && c.length ? o.trades / ((c[c.length - 1][0] - c[0][0]) / 365.25 || 1) : null) : tpy(k), s: c[0][0],
+      note: mess ? null : Math.round(((src === 'av' ? D.avdscore : D.ltscore) || {})[k] ?? 50)}; };
+  const M = MESS.map(k => mk(k, null, true)).filter(Boolean), ord = src === 'av' ? (D.avdrank || []) : (D.ltrank || PORDER).filter(k => !new Set(D.arch || []).has(k) && !MESS.includes(k));
+  return {M, R: ord.map((k, i) => mk(k, i, false)).filter(Boolean)}; }
+const eur0 = v => v == null || !isFinite(v) ? '–' : Math.round(v).toLocaleString('de-DE') + ' €';
+function colsX(id){ return [{k: 'sw', l: '', s: false, f: r => swBtn(id, r.k)}, {k: 'i', l: 'Platz', v: 1, f: r => r.mess ? '<span class="tag l">Messlatte</span>' : r.i + 1}, {k: 'nm', l: 'Strategie', f: r => `<b>${esc(r.nm)}</b>${r.tag || ''}`},
+  {k: 'end', l: 'Endwert', v: 1, f: r => eur0(r.end)}, {k: 'ret', l: 'Rendite', v: 1, f: r => pp(r.ret), c: r => cls(r.ret)}, {k: 'diff', l: 'Vorsprung', v: 1, f: r => r.k === 'allw' ? '–' : ppk(r.diff), c: r => r.k === 'allw' ? '' : cls(r.diff)},
+  {k: 'mdd', l: 'Rückgang', v: 1, f: r => pp(r.mdd), c: () => 'dn'}, {k: 'p5', l: '5-J. vorn', v: 1, f: r => r.p5 == null ? '–' : Math.round(r.p5) + ' %'}, {k: 'a5', l: 'Ø Vorsprung/J.', v: 1, f: r => r.a5 == null ? '–' : ppk(r.a5)},
+  {k: 'tpy', l: 'Trades/J.', v: 1, f: r => f1n(r.tpy)}, {k: 'note', l: 'Note', v: 1, f: r => r.note == null ? '–' : r.note}]; }
+// Tabelle: Messlatten immer oben (nicht mitsortiert), dicke Linie darunter
+function sTab2(id, cols, M, R, extra){ const S = SORT[id] || {}, k = S.k, d = S.d || -1;
+  const RR = k ? R.slice().sort((a, b) => { const x = a[k], y = b[k]; if (x == null && y == null) return 0; if (x == null) return 1; if (y == null) return -1; return (typeof x === 'string' ? x.localeCompare(y) : x - y) * d; }) : R;
+  const tr = (r, last) => `<tr${r.k && !r.k.includes(':') ? ` data-st="${r.k}" style="cursor:pointer"` : ''}${last ? ' class="mlast"' : ''}>${cols.map(c => `<td class="${c.v ? 'v ' : ''}${c.c ? c.c(r) : ''}">${c.f ? c.f(r) : esc(String(r[c.k] ?? '–'))}</td>`).join('')}</tr>`;
+  return `<div class="tw"><table class="stab"><thead><tr>${cols.map(c => c.s === false ? `<th>${c.l}</th>` : `<th data-stk="${id}:${c.k}" class="${c.v ? 'v' : ''}${k === c.k ? ' on' : ''}" style="cursor:pointer">${c.l}${k === c.k ? (d > 0 ? ' ▲' : ' ▼') : ''}</th>`).join('')}</tr></thead>
+    <tbody>${M.map((r, i) => tr(r, i === M.length - 1)).join('')}${RR.map(r => tr(r, false)).join('')}</tbody></table></div>${extra || ''}`; }
+// Handy: Zeilen statt Tabelle
+function mRow(id, r){ const r5 = r.ro5 || [];
+  return `<div class="sr${r.mlast ? ' mlast' : ''}"${r.k && !r.k.includes(':') ? ` data-st="${r.k}"` : ''}>${swBtn(id, r.k)}<span class="pos" style="color:${KCOL(r.k)}">${r.mess ? '◆' : r.i + 1}</span><span class="nm"><b>${esc(r.nm)}</b>${r.tag || ''}<small>${r.mess ? 'Messlatte · ' : ''}${r.end != null ? eur0(r.end) + ' · ' : ''}Rückgang ${pp(r.mdd)}${r.k !== 'allw' && r.diff != null ? ` · <span class="${cls(r.diff)}">Vorsprung ${ppk(r.diff)}</span>` : ''}${r5[1] && !r.mess ? ` · 5-J. vorn ${Math.round(r5[0] / r5[1] * 100)} %` : ''}${r.txt ? ' · ' + esc(r.txt) : ''}</small></span><span class="rt"><b class="${cls(r.ret)}">${pp(r.ret)}</b>${r.note != null ? `<small class="mut">Note ${r.note}</small>` : ''}</span></div>`; }
+function tblX(id, M, R, open, more, extra){ const rest = R.slice(5), vis = open ? R : R.slice(0, 5), btn = rest.length ? `<button class="more" data-more="${more}">${open ? '▴ nur Top 5' : `▾ weitere Strategien (${rest.length})`}</button>` : '';
+  if (M.length) M[M.length - 1].mlast = 1;
+  return isPC() ? sTab2(id, colsX(id), M, vis, btn) : M.map(r => mRow(id, r)).join('') + vis.map(r => mRow(id, r)).join('') + btn + (extra || ''); }
+// Trading: Kurven der Turtle-Tests (Halten derselben Werte als Messlatte)
+function tradeX(){ const T = D.tt5 || {}, R0 = tradeRows(), M = [], R = []; const ck = {'Turtle mit Hebel (Ausbruch, wie im Video)': 'tt:L', 'Turtle ohne Hebel': 'tt:N', 'Turtle ohne Hebel, ohne Bitcoin': 'tt:Nx'};
+  if (T.H && T.H.all) M.push({k: 'tt:H', mess: true, nm: 'Halten, 5 Werte gleich gewichtet', ret: T.H.all.cagr, dd: T.H.all.dd, mdd: -T.H.all.dd, src: (T.assets || []).join(', '), py: 0, ok: null, txt: 'Halten derselben Werte'});
+  if (T.Hx && T.Hx.all) M.push({k: 'tt:Hx', mess: true, nm: 'Halten ohne Bitcoin', ret: T.Hx.all.cagr, dd: T.Hx.all.dd, mdd: -T.Hx.all.dd, src: 'ohne Bitcoin', py: 0, ok: null, txt: 'Halten derselben Werte'});
+  R0.forEach((r, i) => R.push({...r, i, k: ck[r.nm] || 'it:' + i, mdd: r.dd == null ? null : -r.dd})); return {M, R}; }
+const TRC = k => { const T = D.tt5 || {}, m = {'tt:L': T.L, 'tt:N': T.N, 'tt:Nx': T.Nx, 'tt:H': T.H && T.H.all, 'tt:Hx': T.Hx && T.Hx.all}[k]; return m && m.c ? m.c : null; };
 function stratListHtml(){ if (!STR) { strLoad().then(() => { if (tab === 'strat') render(); }); return '<div class="card note">lädt …</div>'; }
-  const R = rowsA(), A = rowsA(true), B = curveA('allw'), bret = B.length ? (B[B.length - 1][1] / 10000 - 1) * 100 : null; if (!R.length) return '<div class="card">Noch keine Daten.</div>';
-  const top = R.slice(0, 5), rest = R.slice(5), best = R[0];
-  const card = (r, i, tag) => `<div class="card" data-st="${r.k}" style="cursor:pointer"><div class="ctl"><b>${i != null ? `<span class="mut">${i + 1}.</span> ` : ''}${esc(PS[r.k])}</b>${tag || ''}</div>
-      <div class="ctl" style="margin-top:8px;align-items:baseline"><span class="big ${cls(r.ret)}" style="font-size:26px">${pp(r.ret)}</span><span style="text-align:right;font-size:13px">All-World ${pp(r.bret)}<br><b class="${cls(r.diff)}">Vorsprung ${ppk(r.diff)}</b></span></div><p class="note" style="margin:6px 0 0">${esc(D.prules[r.k][0])}</p></div>`;
-  return `${dateCtl()}
+  const LT = rowsX('lt'); if (!LT.R.length) return '<div class="card">Noch keine Daten.</div>'; const best = LT.R[0], AVX = rowsX('av'), TRX = tradeX();
+  shownOf('lt', [...LT.R.slice(0, 3).map(r => r.k), 'allw', 'holdnq']); shownOf('av', [...AVX.R.slice(0, 3).map(r => r.k), 'allw', 'holdnq']); shownOf('tr', ['tt:L', 'tt:N', 'tt:H']);
+  const inp = 'background:var(--card2,#1f2430);color:var(--fg,#e5e7eb);border:1px solid var(--line);border-radius:10px;padding:6px 10px;color-scheme:dark;width:110px';
+  const chartCard = id => `<div class="card"><div class="chart" id="ch_${id}" style="height:300px;position:relative"></div><div class="tstrip" id="cs_${id}">${HINT()}</div><div class="legend" id="lg_${id}"></div></div>`;
+  const trCols = [{k: 'sw', l: '', s: false, f: r => TRC(r.k) ? swBtn('tr', r.k) : ''}, {k: 'i', l: 'Platz', v: 1, f: r => r.mess ? '<span class="tag l">Messlatte</span>' : r.i + 1}, {k: 'nm', l: 'Regel', f: r => `<b>${esc(r.nm)}</b>`}, {k: 'src', l: 'Werte / Daten', f: r => `<small style="white-space:normal;display:block;max-width:300px">${esc(r.src || '')}${r.txt ? ' · ' + esc(r.txt) : ''}</small>`},
+    {k: 'ret', l: 'Rendite/J.', v: 1, f: r => r.ret == null ? '–' : pp(r.ret), c: r => cls(r.ret)}, {k: 'dd', l: 'Rückgang', v: 1, f: r => r.dd == null ? '–' : '−' + f1n(r.dd) + ' %', c: () => 'dn'}, {k: 'py', l: 'Trades/J.', v: 1, f: r => f1n(r.py)}, {k: 'ok', l: 'Ergebnis', f: r => r.mess ? '' : `<span class="tag${r.ok ? '' : ' l'}">${r.ok ? 'bestanden' : 'durchgefallen'}</span>`}];
+  if (TRX.M.length) TRX.M[TRX.M.length - 1].mlast = 1;
+  return `<div class="ctl dctl" style="flex-wrap:wrap;gap:10px">${dateCtl().replace(/^<div class="ctl dctl">|<\/div>$/g, '')}<label class="dfl">Startkapital <input type="number" min="0" step="1000" id="scap" value="${CAP()}" style="${inp}"> €</label><label class="dfl">Sparplan je Monat <input type="number" min="0" step="25" id="sspar" value="${SPR()}" style="${inp}"> €</label></div>
     <div class="card"><div class="ctl"><small class="mut">Beste Strategie · nach Steuern</small>${realSeg()}</div>
-      <div style="margin-top:8px"><b style="font-size:17px">Beste Strategie: ${esc(PS[best.k])}</b></div>
-      <div class="ctl" style="align-items:baseline;margin-top:4px"><span class="big ${cls(best.ret)}">${pp(best.ret)}</span><span class="mut" style="font-size:13px">seit ${dstr(best.s)}</span></div>
-      <div class="sub">${pp(best.ret)} seit ${dstr(best.s)}, All-World im selben Zeitraum ${pp(best.bret)} · <b class="${cls(best.diff)}">Vorsprung ${ppk(best.diff)}</b></div>
-      <div class="chart" id="hc" style="height:240px"></div><div class="tstrip" id="hcs">${HINT()}</div>
-      <div class="legend lg"><button data-hid="allw" class="${hidden.has('allw') ? 'off' : ''}"><i style="background:${GREY}"></i>All-World</button><button data-hid="infl" class="${hidden.has('infl') ? 'off' : ''}"><i style="background:var(--dn)"></i>Inflation</button></div></div>
-    <h2>Langfristig investieren · Top 5</h2>
-    ${bret != null ? `<div class="card"><div class="ctl"><b>All-World halten <span class="tag l">Messlatte</span></b><span class="big" style="font-size:22px">${pp(bret)}</span></div></div>` : ''}
-    <div class="card" style="padding:6px 14px">${isPC() ? sTab('lt', ltCols(true), ltRowsX(moreOpen ? R : top), rest.length ? `<button class="more" data-more="1">${moreOpen ? '▴ nur Top 5' : `▾ weitere Strategien (${rest.length})`}</button>` : '')
-      : top.map((r, i) => stRow(r, i, SCOL[i])).join('') + (rest.length ? `<button class="more" data-more="1">${moreOpen ? '▴ weniger' : `▾ weitere Strategien (${rest.length})`}</button>${moreOpen ? rest.map((r, i) => stRow(r, i + 5, SCOL[(i + 5) % SCOL.length])).join('') : ''}` : '')}
-      <p class="note">Reihenfolge fest nach Langfrist-Wertung: wie oft die Strategie in jedem 5-Jahres-Abschnitt vor dem All-World-ETF lag, Vorsprung pro Jahr, Ergebnis über 10 Jahre und größter Rückgang. Das Datum oben ändert nur die Zahlen. Alles nach Steuern. Der Schalter vorn blendet die Linie im Chart ein oder aus, Antippen der Zeile = Regeln, Trades und Bilanz.</p></div>
-    ${(() => { const V = rowsAV(); if (!V.length) return ''; const t5 = V.slice(0, 5), rs = V.slice(5);
-      return `<h2>Altersvorsorgedepot · Top 5</h2><div class="card" style="padding:6px 14px">${isPC() ? sTab('av', ltCols(false).filter(c => c.k !== 'tpy'), ltRowsX(moreAV ? V : t5, r => (localStorage.getItem('ak_avd_strat') || '') === r.k ? ' <span class="tag">gewählt</span>' : ''), rs.length ? `<button class="more" data-more="2">${moreAV ? '▴ nur Top 5' : `▾ weitere Strategien (${rs.length})`}</button>` : '')
-      : t5.map(avRow).join('') + (rs.length ? `<button class="more" data-more="2">${moreAV ? '▴ weniger' : `▾ weitere Strategien (${rs.length})`}</button>${moreAV ? rs.map((r, i) => avRow(r, i + 5)).join('') : ''}` : '')}
-      <p class="note">Gleiche Wertung wie oben, aber so gerechnet, wie es im Altersvorsorgedepot läuft: <b>ohne Abgeltungsteuer</b> (Umschichten ist dort steuerfrei) und nur ETF-Strategien <b>ohne Hebel</b>. Die Zulage ist nicht eingerechnet – sie ist bei jeder Strategie gleich. Welche Regel dein Altersvorsorgedepot fährt, stellst du im Depot unter „Altersvorsorge“ ein.</p></div>`; })()}
-    ${(() => { const T = tradeRows(); if (!T.length) return ''; const t5 = T.slice(0, 5), rs = T.slice(5);
-      const nn = v => v == null ? '–' : (v >= 0 ? '+' : '−') + Math.abs(v).toLocaleString('de-DE', {maximumFractionDigits: 1}) + ' %';
-      return `<h2>Trading · kurzfristig</h2><div class="card" style="padding:6px 14px">${isPC() ? sTab('tr', [{k: 'i', l: 'Platz', v: 1, f: r => r.i + 1}, {k: 'nm', l: 'Regel', f: r => `<b>${esc(r.nm)}</b>`}, {k: 'src', l: 'Werte / Daten', f: r => `<small style="white-space:normal;display:block;max-width:300px">${esc(r.src)}${r.txt ? ' · ' + esc(r.txt) : ''}</small>`}, {k: 'ret', l: 'Rendite/J.', v: 1, f: r => nn(r.ret), c: r => cls(r.ret)}, {k: 'hold', l: 'Halten/J.', v: 1, f: r => nn(r.hold)}, {k: 'dd', l: 'Rückgang', v: 1, f: r => r.dd == null ? '–' : '−' + f1n(r.dd) + ' %', c: () => 'dn'}, {k: 'py', l: 'Trades/J.', v: 1, f: r => f1n(r.py)}, {k: 'ok', l: 'Ergebnis', f: r => `<span class="tag${r.ok ? '' : ' l'}">${r.ok ? 'bestanden' : 'durchgefallen'}</span>`}], (moreTR ? T : t5).map((r, i) => ({...r, i, ok: r.ok ? 1 : 0})), rs.length ? `<button class="more" data-more="3">${moreTR ? '▴ nur Top 5' : `▾ weitere Tests (${rs.length})`}</button>` : '')
-        : t5.map(trRow).join('') + (rs.length ? `<button class="more" data-more="3">${moreTR ? '▴ weniger' : `▾ weitere Tests (${rs.length})`}</button>${moreTR ? rs.map((r, i) => trRow(r, i + 5)).join('') : ''}` : '')}
-      <p class="note">Kurzfristige Regeln aus Trading-Videos und Büchern, gegen einfaches Halten derselben Werte. „Bestanden“ nur, wenn die Regel in beiden Hälften des Zeitraums vorn lag. Gerechnet ohne Steuern (Turtle mit Hebel zudem ohne Finanzierungskosten) – in echt also eher schlechter. ${T.some(r => r.ok) ? '' : 'Bisher hat keine Regel bestanden.'}</p></div>`; })()}
-    <details class="card"><summary>Rangliste: alle Strategien im Detail (${R.length})</summary>${R.map((r, i) => card(r, i, i === 0 ? '<span class="tag">Langfristig vorn</span>' : '')).join('')}</details>
-    ${A.length ? `<details class="card"><summary>Archiv: Einzelaktien-Strategien (geschönt, ${A.length})</summary><p class="note">Diese Strategien wählen aus den heute größten Firmen. Firmen, die früher groß waren und abgestürzt sind, fehlen – dadurch sehen sie besser aus, als sie damals gewesen wären. Ein ehrlicher Test mit den damaligen Index-Mitgliedern folgt.</p>${A.map(r => card(r, null, '<span class="tag l">geschönt</span>')).join('')}</details>` : ''}` + ltHtml(); }
+      <div style="margin-top:8px"><b style="font-size:17px">${esc(PS[best.k])}</b></div>
+      <div class="ctl" style="align-items:baseline;margin-top:4px"><span class="big ${cls(best.ret)}">${eur0(best.end)}</span><span class="mut" style="font-size:13px">${pp(best.ret)} seit ${dstr(best.s)}</span></div>
+      <div class="sub">eingezahlt ${eur0(best.paid)} · All-World im selben Zeitraum ${pp(best.bret)} · <b class="${cls(best.diff)}">Vorsprung ${ppk(best.diff)}</b></div></div>
+    <h2>Langfristig investieren · Top 5</h2>${chartCard('lt')}
+    <div class="card" style="padding:6px 14px">${tblX('lt', LT.M, LT.R, moreOpen, 1)}
+      <p class="note">Reihenfolge fest nach Langfrist-Wertung (5-Jahres-Abschnitte vor dem All-World, Vorsprung pro Jahr, 10 Jahre, Rückgang). Oben die Messlatten. Alles nach Steuern. Schalter vorn = Linie im Chart (mehrere möglich), Antippen der Zeile = Regeln, Trades und Bilanz. Rechts der heutigen Linie: Ausblick 30 Jahre aus der langen Geschichte seit 1929 (keine Vorhersage).${SPR() ? ' Mit Sparplan: Rendite = Endwert ÷ eingezahlt; Steuer beim Sparplan nur näherungsweise.' : ''}</p></div>
+    ${AVX.R.length ? `<h2>Altersvorsorgedepot · Top 5</h2>${chartCard('av')}<div class="card" style="padding:6px 14px">${tblX('av', AVX.M, AVX.R.map(r => ({...r, tag: (localStorage.getItem('ak_avd_strat') || '') === r.k ? ' <span class="tag">gewählt</span>' : ''})), moreAV, 2)}
+      <p class="note">So gerechnet, wie es im Altersvorsorgedepot läuft: <b>ohne Abgeltungsteuer</b> und nur ETF-Strategien <b>ohne Hebel</b>. Zulage nicht eingerechnet (bei jeder Strategie gleich). Welche Regel dein Altersvorsorgedepot fährt, stellst du im Depot unter „Altersvorsorge“ ein.</p></div>` : ''}
+    ${TRX.R.length ? `<h2>Trading · kurzfristig</h2>${chartCard('tr')}<div class="card" style="padding:6px 14px">${isPC() ? sTab2('tr', trCols, TRX.M, moreTR ? TRX.R : TRX.R.slice(0, 5), TRX.R.length > 5 ? `<button class="more" data-more="3">${moreTR ? '▴ nur Top 5' : `▾ weitere Tests (${TRX.R.length - 5})`}</button>` : '')
+        : TRX.M.map(r => mRow('tr', {...r, end: null})).join('') + (moreTR ? TRX.R : TRX.R.slice(0, 5)).map(r => mRow('tr', {...r, end: null, txt: (r.ok ? 'bestanden' : 'durchgefallen') + (r.txt ? ' · ' + r.txt : '')})).join('') + (TRX.R.length > 5 ? `<button class="more" data-more="3">${moreTR ? '▴ weniger' : `▾ weitere Tests (${TRX.R.length - 5})`}</button>` : '')}
+      <p class="note">Kurzfristige Regeln aus Trading-Videos und Büchern, gegen Halten derselben Werte (Rendite pro Jahr). „Bestanden“ nur, wenn die Regel in beiden Hälften vorn lag. Ohne Steuern (Turtle mit Hebel zudem ohne Finanzierungskosten). Kurven gibt es für die Turtle-Tests; die Intraday-Tests liefern nur Endwerte.</p></div>` : ''}
+    ${ltHtml()}
+    <details class="card"><summary>Rangliste: alle Strategien im Detail (${LT.R.length})</summary>${LT.R.map((r, i) => `<div class="card" data-st="${r.k}" style="cursor:pointer"><div class="ctl"><b><span class="mut">${i + 1}.</span> ${esc(PS[r.k])}</b>${i === 0 ? '<span class="tag">Langfristig vorn</span>' : ''}</div><div class="ctl" style="margin-top:8px;align-items:baseline"><span class="big ${cls(r.ret)}" style="font-size:26px">${pp(r.ret)}</span><span style="text-align:right;font-size:13px">All-World ${pp(r.bret)}<br><b class="${cls(r.diff)}">Vorsprung ${ppk(r.diff)}</b></span></div><p class="note" style="margin:6px 0 0">${esc(D.prules[r.k][0])}</p></div>`).join('')}</details>
+    ${(() => { const A = rowsA(true); return A.length ? `<details class="card"><summary>Archiv: Einzelaktien-Strategien (geschönt, ${A.length})</summary><p class="note">Diese Strategien wählen aus den heute größten Firmen. Firmen, die früher groß waren und abgestürzt sind, fehlen – dadurch sehen sie besser aus, als sie damals gewesen wären.</p>${A.map(r => `<div class="card" data-st="${r.k}" style="cursor:pointer"><div class="ctl"><b>${esc(PS[r.k])}</b><span class="tag l">geschönt</span></div><div class="ctl" style="margin-top:8px;align-items:baseline"><span class="big ${cls(r.ret)}" style="font-size:26px">${pp(r.ret)}</span><span style="text-align:right;font-size:13px">All-World ${pp(r.bret)}<br><b class="${cls(r.diff)}">Vorsprung ${ppk(r.diff)}</b></span></div><p class="note" style="margin:6px 0 0">${esc(D.prules[r.k][0])}</p></div>`).join('')}</details>` : ''; })()}`; }
+document.addEventListener('change', e => { const t = e.target; if (!t || (t.id !== 'scap' && t.id !== 'sspar')) return; store(t.id === 'scap' ? 'cap' : 'spar', String(Math.max(0, +t.value || 0))); render(); });
+// Ausblick: 30 Jahre aus allen historischen 30-Jahres-Zeiträumen (Monatswerte ab 1929), mit Startkapital + Sparplan; Steuer grob (Abgeltung auf den Gewinn, 30 % Teilfreistellung) außer im Altersvorsorgedepot
+const LMAP = {allw: 'allw', holdsp: 'allw', holdnq: 'holdnq', zwei: 'zwei', zweik: 'zweik', spk: 'spk', drei: 'drei', crashsp: 'crashsp', nq2: 'nq2', mixk: 'mixk'};
+function outlook(k, lastV, lastT, tax){ const L = D.lstr && D.lstr.s && D.lstr.s[LMAP[k]]; if (!L || !L.c || L.c.length < 400 || !(lastV > 0)) return null; const E = L.c.map(x => x[2]), H = 360, S = SPR(), N = E.length;
+  const inv = [0]; for (let i = 0; i < N; i++) inv.push(inv[i] + 1 / E[i]); const Y = [];
+  for (let y = 1; y <= 360; y++) { const h = y, v = []; for (let t = 0; t + H < N; t++) { const g = E[t + h] / E[t]; let x = lastV * g + (S ? S * E[t + h] * (inv[t + h] - inv[t]) : 0); if (tax) { const pd = lastV + S * h; x -= Math.max(0, x - pd) * 0.7 * 0.26375; } v.push(x); }
+    v.sort((a, b) => a - b); Y.push([lastT + Math.round(y * 30.44), v[Math.floor(v.length * 0.1)], v[Math.floor(v.length * 0.5)], v[Math.floor(v.length * 0.9)]]); }
+  return Y; }
+// Chart mit Schaltern, Ausblick, Heute-Linie und Band „wo lag das Geld“
+function drawStratChart(id, items){ const el = $('ch_' + id); if (!el) return; const S = SHOWN[id] || new Set(); const on = items.filter(x => S.has(x.k) && x.d && x.d.length > 1); if (!on.length) { el.innerHTML = '<p class="note" style="padding:20px">Schalte in der Tabelle eine Linie ein.</p>'; $('lg_' + id).innerHTML = ''; return; }
+  const ser = on.map((x, i) => ({col: KCOL(x.k), nm: x.nm, d: x.d, w: x.mess ? 1.6 : 2, area: false}));
+  let lastT = 0; on.forEach(x => lastT = Math.max(lastT, x.d[x.d.length - 1][0])); const fut = [];
+  on.forEach(x => { if (x.noOut) return; const Y = outlook(x.k, x.d[x.d.length - 1][1], x.d[x.d.length - 1][0], x.tax); if (!Y) return; const t0 = x.d[x.d.length - 1];
+    ser.push({col: KCOL(x.k), nm: x.nm + ' · Ausblick Mitte', d: [t0, ...Y.map(y => [y[0], y[2]])], w: 1.6, dash: 1, area: false, noM: true});
+    if (on.filter(z => !z.noOut).length <= 2) { ser.push({col: KCOL(x.k), nm: x.nm + ' · schlechteste 10 %', d: [t0, ...Y.map(y => [y[0], y[1]])], w: 1, dash: 1, area: false, noM: true}); ser.push({col: KCOL(x.k), nm: x.nm + ' · beste 10 %', d: [t0, ...Y.map(y => [y[0], y[3]])], w: 1, dash: 1, area: false, noM: true}); }
+    fut.push(x.nm); });
+  const bands = on.filter(x => x.hb && x.hb.length);
+  const ch = lineChart(el, ser, {strip: $('cs_' + id)}); if (!ch) return; try { ch.priceScale('right').applyOptions({mode: 1, scaleMargins: {top: 0.06, bottom: bands.length ? Math.min(0.4, (bands.length * 8 + 10) / Math.max(200, el.clientHeight || 300)) : 0.06}}); } catch (e) {}
+  const used = new Set(); bands.forEach(x => x.hb.forEach(h => used.add(h[1])));
+  $('lg_' + id).innerHTML = on.map(x => `<span><i style="background:${KCOL(x.k)}"></i>${esc(x.nm)}</span>`).join('') + (fut.length ? `<span><i style="background:transparent;border-top:2px dashed var(--mut);height:0"></i>Ausblick 30 Jahre (Mitte${on.filter(z => !z.noOut).length <= 2 ? ', schlechteste/beste 10 %' : ''}) – aus der Geschichte seit 1929, keine Vorhersage</span>` : '') + (used.size ? `<br><small class="mut">Band unten = wo lag das Geld: </small>${[...used].map(a => `<span><i style="background:${ACOL[a] || '#888'}"></i>${esc(ANM[a] || a)}</span>`).join('')}` : '');
+  // Überlagerung: Heute-Linie, abgetönte Zukunft, Bänder
+  const ov = document.createElement('canvas'); ov.style.cssText = 'position:absolute;left:0;top:0;pointer-events:none;z-index:3'; el.appendChild(ov);
+  const paint = () => { try { const W = el.clientWidth, Hh = el.clientHeight, dpr = window.devicePixelRatio || 1; ov.width = W * dpr; ov.height = Hh * dpr; ov.style.width = W + 'px'; ov.style.height = Hh + 'px'; const g = ov.getContext('2d'); g.scale(dpr, dpr); g.clearRect(0, 0, W, Hh);
+      const ts = ch.timeScale(), X = t => ts.timeToCoordinate(t * 86400), axH = 28, pw = W - (ch.priceScale('right').width ? ch.priceScale('right').width() : 60);
+      if (fut.length) { const x0 = X(lastT); if (x0 != null && isFinite(x0)) { g.fillStyle = 'rgba(148,163,184,.08)'; g.fillRect(x0, 0, Math.max(0, pw - x0), Hh - axH); g.strokeStyle = 'rgba(148,163,184,.9)'; g.setLineDash([4, 3]); g.beginPath(); g.moveTo(x0 + .5, 0); g.lineTo(x0 + .5, Hh - axH); g.stroke(); g.setLineDash([]); g.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--mut') || '#999'; g.font = '11px Inter, sans-serif'; g.fillText('heute · ab hier Ausblick', Math.min(x0 + 4, pw - 130), 12); } }
+      bands.forEach((x, bi) => { const y = Hh - axH - (bands.length - bi) * 8; g.fillStyle = KCOL(x.k); g.beginPath(); g.arc(4, y + 3, 3, 0, 7); g.fill();
+        x.hb.forEach((h, j) => { const a = X(h[0]), nx = j + 1 < x.hb.length ? X(x.hb[j + 1][0]) : X(x.d[x.d.length - 1][0]); if (a == null || nx == null) return; const l = Math.max(10, a), r = Math.min(pw, nx); if (r > l) { g.fillStyle = ACOL[h[1]] || '#888'; g.fillRect(l, y, r - l, 6); } }); }); } catch (e) {} };
+  setTimeout(paint, 30); try { ch.timeScale().subscribeVisibleLogicalRangeChange(() => requestAnimationFrame(paint)); } catch (e) {} }
+function stratCharts(){ try { const it = (id, src) => { const X = rowsX(src); return [...X.M, ...X.R].map(r => { const c = src === 'av' ? curveAV(r.k) : curveA(r.k); const o = src === 'av' ? ((STR._avd || {})[r.k] || {}) : ((STR[r.k] || {}).max || {});
+      const d0 = c.length ? c[0][0] : 0; return {k: r.k, nm: r.nm, mess: r.mess, d: scaleC(c).d, tax: src !== 'av', hb: (o.hb || []).filter((h, j, A) => j + 1 >= A.length || A[j + 1][0] > d0).map(h => [Math.max(h[0], d0), h[1]])}; }); };
+    drawStratChart('lt', it('lt', 'lt')); if ($('ch_av')) drawStratChart('av', it('av', 'av'));
+    if ($('ch_tr')) { const T = tradeX(); drawStratChart('tr', [...T.M, ...T.R].filter(r => TRC(r.k)).map(r => { const c = TRC(r.k), d0 = aDay(); let L = c.filter(([d]) => d >= d0); if (L.length < 2) L = c; const b = L[0][1]; return {k: r.k, nm: r.nm, mess: r.mess, noOut: true, d: L.map(([d, v]) => [d, CAP() * v / b])}; })); } } catch (e) { console.log('stratCharts', e); } }
 // ---------- Charts
 const HINT = () => window.STRIPTXT();
 function clearCharts(){ charts.forEach(c => { try { c.remove(); } catch (e) {} }); charts = []; }
@@ -6575,7 +6720,7 @@ function render(){ clearCharts(); document.querySelectorAll('#nav button').forEa
   if (!$('ov').classList.contains('open')) document.body.style.overflow = ''; if (window.deskGroup) deskGroup(M);
   if (tab === 'mkt' && tileSel === 'etfcmp') try { etfCmpChart(); } catch (e) { console.log('etf', e); }
   if (window.MORE_MENU) { if (['home', 'mkt', 'strat', 'fav', 'dep', 'paper'].includes(tab)) { window.MORE_REBUILD = null; if (window.MORE_LEAVE) MORE_LEAVE('aktien'); } else { window.MORE_REBUILD = () => MORE_MENU(M, MORE_H2(M), 'aktien'); MORE_REBUILD(); } }
-  if (tab === 'dep') depotChart(); if (tab === 'strat' && STR) { homeChart(); renderLT(); } if (tab === 'mkt') { const q = $('q'); if (q) { q.value = query; q.oninput = e => { query = e.target.value.trim(); $('mlist').innerHTML = mktList(); }; } } }
+  if (tab === 'dep') depotChart(); if (tab === 'strat' && STR) { stratCharts(); renderLT(); } if (tab === 'mkt') { const q = $('q'); if (q) { q.value = query; q.oninput = e => { query = e.target.value.trim(); $('mlist').innerHTML = mktList(); }; } } }
 function favPage(){ const L = D.rows.filter(r => favs.has(r.id)); const bk = '<button class="back" data-tab="home">‹ Übersicht</button>';
   return `${bk}<h2 style="margin-top:4px">Favoriten</h2>${L.length ? `<div class="card" style="padding:4px 12px">${L.map(r => rowHtml(r).replace('<div class="rt">', `<div class="rt">${r.sig ? sgBadge(r.sig.a) : ''}`)).join('')}</div>` : '<div class="card note">Noch keine Favoriten. Tippe bei einem Wert auf den Stern ★ – dann erscheint er hier.</div>'}`; }
 // v28: Favoriten am PC als breite Tabelle (wie der Aktienfilter, sortierbar), am Handy kompakte Liste
@@ -6655,22 +6800,20 @@ const LTC = {mkt: '#9aa1ad', hold: '#9aa1ad', cheap: '#0e9f6e', dear: '#e5484d',
 function ltHtml(){ return `<h2>Langzeit-Check: hält die Strategie auch in schlechten Zeiten?</h2><div class="card" id="ltc"><p class="note">lädt …</p><div class="chart" style="display:none"></div></div>`; }
 // v83: Langzeit-Check mit den echten Strategien der Rangliste (so weit zurück wie die Daten reichen)
 let lsSel = store('ls') || 'zweik';
-function renderLS(el){ const X = D.lstr, S = X.s, keys = Object.keys(S).filter(k => k !== 'allw'); if (!S[lsSel]) lsSel = keys.includes('zweik') ? 'zweik' : keys[0];
-  const yy = v => (v >= 0 ? '+' : '−') + Math.abs(v).toLocaleString('de-DE', {minimumFractionDigits: 1, maximumFractionDigits: 1}) + ' %', nm = k => k === 'allw' ? 'Markt halten (S&P 500 mit Dividenden)' : (PS[k] || k), Y = d => d ? d.slice(0, 4) : '–';
-  const rows = ['allw', ...keys].map(k => ({k, nm: nm(k), cagr: S[k].cagr, mdd: S[k].mdd, w10: S[k].w10 && S[k].w10[1] ? S[k].w10[0] / S[k].w10[1] * 100 : null, i: 0}));
-  const cols = [{k: 'nm', l: 'Strategie', f: r => `${r.k === lsSel ? '<b>' : ''}${esc(r.nm)}${r.k === lsSel ? '</b>' : ''}`}, {k: 'cagr', l: 'pro Jahr', v: 1, f: r => yy(r.cagr), c: r => r.k !== 'allw' && r.cagr > S.allw.cagr ? 'up' : r.k !== 'allw' ? 'dn' : ''}, {k: 'mdd', l: 'größter Rückgang', v: 1, f: r => pc(r.mdd), c: () => 'dn'}, {k: 'w10', l: '10-J.-Fenster vorn', v: 1, f: r => r.k === 'allw' ? '–' : Math.round(r.w10) + ' %'}];
-  el.innerHTML = `<div class="ctl" style="flex-wrap:wrap;gap:6px"><span class="seg" style="flex-wrap:wrap">${keys.map(k => `<button data-ls="${k}" class="${k === lsSel ? 'on' : ''}">${esc(nm(k))}</button>`).join('')}</span></div>
-    <small class="mut">USA ab ${Y(X.from)} · Nasdaq 100 erst ab ${Y(X.nq_from)}, davor rechnet die Regel mit dem S&P 500 als Ersatz · vor Steuern, gehandelt am Folgetag, Bargeld zum Geldmarktzins</small>
-    <div class="chart" id="ltch" style="height:260px;margin-top:8px"></div><div class="legend"><span><i style="background:${ACC()}"></i>${esc(nm(lsSel))}</span><span><i style="background:${BMCOL}"></i>Markt halten</span></div>
-    ${sTab('ls', cols, rows)}
-    <p class="note">Härtetest über fast 100 Jahre mit 1929, den 70ern, 2000 und 2008 – die Rangliste oben zeigt nur die Jahre seit 2010. „10-J.-Fenster vorn“: Anteil aller 10-Jahres-Zeiträume, in denen die Strategie den Markt schlug. Ohne Steuern, Kosten und Zulage; der S&P steht vor 1985 für den Nasdaq und überall für die Welt.</p>`;
-  const Lw = window.LightweightCharts, ce = $('ltch'); if (!Lw || !ce) return; const cs = getComputedStyle(document.documentElement);
-  const chh = Lw.createChart(ce, {autoSize: true, layout: {background: {type: 'solid', color: 'transparent'}, textColor: cs.getPropertyValue('--mut').trim(), fontSize: 11}, grid: {vertLines: {visible: false}, horzLines: {color: cs.getPropertyValue('--line').trim()}},
-    rightPriceScale: {borderVisible: false, mode: 1}, timeScale: {borderVisible: false, fixLeftEdge: true, fixRightEdge: true}, handleScroll: false, handleScale: false, crosshair: {mode: 0, vertLine: {labelVisible: false}},
-    localization: {locale: 'de-DE', priceFormatter: v => v >= 100 ? Math.round(v).toLocaleString('de-DE') : v.toLocaleString('de-DE', {maximumFractionDigits: 2})}});
-  [[lsSel, ACC(), 2], ['allw', BMCOL, 1.5]].forEach(([k, col, w]) => { const x = chh.addLineSeries({color: col, lineWidth: w, priceLineVisible: false, lastValueVisible: false}); x.setData(S[k].c.map(([y, m, v]) => ({time: {year: y, month: m, day: 1}, value: v}))); });
-  chh.timeScale().fitContent(); charts.push(chh); }
-document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('[data-ls]'); if (!b) return; lsSel = b.dataset.ls; store('ls', lsSel); const el = $('ltc'); if (el) { clearCharts(); render(); } });
+function renderLS(el){ const X = D.lstr, S = X.s, md = (y, m) => Math.round(Date.UTC(y, m - 1, 1) / 864e5), Y = d => d ? d.slice(0, 4) : '–';
+  const MN = {allw: 'S&P 500 halten (auch Ersatz für die Welt)', holdnq: 'Nasdaq 100 halten (vor 1985 S&P als Ersatz)'}, nm = k => MN[k] || PS[k] || k;
+  const mk = k => { const L = S[k]; if (!L) return null; const c = L.c.map(([y, m, v]) => [md(y, m), v * 100]), X2 = scaleC(c);
+    return {k, nm: nm(k), mess: !!MN[k], cagr: L.cagr, mdd: L.mdd, w10: L.w10 && L.w10[1] ? L.w10[0] / L.w10[1] * 100 : null, end: X2.end, paid: X2.paid, d: X2.d, hb: (L.hb || []).map(([y, m, a]) => [md(y, m), a])}; };
+  const M = ['allw', 'holdnq'].map(mk).filter(Boolean), R = Object.keys(S).filter(k => !MN[k]).map(mk).filter(Boolean).sort((a, b) => b.cagr - a.cagr).map((r, i) => ({...r, i}));
+  shownOf('ls', ['allw', 'holdnq', 'zweik', 'zwei']); if (M.length) M[M.length - 1].mlast = 1;
+  const yy = v => (v >= 0 ? '+' : '−') + Math.abs(v).toLocaleString('de-DE', {minimumFractionDigits: 1, maximumFractionDigits: 1}) + ' %';
+  const cols = [{k: 'sw', l: '', s: false, f: r => swBtn('ls', r.k)}, {k: 'i', l: 'Platz', v: 1, f: r => r.mess ? '<span class="tag l">Messlatte</span>' : r.i + 1}, {k: 'nm', l: 'Strategie', f: r => `<b>${esc(r.nm)}</b>`}, {k: 'end', l: 'Endwert', v: 1, f: r => eur0(r.end)},
+    {k: 'cagr', l: 'pro Jahr', v: 1, f: r => yy(r.cagr), c: r => r.mess ? '' : r.cagr > S.allw.cagr ? 'up' : 'dn'}, {k: 'mdd', l: 'größter Rückgang', v: 1, f: r => pc(r.mdd), c: () => 'dn'}, {k: 'w10', l: '10-J.-Fenster vorn', v: 1, f: r => r.k === 'allw' ? '–' : Math.round(r.w10) + ' %'}];
+  el.innerHTML = `<small class="mut">USA ab ${Y(X.from)} · Nasdaq 100 erst ab ${Y(X.nq_from)}, davor rechnet die Regel mit dem S&P 500 als Ersatz · vor Steuern, gehandelt am Folgetag, Bargeld zum Geldmarktzins · Startkapital ${eur0(CAP())}${SPR() ? ` + ${eur0(SPR())} im Monat` : ''}</small>
+    <div class="chart" id="ch_ls" style="height:320px;position:relative;margin-top:8px"></div><div class="tstrip" id="cs_ls">${HINT()}</div><div class="legend" id="lg_ls"></div>
+    ${isPC() ? sTab2('ls', cols, M, R) : M.map(r => mRow('ls', {...r, ret: r.cagr, diff: null})).join('') + R.map(r => mRow('ls', {...r, ret: r.cagr, diff: null})).join('')}
+    <p class="note">Härtetest über fast 100 Jahre mit 1929, den 70ern, 2000 und 2008 – die Ranglisten oben zeigen nur die Jahre seit 2010. „10-J.-Fenster vorn“: Anteil aller 10-Jahres-Zeiträume, in denen die Strategie den Markt schlug. Ohne Steuern, Kosten und Zulage; der S&P steht vor 1985 für den Nasdaq und überall für die Welt.</p>`;
+  drawStratChart('ls', [...M, ...R].map(r => ({...r, noOut: true}))); }
 async function renderLT(){ const el = $('ltc'); if (!el) return; if (D.lstr && D.lstr.s && D.lstr.s.allw) { renderLS(el); return; } if (!LT) { try { LT = await (await fetch('data/lt.json?v=' + encodeURIComponent(D.updated))).json(); } catch (e) { LT = {}; } }
   const sel = LT[ltSel] ? ltSel : (LT.shiller ? 'shiller' : 'french'), X = LT[sel]; if (!X) { el.innerHTML = '<p class="note">Die Langzeitdaten konnten nicht geladen werden.</p>'; return; }
   const L = X.lines, keys = Object.keys(L), base = sel === 'french' ? 'mkt' : 'hold', yy = v => (v >= 0 ? '+' : '−') + Math.abs(v).toLocaleString('de-DE', {minimumFractionDigits: 1, maximumFractionDigits: 1}) + ' %';
@@ -6794,7 +6937,7 @@ function rep3(){ const A = D.rows.filter(r => r.art === 'A'), W = A.filter(r => 
         o += `Stand jetzt: ${Object.keys(B.jetzt || {}).map(k => `${NS[k].split(' (')[0]} ${B.jetzt[k] ? 'AN' : 'aus'}`).join(' · ')}\n`; } }
     else if (Lv.sw && Lv.sw.err) o += `\nSCHALTER-TEST: ${Lv.sw.err}\n`;
     else if (Lv.err) o += `\n== HEBEL-TEST (v76) ==\n${Lv.err}\n`; }
-  { const E = D.early || {}; if (E.per) { const N = {sp: 'S&P über 200-Tage-Linie ±3 % (wie bisher)', re85: 'dazu früher wieder rein, wenn 85 % der Branchen unter beiden Linien', re88: 'dazu früher wieder rein bei 88 %', re90: 'dazu früher wieder rein bei 90 %', re85k: 'früher rein bei 85 %, aber nur wenn der Kreditaufschlag nicht mehr steigt (v80)', re85d: 'früher rein erst, wenn die Breite deutlich dreht (v80)', re85kd: 'früher rein nur mit beiden Filtern (v80)', kred: 'nur Kreditaufschlag (raus bei Stress)', sp_kred: 'raus, wenn Linie ODER Kreditaufschlag warnt', sp_o_kred: 'raus nur, wenn Linie UND Kreditaufschlag warnen', kurve_eng: 'Zinskurve als Vorwarnung: dann ohne Puffer raus', kurve_kred: 'raus bei Linie oder (Zinskurven-Vorwarnung und Kreditstress)'}, P = {all: 'gesamt', h1: '1. Hälfte', h2: '2. Hälfte'};
+  { const E = D.early || {}; if (E.per) { const N = {sp: 'S&P über 200-Tage-Linie ±3 % (wie bisher)', re85: 'dazu früher wieder rein, wenn 85 % der Branchen unter beiden Linien', re88: 'dazu früher wieder rein bei 88 %', re90: 'dazu früher wieder rein bei 90 %', re85k: 'früher rein bei 85 %, aber nur wenn der Kreditaufschlag nicht mehr steigt (v80)', re85d: 'früher rein erst, wenn die Breite deutlich dreht (v80)', re85kd: 'früher rein nur mit beiden Filtern (v80)', kred: 'nur Kreditaufschlag (raus bei Stress)', sp_kred: 'raus, wenn Linie ODER Kreditaufschlag warnt', sp_o_kred: 'raus nur, wenn Linie UND Kreditaufschlag warnen', kurve_eng: 'Zinskurve als Vorwarnung: dann ohne Puffer raus', kurve_kred: 'raus bei Linie oder (Zinskurven-Vorwarnung und Kreditstress)', sp_o_ur: 'raus nur, wenn Linie UND Arbeitslosigkeit (Sahm-Regel) warnen (v84)', sp_o_kur: 'raus nur, wenn Linie UND (Kredit ODER Arbeitslosigkeit) warnen (v84)', re85u: 'früher rein bei 85 %, aber nur wenn die Arbeitslosigkeit nicht mehr steigt (v84)'}, P = {all: 'gesamt', h1: '1. Hälfte', h2: '2. Hälfte', p48: 'ab 1948 (echte Arbeitslosenzahlen; davor nur grobe Ersatzreihe aus Jahreswerten)'};
       o += `\n== BREITEN- UND FRÜHWARN-TEST (v79, nur Auswertung): S&P 500 mit Dividenden, 1 Tag später gehandelt, sonst Tagesgeld, ohne Steuer. Je Regel: 1× | 2× ==\n`;
       Object.keys(P).forEach(pk => { const X = E.per[pk]; if (!X) return; o += `-- ${P[pk]} (${X.from}–${X.to}) · halten ${f1(X.hold['1'].cagr)} % p.a., Rückg. ${f1(X.hold['1'].dd)} % --\n` + Object.keys(N).filter(k => X[k]).map(k => `${N[k]}: ${f1(X[k]['1'].cagr)} % (Rückg. ${f1(X[k]['1'].dd)} %, ${f1(X[k]['1'].swy)} Wechsel/J.) | ${f1(X[k]['2'].cagr)} % (Rückg. ${f1(X[k]['2'].dd)} %)`).join('\n') + '\n'; });
       const B = E.breite; if (B) { o += `-- Kaufsignal Breite (49 US-Branchen, Kenneth French): S&P danach nach 1 | 3 | 6 Monaten (Ø / Median / Anteil im Plus / schlechtester) · alle Tage im Schnitt: ${f1(B.alle['21'])} | ${f1(B.alle['63'])} | ${f1(B.alle['126'])} % --\n`;
@@ -6802,10 +6945,11 @@ function rep3(){ const A = D.rows.filter(r => r.art === 'A'), W = A.filter(r => 
         Object.keys(B.sig).forEach(th => { const x = B.sig[th]; o += `ab ${th} % unter beiden Linien (${x.n} Signale): ${z(x['21'])} | ${z(x['63'])} | ${z(x['126'])} · schlechteste Fälle nach 6 Monaten: ${(x.schlecht || []).map(t => `${t[0]} ${f1(t[1])} %`).join(', ')} · letzte Signale: ${(x.fall || []).map(t => `${t[0]} ${f1(t[1])} %`).join(', ')}\n`; });
         o += `Stand jetzt: ${B.jetzt ?? '–'} % der Branchen unter beiden Linien\n`; }
       const K = E.kurve; if (K) { o += `-- Zinskurve (10 Jahre − 3 Monate): jede Umkehrung · Monate bis zum Börsenhoch | bis zum Bruch der 200-Tage-Linie | vom Ende der Umkehrung bis zum Hoch · größter Rückgang danach --\n` + (K.fälle || []).map(e => e.offen ? `${e.start}: läuft noch` : e.fehl ? `${e.start}: Fehlalarm (kein Rückgang von 20 % in 4 Jahren)` : `${e.start}${e.ende ? ' bis ' + e.ende : ''}: ${f1(e.mon_hoch)} | ${e.mon_bruch == null ? '–' : f1(e.mon_bruch)} | ${e.mon_hoch_ende == null ? '–' : f1(e.mon_hoch_ende)} Monate · ${e.tief} %`).join('\n') + `\nStand jetzt: Kurve ${f1(K.jetzt)} Prozentpunkte${K.invers ? ' (umgekehrt)' : ''}\n`; }
-      if (E.re_ev) { const NR = {re85: 'ohne Filter', re85k: 'Kreditfilter', re85d: 'Dreh-Filter', re85kd: 'beide Filter'}; o += `-- Früher Wiedereinstieg, jeder Fall: Datum, S&P 6 Monate danach, tiefster Stand in diesen 6 Monaten (schlechte Fälle = Einstieg mitten in den Crash) --\n`;
+      if (E.re_ev) { const NR = {re85: 'ohne Filter', re85k: 'Kreditfilter', re85d: 'Dreh-Filter', re85kd: 'beide Filter', re85u: 'Arbeitslosigkeits-Filter (vor 1948 grobe Ersatzreihe)'}; o += `-- Früher Wiedereinstieg, jeder Fall: Datum, S&P 6 Monate danach, tiefster Stand in diesen 6 Monaten (schlechte Fälle = Einstieg mitten in den Crash) --\n`;
         Object.keys(NR).filter(k => E.re_ev[k]).forEach(k => { const L = E.re_ev[k]; const bad = L.filter(x => x[1] < 0).length; o += `${NR[k]} (${L.length} Einstiege, ${bad} danach im Minus): ${L.map(x => `${x[0]} ${f1(x[1])} % (tief ${f1(x[2])} %)`).join(' · ')}\n`; }); }
+      if (E.ur_jetzt) o += `Arbeitslosigkeit USA jetzt: ${f1(E.ur_jetzt.wert)} % · Anstieg zum 12-Monats-Tief (3-Monats-Schnitt) ${E.ur_jetzt.anstieg == null ? '–' : f1(E.ur_jetzt.anstieg)} Punkte${E.ur_jetzt.sahm ? ' – Sahm-Regel ausgelöst' : ' – Sahm-Regel nicht ausgelöst'} (echte Monatswerte ab ${E.ur_jetzt.ab || '1948'}, davor Ersatzreihe)\n`;
       if (E.kred_jetzt) o += `Kreditaufschlag jetzt: ${f1(E.kred_jetzt.wert)} Prozentpunkte${E.kred_jetzt.stress ? ' – Stress (deutlich über seinem 12-Monats-Schnitt)' : ' – unauffällig'}\n`;
-      if (E.br_err || E.fred_err) o += `Hinweise: ${[E.br_err, E.fred_err].filter(Boolean).join(' · ')}\n`; }
+      if (E.br_err || E.fred_err || E.ur_err) o += `Hinweise: ${[E.br_err, E.fred_err, E.ur_err].filter(Boolean).join(' · ')}\n`; }
     else if (E.err) o += `\n== BREITEN- UND FRÜHWARN-TEST (v79): ${E.err}\n`; }
   { const R = D.rob || {}; if (R.v) { const e = x => Number(x).toLocaleString('de-DE') + ' €', g = x => x ? `${f1(x.cagr)} % (Rückg. ${f1(x.dd)} %)` : '–';
       const nm = k => k === 'hS' ? 'S&P 500 halten' : k[0] === 'L' ? `${k.slice(1)} Mon., Monatsende` : `10 Mon., am ${k.slice(1)}.`;
@@ -7261,9 +7405,9 @@ function avdTable(hist){ if (!hist || !hist.length) return ''; const by = {}, se
     ${old.length ? `<button class="more" data-avyears="1">${avYearsOpen ? '▴ ältere Jahre zuklappen' : `▾ ältere Jahre (${old[old.length - 1]}–${old[0]})`}</button>` : ''}
     <div class="legend" style="margin-top:6px">${seen.map(k => `<span><i style="background:${avCol(k, ci[k])}"></i>${esc(avNm(k))}</span>`).join('')}</div>
     <small class="mut">Stand jeweils am Monatsende (größter Anteil), gerechnet seit ${hist[0][0].slice(0, 4)} mit den ETF-Kursen der App.</small>`; }
-document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('[data-avyears]'); if (!b) return; avYearsOpen = !avYearsOpen; if (tab === 'dep') $('main').innerHTML = depotHtml(); });
+document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('[data-avyears]'); if (!b) return; avYearsOpen = !avYearsOpen; if (tab === 'dep') { const y_ = window.scrollY; render(); window.scrollTo(0, y_); } });
 document.addEventListener('change', e => { const r = e.target.closest && e.target.closest('[data-avds]'); if (!r || !r.checked) return; try { localStorage.setItem('ak_avd_strat', r.value); } catch (x) {}
-  if (tab === 'dep') $('main').innerHTML = depotHtml(); try { if (window.OPS_AVDSYNC) { const m = $('avdmsg'); if (m) m.textContent = 'speichert …'; window.OPS_AVDSYNC().then(ok => { const m = $('avdmsg'); if (m) m.textContent = ok ? 'Gespeichert ✓ – Benachrichtigungen folgen ab dem nächsten Lauf dieser Strategie.' : 'Auf diesem Gerät gespeichert. Damit auch die Benachrichtigungen umstellen, einmal unter „Mehr“ mit GitHub verbinden und die Strategie erneut wählen.'; }); } } catch (x) {} });
+  if (tab === 'dep') { const y_ = window.scrollY; render(); window.scrollTo(0, y_); } try { if (window.OPS_AVDSYNC) { const m = $('avdmsg'); if (m) m.textContent = 'speichert …'; window.OPS_AVDSYNC().then(ok => { const m = $('avdmsg'); if (m) m.textContent = ok ? 'Gespeichert ✓ – Benachrichtigungen folgen ab dem nächsten Lauf dieser Strategie.' : 'Auf diesem Gerät gespeichert. Damit auch die Benachrichtigungen umstellen, einmal unter „Mehr“ mit GitHub verbinden und die Strategie erneut wählen.'; }); } } catch (x) {} });
 function avdDep(sk){ const R = D.lstr && D.lstr.dep && D.lstr.dep[sk]; if (!R) return `<p class="note">Den Einzahl-Vergleich gibt es für Drei Stufen, Zwei Stufen und die Kredit-Regel (lange Daten ab 1929). Für diese Strategie fehlen die langen Daten.</p>`;
   const N = {plan: '150 € jeden Monat (Sparplan)', jan: '1.800 € auf einmal im Januar', gm: 'sammeln, einzahlen wenn die Regel auf Geldmarkt steht', staffel: 'mehr einzahlen, je tiefer der Markt unter dem Hoch'}, f = x => x == null ? '–' : x.toLocaleString('de-DE', {minimumFractionDigits: 2, maximumFractionDigits: 2}) + '×';
   return ['10', '20'].filter(L => R[L]).map(L => `<div style="margin-top:8px"><b>${L} Jahre</b> <small class="mut">(${R[L].plan.n} Zeiträume, je ein Start pro Jahr)</small><div class="tw"><table><tr><th>Einzahlen</th><th class="v">Vielfaches (Median)</th><th class="v">schlechtester Fall</th><th class="v">besser als Sparplan</th></tr>${Object.keys(N).filter(v => R[L][v]).map(v => `<tr><td style="white-space:normal">${N[v]}</td><td class="v">${f(R[L][v].med)}</td><td class="v">${f(R[L][v].min)}</td><td class="v">${R[L][v].besser == null ? '–' : R[L][v].besser + ' %'}</td></tr>`).join('')}</table></div></div>`).join('')
@@ -7294,12 +7438,12 @@ function avdCard(){ const A0 = D.avd || {}; if (!A0.stage && !D.avg) return ''; 
       ${avdExtra().map((x, i) => `<div class="mrow"><span>${new Date(x[0] + 'T12:00:00').toLocaleDateString('de-DE')} · ${x[1].toLocaleString('de-DE')} €</span><button class="btn" data-avdxdel="${i}">löschen</button></div>`).join('')}</details>
     ${avdMine(A0, rate, Gx ? Gx.ev : [])}
   </div>`; }
-document.addEventListener('change', e => { const a = e.target.closest && e.target.closest('[data-avdset]'); if (a) { try { localStorage.setItem('ak_avd_' + a.dataset.avdset, a.value); } catch (x) {} if (tab === 'dep') $('main').innerHTML = depotHtml(); } });
+document.addEventListener('change', e => { const a = e.target.closest && e.target.closest('[data-avdset]'); if (a) { try { localStorage.setItem('ak_avd_' + a.dataset.avdset, a.value); } catch (x) {} if (tab === 'dep') { const y_ = window.scrollY; render(); window.scrollTo(0, y_); } } });
 document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('[data-avdxadd],[data-avdxdel]'); if (!b) return; const X = avdExtra();
   if (b.dataset.avdxdel != null) { if (!sure('Diese Sonderzahlung löschen?')) return; X.splice(+b.dataset.avdxdel, 1); }
   else { const d = (document.querySelector('[data-avdxd]') || {}).value, a = +((document.querySelector('[data-avdxa]') || {}).value || 0); if (!d || !(a > 0)) return; X.push([d, a]); X.sort((p, q) => p[0] < q[0] ? -1 : 1); }
-  try { localStorage.setItem('ak_avd_extra', JSON.stringify(X)); } catch (x) {} if (tab === 'dep') $('main').innerHTML = depotHtml(); });
-document.addEventListener('change', e => { const i = e.target.closest && e.target.closest('[data-avdrate]'); if (!i) return; try { localStorage.setItem('ak_avd_rate', String(Math.max(0, +i.value || 0))); } catch (x) {} if (tab === 'dep') $('main').innerHTML = depotHtml(); });
+  try { localStorage.setItem('ak_avd_extra', JSON.stringify(X)); } catch (x) {} if (tab === 'dep') { const y_ = window.scrollY; render(); window.scrollTo(0, y_); } });
+document.addEventListener('change', e => { const i = e.target.closest && e.target.closest('[data-avdrate]'); if (!i) return; try { localStorage.setItem('ak_avd_rate', String(Math.max(0, +i.value || 0))); } catch (x) {} if (tab === 'dep') { const y_ = window.scrollY; render(); window.scrollTo(0, y_); } });
 // v78: Eckert-Alarm – Depot-Aktien, die 25 % unter ihrem Jahreshoch liegen (nur auf dem Handy abgeglichen, nichts verlässt das Gerät)
 function eckCard(ids){ const J = (D.eck && D.eck.jetzt) || []; if (!J.length) return ''; const by = {}; ids.forEach(id => { const r = D.rows.find(x => x.id === id); if (r) by[r.sym] = r; });
   const L = J.filter(x => by[x[0]]).sort((a, b) => a[1] - b[1]); if (!L.length) return ''; const dd = d => new Date(d * 864e5).toLocaleDateString('de-DE');
