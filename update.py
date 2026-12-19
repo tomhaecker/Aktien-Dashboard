@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 84 – 19.12.2026 21:11
-APP_VERSION = "84 (19.12.2026 21:11)"
+# Aktien-Dashboard – Version 87 – 19.12.2026 22:40
+APP_VERSION = "87 (19.12.2026 22:40)"
 
 # ------------------------------------------------------------------ Kursarchiv (Minutenkurse) – eigener kleiner Lauf, nur Python-Bordmittel (v62/v130, v63/v131: Alpaca + schlanker Abruf)
 #   Aufruf: python3 update.py --archiv <ordner>   (Steuerdatei .github/workflows/kurse.yml, einmal täglich)
@@ -208,17 +208,25 @@ if len(_sys.argv) > 2 and _sys.argv[1] == "--itest":
                 prevprof = P
             return T
 
-        def evaluate(L, cost, d0, d1, risk=0.005, lev=4.0):
+        def _cv(C):   # v87: je Tag nur ein Punkt (Chart braucht streng steigende Zeiten), höchstens ~400 Punkte
+            U = {}
+            for t, v in C: U[t] = v
+            K = sorted(U); st = max(1, len(K) // 400); S = K[::st]
+            if S[-1] != K[-1]: S.append(K[-1])
+            return [[t, U[t]] for t in S]
+        def evaluate(L, cost, d0, d1, risk=0.005, lev=4.0, curve=False):
             L = [x for x in L if d0 <= x[0] <= d1]
             if not L: return None
-            eq = 1.0; peak = 1.0; dd = 0.0; Rn = []
+            eq = 1.0; peak = 1.0; dd = 0.0; Rn = []; C = []
             for dd_, R, e, rk, ex in L:
                 c_R = (e + ex) * cost / 100 / rk; rn = R - c_R; Rn.append(rn)
                 size = min(risk * eq / rk, lev * eq / e); eq += size * rk * rn
                 peak = max(peak, eq); dd = max(dd, 1 - eq / peak)
+                if curve: C.append([(dd_ - _dt.date(1970, 1, 1)).days if hasattr(dd_, "year") else int(dd_), round(eq * 10000, 2)])
             yrs = max(0.25, (d1 - d0).days / 365.25); g = sum(x for x in Rn if x > 0); l_ = -sum(x for x in Rn if x < 0)
             return {"n": len(L), "py": round(len(L) / yrs, 1), "hit": round(100 * sum(1 for x in Rn if x > 0) / len(Rn)), "avgR": round(sum(Rn) / len(Rn), 3),
-                    "pf": round(g / l_, 2) if l_ > 0 else None, "cagr": round((max(eq, 1e-9) ** (1 / yrs) - 1) * 100, 2), "dd": round(dd * 100, 1)}
+                    "pf": round(g / l_, 2) if l_ > 0 else None, "cagr": round((max(eq, 1e-9) ** (1 / yrs) - 1) * 100, 2), "dd": round(dd * 100, 1),
+                    **({"c": _cv(C)} if curve and C else {})}   # v87: Kurve für den Trading-Chart
 
         for sym in syms:
             try:
@@ -231,8 +239,12 @@ if len(_sys.argv) > 2 and _sys.argv[1] == "--itest":
                     A_ = [x for x in days if x[0] >= a][0][2][0][2]; B_ = [x for x in days if x[0] <= b][-1][2][-1][5]
                     return round(((B_ / A_) ** (365.25 / max(90, (b - a).days)) - 1) * 100, 2)
                 o = {"von": str(d0), "bis": str(d1), "tage": len(days), "halten": {"all": hold(d0, d1), "h1": hold(d0, mid), "h2": hold(mid, d1)}, "s": {}}
+                try:   # v87: Halten-Kurve (Tagesschluss, jeder 5. Tag)
+                    c0 = days[0][2][-1][5]; o["hc"] = [[(x[0] - _dt.date(1970, 1, 1)).days, round(x[2][-1][5] / c0 * 10000, 2)] for x in days[::5]]
+                except Exception:
+                    pass
                 for k, L in T.items():
-                    o["s"][k] = {"all": evaluate(L, res["kosten"], d0, d1), "h1": evaluate(L, res["kosten"], d0, mid), "h2": evaluate(L, res["kosten"], mid, d1),
+                    o["s"][k] = {"all": evaluate(L, res["kosten"], d0, d1, curve=True), "h1": evaluate(L, res["kosten"], d0, mid), "h2": evaluate(L, res["kosten"], mid, d1),
                                  "x2": evaluate(L, 2 * res["kosten"], d0, d1)}
                 res["syms"][sym] = o; del rows, days, T
             except Exception as e:
@@ -6121,13 +6133,24 @@ html.shotwide *{overflow-x:visible!important}html.shotwide .wrap{max-width:none!
   window.OPS_ETA = etaTxt;
   function jobRow(j){ const s0 = ST[j.st] || ['', ''], et = etaTxt(j), s = et ? [s0[0] + ' · ' + et, s0[1]] : s0; const age = Math.round((Date.now() - (j.te || j.t)) / 60000);
     return `<div class="orow"><div class="grow"><b>${E(j.app)}</b> · ${E(j.what)}<small>${new Date(j.t).toLocaleString('de-DE', {day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'})}${j.msg ? ' · ' + E(j.msg) : ''}${j.url ? ` · <a href="${E(j.url)}" target="_blank" rel="noopener">Lauf ansehen</a>` : ''}</small></div><span class="ost ${s[1]}">${s[0]}</span></div>`; }
-  function html(){ const has = !!tok(), J = jobs().slice().reverse(), K = JSON.parse(LG('ops_vapid') || 'null');
+  // v87 (Hub 53): Stand im Repo – Version und letzter Lauf je App direkt von GitHub (auch auf Geräten ohne eigene Upload-Liste)
+  let RS = null, RSt = 0, RSbusy = false;
+  async function repoStat(){ if (RSbusy || !tok() || (RS && Date.now() - RSt < 5 * 60e3)) return; RSbusy = true; const o = {};
+    for (const [a, r] of Object.entries(REPOS)) { const x = {};
+      try { const c = ident(await gh(`/repos/${OW}/${r}/contents/${a === 'Finanzen' ? 'index.html' : 'update.py'}`, {raw: true})); x.v = c && c.v; } catch (e) { x.err = 'Version nicht lesbar'; }
+      if (a !== 'Finanzen') try { const j = await gh(`/repos/${OW}/${r}/actions/runs?per_page=1`); const w = (j.workflow_runs || [])[0]; if (w) x.run = {st: w.status, c: w.conclusion, t: w.updated_at, nm: w.name, url: w.html_url}; } catch (e) {}
+      o[a] = x; }
+    RS = o; RSt = Date.now(); RSbusy = false; paint(); }
+  const rsRow = a => { const x = (RS || {})[a]; if (!x) return `<div class="orow"><div class="grow"><b>${a}</b><small>lädt …</small></div></div>`; const R = x.run, when = R && R.t ? new Date(R.t).toLocaleString('de-DE', {day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'}) : '';
+    return `<div class="orow"><div class="grow"><b>${a}</b> · ${x.v ? 'Version ' + x.v : E(x.err || '–')}<small>${R ? (R.st !== 'completed' ? 'Lauf läuft gerade' : R.c === 'success' ? 'letzter Lauf erfolgreich' : 'letzter Lauf: ' + E(R.c || '?')) + ' · ' + when + ' · ' + E(R.nm || '') : a === 'Finanzen' ? 'Seite ohne eigenen Lauf' : ''}</small></div><span class="ost ${R && R.st === 'completed' && R.c !== 'success' ? 'bad' : 'ok'}">${R && R.st === 'completed' && R.c === 'success' ? '✓' : R && R.st !== 'completed' ? '…' : R ? '✗' : ''}</span></div>`; };
+  function html(){ const has = !!tok(), J = jobs().slice().reverse(), K = JSON.parse(LG('ops_vapid') || 'null'); if (has) setTimeout(repoStat, 0);
     const up = `<h2>Update einspielen</h2><div class="card ops">
       ${has ? `<p class="note" style="margin-top:0">Neue Dateien von Claude hier auswählen – auch mehrere auf einmal. Die App erkennt an der ersten Zeile, wohin jede Datei gehört, und lädt nur neuere Versionen hoch.</p>
         <div class="obar"><button class="obtn pri" data-opspick>Dateien auswählen</button></div>
         ${pick.length ? pick.map(p => `<div class="orow"><div class="grow"><b>${E(p.app || p.name)}</b>${p.what ? ' · ' + E(p.what) : ''}<small>${E(p.name)}</small></div><span class="ost ${p.bad || p.err || (p.cur && p.v <= p.cur) ? 'bad' : p.go ? 'ok' : ''}">${E(p.bad || p.chk || '')}</span></div>`).join('')
           + `<div class="obar"><button class="obtn pri" data-opsgo ${pick.some(p => p.go) ? '' : 'disabled'}>Hochladen (${pick.filter(p => p.go).length})</button><button class="obtn" data-opsclr>Abbrechen</button></div>` : ''}
-        ${J.length ? `<div class="ohd">Stand</div>${J.slice(0, 6).map(jobRow).join('')}<div class="obar"><button class="obtn" data-opsjc>Liste leeren</button></div>` : ''}`
+        <div class="ohd">Stand im Repo</div>${['Finanzen', 'Aktien', 'Krypto'].map(rsRow).join('')}
+        ${J.length ? `<div class="ohd">Uploads von diesem Gerät</div>${J.slice(0, 6).map(jobRow).join('')}<div class="obar"><button class="obtn" data-opsjc>Liste leeren</button></div>` : ''}`
       : `<p class="note" style="margin-top:0">Dafür braucht die App einmal einen eigenen GitHub-Schlüssel („Fine-grained token“). Er bleibt nur in diesem Browser.</p>`}
       <div class="ohd">GitHub-Schlüssel</div>
       ${has ? `<div class="orow"><div class="grow">Schlüssel gespeichert<small>gilt in allen drei Apps · ${E(tokMsg)}</small></div><button class="obtn" data-opschk>Prüfen</button><button class="obtn" data-opsdel>Löschen</button></div>`
@@ -6454,7 +6477,7 @@ const tpy = k => { const m = sumOf(k, 'max'); return m && m.y ? m.trades / m.y :
 const f1n = v => v == null || !isFinite(v) ? '–' : v.toLocaleString('de-DE', {maximumFractionDigits: 1});
 function ltCols(sw){ return [...(sw ? [{k: 'sw', l: '', s: false, f: r => { const on = lineOn(r.k, r.i); return `<button class="lsw${on ? ' on' : ''}" data-sw="${r.k}" style="--c:${SCOL[r.i % SCOL.length]}" title="Linie im Chart"></button>`; }}] : []),
   {k: 'i', l: 'Platz', v: 1, f: r => r.i + 1}, {k: 'nm', l: 'Strategie', f: r => `<b>${esc(r.nm)}</b>${r.tag || ''}`}, {k: 'ret', l: 'Rendite', v: 1, f: r => pp(r.ret), c: r => cls(r.ret)},
-  {k: 'diff', l: 'Vorsprung', v: 1, f: r => ppk(r.diff), c: r => cls(r.diff)}, {k: 'mdd', l: 'Rückgang', v: 1, f: r => pp(r.mdd), c: () => 'dn'}, {k: 'p5', l: '5-J. vorn', v: 1, f: r => r.p5 == null ? '–' : Math.round(r.p5) + ' %'},
+  {k: 'diff', l: 'Vorsprung', v: 1, f: r => ppk(r.diff), c: r => cls(r.diff)}, {k: 'mdd', l: '<span title="tiefster Fall vom vorherigen Hoch (Datum: Hoch → Tief)">größter Rückgang</span>', v: 1, f: r => `${pp(r.mdd)}${r.mhi ? `<br><small class="mut">${ddTxt(r)}</small>` : ''}`, c: () => 'dn'}, {k: 'p5', l: '5-J. vorn', v: 1, f: r => r.p5 == null ? '–' : Math.round(r.p5) + ' %'},
   {k: 'a5', l: 'Ø Vorsprung/J.', v: 1, f: r => r.a5 == null ? '–' : ppk(r.a5)}, {k: 'tpy', l: 'Trades/J.', v: 1, f: r => f1n(r.tpy)}, {k: 'note', l: 'Note', v: 1, f: r => r.note}]; }
 const ltRowsX = (R, tagf) => R.map((r, i) => ({...r, i, nm: PS[r.k], p5: r5p(r), a5: r.ro5 ? r.ro5[2] : null, tpy: tpy(r.k), note: Math.round(r.sc * 100), tag: tagf ? tagf(r) : ''}));
 function tradeRows(){ const R = [], f1 = x => x == null ? null : Math.round(x * 10) / 10, T = D.tt5 || {};
@@ -6463,7 +6486,7 @@ function tradeRows(){ const R = [], f1 = x => x == null ? null : Math.round(x * 
       R.push({nm: N[k], src: (k === 'Nx' ? 'Gold, Silber, S&P, Nasdaq ' : 'Gold, Silber, S&P, Nasdaq, Bitcoin ') + new Date(T.from * 864e5).getFullYear() + '–heute' + (k === 'L' ? ' · Hebel ohne Finanzierungskosten gerechnet, in echt deutlich weniger' : ''), ret: f1(x.all.cagr), hold: f1(h.all && h.all.cagr), dd: f1(x.all.dd), py: yrs && x.all.n != null ? f1(x.all.n / yrs) : null, ok: both}); }); }
   const IT = D.itest, NI = {r80: '80-%-Regel (Value Area)', rand: 'Rand-Abpraller an der Value Area', aus: 'Ausbruch angenommen (2× 30 Min.)', rs15: 'Rücksetzer, Ziel 1,5R', rshi: 'Rücksetzer, Ziel Hoch', rsoh: 'Rücksetzer ohne Volumenfilter', rsnv: 'Rücksetzer ohne Value Area'};
   if (IT && IT.syms) Object.keys(IT.syms).forEach(sy => { const q = IT.syms[sy]; if (!q || q.err || !q.s) return; Object.keys(NI).forEach(k => { const x = q.s[k]; if (!x || !x.all) return;
-      R.push({nm: 'Intraday: ' + NI[k], src: sy + ', Minutenkurse', ret: f1(x.all.cagr), hold: f1(q.halten && q.halten.all), dd: f1(x.all.dd), py: f1(x.all.py), ok: !!(x.h1 && x.h2 && x.h1.cagr > 0 && x.h2.cagr > 0 && x.all.cagr > (q.halten ? q.halten.all : 0))}); }); });
+      R.push({k: `it:${sy}:${k}`, nm: `Intraday ${sy}: ` + NI[k], src: sy + ', Minutenkurse', ret: f1(x.all.cagr), hold: f1(q.halten && q.halten.all), dd: f1(x.all.dd), py: f1(x.all.py), ok: !!(x.h1 && x.h2 && x.h1.cagr > 0 && x.h2.cagr > 0 && x.all.cagr > (q.halten ? q.halten.all : 0))}); }); });
   else R.push({nm: 'Intraday-Regeln aus den Trading-Videos (7 Regeln)', src: 'QQQ, SPY 2016–2026', txt: 'keine Regel verdient Geld (−12 % bis +0,1 % im Jahr)', ok: false});
   R.push({nm: 'Price Action (Tages- und 4-Stunden-Kerzen)', src: 'gestrichen', txt: 'weit hinter Halten', ok: false});
   R.push({nm: 'BNF (Abweichung vom 25-Tage-Schnitt)', src: 'gestrichen', txt: '1–2 % im Jahr mit sauberen Kursen', ok: false});
@@ -6572,20 +6595,29 @@ const CAP = () => Math.max(0, +(store('cap') || 10000) || 0), SPR = () => Math.m
 function scaleC(c){ if (!c || c.length < 2) return {d: c || [], paid: CAP(), end: 0}; const C = CAP(), S = SPR(); let u = C / c[0][1], paid = C, lastM = new Date(c[0][0] * 864e5).getUTCMonth(); const d = [];
   for (const [t, v] of c) { const m = new Date(t * 864e5).getUTCMonth(); if (S > 0 && m !== lastM) { u += S / v; paid += S; lastM = m; } d.push([t, u * v]); }
   return {d, paid, end: d[d.length - 1][1]}; }
+const CHV = {}, LASTACT = {};   // v87: Chart-Ausschnitt merken – Ausschalten ändert nichts, Einschalten erweitert nur
 const SHOWN = {}; function shownOf(id, def){ if (!SHOWN[id]) { try { const v = store('sh_' + id); SHOWN[id] = v ? new Set(JSON.parse(v)) : new Set(def); } catch (e) { SHOWN[id] = new Set(def); } } return SHOWN[id]; }
 document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('[data-sw2]'); if (!b) return; e.stopPropagation(); e.preventDefault(); const [id, k] = b.dataset.sw2.split('|'), S = SHOWN[id]; if (!S) return;
-  S.has(k) ? S.delete(k) : S.add(k); store('sh_' + id, JSON.stringify([...S])); const y = window.scrollY; render(); window.scrollTo(0, y); }, true);
+  LASTACT[id] = {act: S.has(k) ? 'off' : 'on', k}; S.has(k) ? S.delete(k) : S.add(k); store('sh_' + id, JSON.stringify([...S])); const y = window.scrollY; render(); window.scrollTo(0, y); }, true);
 const swBtn = (id, k) => { const on = SHOWN[id] && SHOWN[id].has(k); return `<button class="lsw${on ? ' on' : ''}" data-sw2="${id}|${k}" style="--c:${KCOL(k)}" title="Linie im Chart ein/aus"></button>`; };
+// v87: größter Rückgang mit Datum (Hoch → Tief) und Ø pro Jahr (mit Zinseszins; mit Sparplan geldgewichtet)
+function mddInfo(c){ let pk = -Infinity, pt = null, m = 0, hi = null, lo = null; (c || []).forEach(([t, v]) => { if (v > pk) { pk = v; pt = t; } const d = (v / pk - 1) * 100; if (d < m) { m = d; hi = pt; lo = t; } }); return {mdd: m, hi, lo}; }
+const mY = t => t == null ? '' : new Date(t * 864e5).toLocaleDateString('de-DE', {month: '2-digit', year: 'numeric'});
+const ddTxt = r => r.mhi ? `${mY(r.mhi)} → ${mY(r.mlo)}` : '';
+function paOf(d){ if (!d || d.length < 2) return null; const C = CAP(), S = SPR(), t0 = d[0][0], T = d[d.length - 1][0], end = d[d.length - 1][1], yrs = (T - t0) / 365.25; if (yrs < 0.2 || !(C > 0 || S > 0)) return null;
+  if (!S) return (Math.pow(end / C, 1 / yrs) - 1) * 100;
+  const F = C > 0 ? [[t0, C]] : []; let lastM = new Date(t0 * 864e5).getUTCMonth(); for (const [t] of d) { const m = new Date(t * 864e5).getUTCMonth(); if (m !== lastM) { F.push([t, S]); lastM = m; } }
+  const fv = r => F.reduce((a, [t, x]) => a + x * Math.pow(1 + r, (T - t) / 365.25), 0) - end; let lo = -0.99, hi = 3; for (let i = 0; i < 80; i++) { const mid = (lo + hi) / 2; if (fv(mid) > 0) hi = mid; else lo = mid; } return (lo + hi) / 2 * 100; }
 function rowsX(src){ const cv = k => src === 'av' ? curveAV(k) : curveA(k), B = scaleC(cv('allw')); if (!B.d.length) return {M: [], R: []}; const bret = (B.end / B.paid - 1) * 100;
   const mk = (k, i, mess) => { const c = cv(k); if (c.length < 2) return null; const X = scaleC(c), o = src === 'av' ? ((STR._avd || {})[k] || {}) : (sumOf(k, 'max') || {}), r5 = o.roll5 || [0, 0, null, null], ret = (X.end / X.paid - 1) * 100;
-    return {k, i, mess, nm: (PS[k] || k).replace(' (Messlatte)', ''), ret, end: X.end, paid: X.paid, bret, diff: ret - bret, mdd: mddOf(X.d.map(([t, v], j) => [t, c[j][1]])), ro5: r5, p5: mess ? null : r5[1] ? r5[0] / r5[1] * 100 : null, a5: mess ? null : r5[2], tpy: src === 'av' ? (o.trades && c.length ? o.trades / ((c[c.length - 1][0] - c[0][0]) / 365.25 || 1) : null) : tpy(k), s: c[0][0],
+    return {k, i, mess, nm: (PS[k] || k).replace(' (Messlatte)', ''), ret, end: X.end, paid: X.paid, bret, diff: ret - bret, mdd: mddOf(X.d.map(([t, v], j) => [t, c[j][1]])), ro5: r5, ...(i0 => ({mhi: i0.hi, mlo: i0.lo}))(mddInfo(c)), pa: paOf(X.d), p5: mess ? null : r5[1] ? r5[0] / r5[1] * 100 : null, a5: mess ? null : r5[2], tpy: src === 'av' ? (o.trades && c.length ? o.trades / ((c[c.length - 1][0] - c[0][0]) / 365.25 || 1) : null) : tpy(k), s: c[0][0],
       note: mess ? null : Math.round(((src === 'av' ? D.avdscore : D.ltscore) || {})[k] ?? 50)}; };
   const M = MESS.map(k => mk(k, null, true)).filter(Boolean), ord = src === 'av' ? (D.avdrank || []) : (D.ltrank || PORDER).filter(k => !new Set(D.arch || []).has(k) && !MESS.includes(k));
   return {M, R: ord.map((k, i) => mk(k, i, false)).filter(Boolean)}; }
 const eur0 = v => v == null || !isFinite(v) ? '–' : Math.round(v).toLocaleString('de-DE') + ' €';
 function colsX(id){ return [{k: 'sw', l: '', s: false, f: r => swBtn(id, r.k)}, {k: 'i', l: 'Platz', v: 1, f: r => r.mess ? '<span class="tag l">Messlatte</span>' : r.i + 1}, {k: 'nm', l: 'Strategie', f: r => `<b>${esc(r.nm)}</b>${r.tag || ''}`},
-  {k: 'end', l: 'Endwert', v: 1, f: r => eur0(r.end)}, {k: 'ret', l: 'Rendite', v: 1, f: r => pp(r.ret), c: r => cls(r.ret)}, {k: 'diff', l: 'Vorsprung', v: 1, f: r => r.k === 'allw' ? '–' : ppk(r.diff), c: r => r.k === 'allw' ? '' : cls(r.diff)},
-  {k: 'mdd', l: 'Rückgang', v: 1, f: r => pp(r.mdd), c: () => 'dn'}, {k: 'p5', l: '5-J. vorn', v: 1, f: r => r.p5 == null ? '–' : Math.round(r.p5) + ' %'}, {k: 'a5', l: 'Ø Vorsprung/J.', v: 1, f: r => r.a5 == null ? '–' : ppk(r.a5)},
+  {k: 'end', l: 'Endwert', v: 1, f: r => eur0(r.end)}, {k: 'ret', l: 'Rendite', v: 1, f: r => pp(r.ret), c: r => cls(r.ret)}, {k: 'pa', l: '<span title="Durchschnitt pro Jahr mit Zinseszins (mit Sparplan: geldgewichtet)">Ø pro Jahr</span>', v: 1, f: r => pp(r.pa), c: r => cls(r.pa)}, {k: 'diff', l: 'Vorsprung', v: 1, f: r => r.k === 'allw' ? '–' : ppk(r.diff), c: r => r.k === 'allw' ? '' : cls(r.diff)},
+  {k: 'mdd', l: '<span title="tiefster Fall vom vorherigen Hoch (Datum: Hoch → Tief)">größter Rückgang</span>', v: 1, f: r => `${pp(r.mdd)}${r.mhi ? `<br><small class="mut">${ddTxt(r)}</small>` : ''}`, c: () => 'dn'}, {k: 'p5', l: '5-J. vorn', v: 1, f: r => r.p5 == null ? '–' : Math.round(r.p5) + ' %'}, {k: 'a5', l: 'Ø Vorsprung/J.', v: 1, f: r => r.a5 == null ? '–' : ppk(r.a5)},
   {k: 'tpy', l: 'Trades/J.', v: 1, f: r => f1n(r.tpy)}, {k: 'note', l: 'Note', v: 1, f: r => r.note == null ? '–' : r.note}]; }
 // Tabelle: Messlatten immer oben (nicht mitsortiert), dicke Linie darunter
 function sTab2(id, cols, M, R, extra){ const S = SORT[id] || {}, k = S.k, d = S.d || -1;
@@ -6595,7 +6627,7 @@ function sTab2(id, cols, M, R, extra){ const S = SORT[id] || {}, k = S.k, d = S.
     <tbody>${M.map((r, i) => tr(r, i === M.length - 1)).join('')}${RR.map(r => tr(r, false)).join('')}</tbody></table></div>${extra || ''}`; }
 // Handy: Zeilen statt Tabelle
 function mRow(id, r){ const r5 = r.ro5 || [];
-  return `<div class="sr${r.mlast ? ' mlast' : ''}"${r.k && !r.k.includes(':') ? ` data-st="${r.k}"` : ''}>${swBtn(id, r.k)}<span class="pos" style="color:${KCOL(r.k)}">${r.mess ? '◆' : r.i + 1}</span><span class="nm"><b>${esc(r.nm)}</b>${r.tag || ''}<small>${r.mess ? 'Messlatte · ' : ''}${r.end != null ? eur0(r.end) + ' · ' : ''}Rückgang ${pp(r.mdd)}${r.k !== 'allw' && r.diff != null ? ` · <span class="${cls(r.diff)}">Vorsprung ${ppk(r.diff)}</span>` : ''}${r5[1] && !r.mess ? ` · 5-J. vorn ${Math.round(r5[0] / r5[1] * 100)} %` : ''}${r.txt ? ' · ' + esc(r.txt) : ''}</small></span><span class="rt"><b class="${cls(r.ret)}">${pp(r.ret)}</b>${r.note != null ? `<small class="mut">Note ${r.note}</small>` : ''}</span></div>`; }
+  return `<div class="sr${r.mlast ? ' mlast' : ''}"${r.k && !r.k.includes(':') ? ` data-st="${r.k}"` : ''}>${swBtn(id, r.k)}<span class="pos" style="color:${KCOL(r.k)}">${r.mess ? '◆' : r.i + 1}</span><span class="nm"><b>${esc(r.nm)}</b>${r.tag || ''}<small>${r.mess ? 'Messlatte · ' : ''}${r.end != null ? eur0(r.end) + ' · ' : ''}${r.pa != null ? 'Ø ' + pp(r.pa) + '/J. · ' : ''}größter Rückgang ${pp(r.mdd)}${r.mhi ? ' (' + ddTxt(r) + ')' : ''}${r.k !== 'allw' && r.diff != null ? ` · <span class="${cls(r.diff)}">Vorsprung ${ppk(r.diff)}</span>` : ''}${r5[1] && !r.mess ? ` · 5-J. vorn ${Math.round(r5[0] / r5[1] * 100)} %` : ''}${r.txt ? ' · ' + esc(r.txt) : ''}</small></span><span class="rt"><b class="${cls(r.ret)}">${pp(r.ret)}</b>${r.note != null ? `<small class="mut">Note ${r.note}</small>` : ''}</span></div>`; }
 function tblX(id, M, R, open, more, extra){ const rest = R.slice(5), vis = open ? R : R.slice(0, 5), btn = rest.length ? `<button class="more" data-more="${more}">${open ? '▴ nur Top 5' : `▾ weitere Strategien (${rest.length})`}</button>` : '';
   if (M.length) M[M.length - 1].mlast = 1;
   return isPC() ? sTab2(id, colsX(id), M, vis, btn) : M.map(r => mRow(id, r)).join('') + vis.map(r => mRow(id, r)).join('') + btn + (extra || ''); }
@@ -6603,15 +6635,18 @@ function tblX(id, M, R, open, more, extra){ const rest = R.slice(5), vis = open 
 function tradeX(){ const T = D.tt5 || {}, R0 = tradeRows(), M = [], R = []; const ck = {'Turtle mit Hebel (Ausbruch, wie im Video)': 'tt:L', 'Turtle ohne Hebel': 'tt:N', 'Turtle ohne Hebel, ohne Bitcoin': 'tt:Nx'};
   if (T.H && T.H.all) M.push({k: 'tt:H', mess: true, nm: 'Halten, 5 Werte gleich gewichtet', ret: T.H.all.cagr, dd: T.H.all.dd, mdd: -T.H.all.dd, src: (T.assets || []).join(', '), py: 0, ok: null, txt: 'Halten derselben Werte'});
   if (T.Hx && T.Hx.all) M.push({k: 'tt:Hx', mess: true, nm: 'Halten ohne Bitcoin', ret: T.Hx.all.cagr, dd: T.Hx.all.dd, mdd: -T.Hx.all.dd, src: 'ohne Bitcoin', py: 0, ok: null, txt: 'Halten derselben Werte'});
-  R0.forEach((r, i) => R.push({...r, i, k: ck[r.nm] || 'it:' + i, mdd: r.dd == null ? null : -r.dd})); return {M, R}; }
-const TRC = k => { const T = D.tt5 || {}, m = {'tt:L': T.L, 'tt:N': T.N, 'tt:Nx': T.Nx, 'tt:H': T.H && T.H.all, 'tt:Hx': T.Hx && T.Hx.all}[k]; return m && m.c ? m.c : null; };
+  const IT = D.itest; if (IT && IT.syms) Object.keys(IT.syms).forEach(sy => { const q = IT.syms[sy]; if (q && q.hc && q.halten) M.push({k: `it:${sy}:H`, mess: true, nm: `Halten ${sy}`, ret: q.halten.all, dd: null, mdd: null, src: sy + ', Tagesschluss', py: 0, ok: null, txt: 'Messlatte für die Intraday-Regeln'}); });
+  R0.forEach((r, i) => R.push({...r, i, k: r.k || ck[r.nm] || 'x:' + i, mdd: r.dd == null ? null : -r.dd}));
+  [...M, ...R].forEach(r => { const c = TRC(r.k); if (c) { const m = mddInfo(c); r.mhi = m.hi; r.mlo = m.lo; if (r.dd == null) { r.dd = -m.mdd; r.mdd = m.mdd; } } }); return {M, R}; }
+const TRC = k => { if (k && k.startsWith('it:')) { const [, sy, r] = k.split(':'), q = ((D.itest || {}).syms || {})[sy]; if (!q) return null; if (r === 'H') return q.hc || null; const x = q.s && q.s[r] && q.s[r].all; return x && x.c ? x.c : null; }
+  const T = D.tt5 || {}, m = {'tt:L': T.L, 'tt:N': T.N, 'tt:Nx': T.Nx, 'tt:H': T.H && T.H.all, 'tt:Hx': T.Hx && T.Hx.all}[k]; return m && m.c ? m.c : null; };
 function stratListHtml(){ if (!STR) { strLoad().then(() => { if (tab === 'strat') render(); }); return '<div class="card note">lädt …</div>'; }
   const LT = rowsX('lt'); if (!LT.R.length) return '<div class="card">Noch keine Daten.</div>'; const best = LT.R[0], AVX = rowsX('av'), TRX = tradeX();
   shownOf('lt', [...LT.R.slice(0, 3).map(r => r.k), 'allw', 'holdnq']); shownOf('av', [...AVX.R.slice(0, 3).map(r => r.k), 'allw', 'holdnq']); shownOf('tr', ['tt:L', 'tt:N', 'tt:H']);
   const inp = 'background:var(--card2,#1f2430);color:var(--fg,#e5e7eb);border:1px solid var(--line);border-radius:10px;padding:6px 10px;color-scheme:dark;width:110px';
   const chartCard = id => `<div class="card"><div class="chart" id="ch_${id}" style="height:300px;position:relative"></div><div class="tstrip" id="cs_${id}">${HINT()}</div><div class="legend" id="lg_${id}"></div></div>`;
   const trCols = [{k: 'sw', l: '', s: false, f: r => TRC(r.k) ? swBtn('tr', r.k) : ''}, {k: 'i', l: 'Platz', v: 1, f: r => r.mess ? '<span class="tag l">Messlatte</span>' : r.i + 1}, {k: 'nm', l: 'Regel', f: r => `<b>${esc(r.nm)}</b>`}, {k: 'src', l: 'Werte / Daten', f: r => `<small style="white-space:normal;display:block;max-width:300px">${esc(r.src || '')}${r.txt ? ' · ' + esc(r.txt) : ''}</small>`},
-    {k: 'ret', l: 'Rendite/J.', v: 1, f: r => r.ret == null ? '–' : pp(r.ret), c: r => cls(r.ret)}, {k: 'dd', l: 'Rückgang', v: 1, f: r => r.dd == null ? '–' : '−' + f1n(r.dd) + ' %', c: () => 'dn'}, {k: 'py', l: 'Trades/J.', v: 1, f: r => f1n(r.py)}, {k: 'ok', l: 'Ergebnis', f: r => r.mess ? '' : `<span class="tag${r.ok ? '' : ' l'}">${r.ok ? 'bestanden' : 'durchgefallen'}</span>`}];
+    {k: 'ret', l: '<span title="Durchschnitt pro Jahr mit Zinseszins">Ø pro Jahr</span>', v: 1, f: r => r.ret == null ? '–' : pp(r.ret), c: r => cls(r.ret)}, {k: 'dd', l: '<span title="tiefster Fall vom vorherigen Hoch">größter Rückgang</span>', v: 1, f: r => (r.dd == null ? '–' : '−' + f1n(r.dd) + ' %') + (r.mhi ? `<br><small class="mut">${ddTxt(r)}</small>` : ''), c: () => 'dn'}, {k: 'py', l: 'Trades/J.', v: 1, f: r => f1n(r.py)}, {k: 'ok', l: 'Ergebnis', f: r => r.mess ? '' : `<span class="tag${r.ok ? '' : ' l'}">${r.ok ? 'bestanden' : 'durchgefallen'}</span>`}];
   if (TRX.M.length) TRX.M[TRX.M.length - 1].mlast = 1;
   return `<div class="ctl dctl" style="flex-wrap:wrap;gap:10px">${dateCtl().replace(/^<div class="ctl dctl">|<\/div>$/g, '')}<label class="dfl">Startkapital <input type="number" min="0" step="1000" id="scap" value="${CAP()}" style="${inp}"> €</label><label class="dfl">Sparplan je Monat <input type="number" min="0" step="25" id="sspar" value="${SPR()}" style="${inp}"> €</label></div>
     <div class="card"><div class="ctl"><small class="mut">Beste Strategie · nach Steuern</small>${realSeg()}</div>
@@ -6647,13 +6682,28 @@ function drawStratChart(id, items){ const el = $('ch_' + id); if (!el) return; c
     fut.push(x.nm); });
   const bands = on.filter(x => x.hb && x.hb.length);
   const ch = lineChart(el, ser, {strip: $('cs_' + id)}); if (!ch) return; try { ch.priceScale('right').applyOptions({mode: 1, scaleMargins: {top: 0.06, bottom: bands.length ? Math.min(0.4, (bands.length * 8 + 10) / Math.max(200, el.clientHeight || 300)) : 0.06}}); } catch (e) {}
+  const dR = (L, a, b) => { let lo = Infinity, hi = -Infinity; L.forEach(x => x.d.forEach(([t, v]) => { if (t >= a && t <= b && v > 0) { lo = Math.min(lo, v); hi = Math.max(hi, v); } })); return isFinite(lo) ? [lo, hi] : null; };
+  { const pv = CHV[id], la = LASTACT[id]; delete LASTACT[id];
+    const fix = r => { if (!r) return; ser.forEach(x => x._s && x._s.applyOptions({autoscaleInfoProvider: () => ({priceRange: {minValue: r[0], maxValue: r[1]}})})); };
+    if (pv && la) { CHV[id] = {...pv, lock: 1}; setTimeout(() => { if (CHV[id]) delete CHV[id].lock; }, 400); try { ch.timeScale().setVisibleRange({from: pv.from * 86400, to: pv.to * 86400}); } catch (e) {}
+      let r = pv.rng; if (la.act === 'on') { const nl = ser.filter(x => x.nm && on.some(o => o.k === la.k && x.nm.startsWith(o.nm))), nr = dR(nl, pv.from, pv.to); if (nr && r) r = [Math.min(r[0], nr[0]), Math.max(r[1], nr[1])]; else if (nr) r = nr; }
+      fix(r); CHV[id] = {from: pv.from, to: pv.to, rng: r, lock: 1}; }
+    else { const all = ser.flatMap(x => x.d.map(p => p[0])); CHV[id] = {from: Math.min(...all), to: Math.max(...all), rng: dR(ser, -Infinity, Infinity)}; }
+    try { ch.timeScale().subscribeVisibleTimeRangeChange(v => { if (!v || CHV[id].lock) return; const f = v.from / 86400, t = v.to / 86400; if (Math.abs(f - CHV[id].from) > 1 || Math.abs(t - CHV[id].to) > 1) { CHV[id].from = f; CHV[id].to = t; CHV[id].rng = dR(ser, f, t); } }); } catch (e) {}
+    const st = $('cs_' + id); if (st) st.addEventListener('dblclick', () => { delete CHV[id]; const y = window.scrollY; render(); window.scrollTo(0, y); }); }
   const used = new Set(); bands.forEach(x => x.hb.forEach(h => used.add(h[1])));
-  $('lg_' + id).innerHTML = on.map(x => `<span><i style="background:${KCOL(x.k)}"></i>${esc(x.nm)}</span>`).join('') + (fut.length ? `<span><i style="background:transparent;border-top:2px dashed var(--mut);height:0"></i>Ausblick 30 Jahre (Mitte${on.filter(z => !z.noOut).length <= 2 ? ', schlechteste/beste 10 %' : ''}) – aus der Geschichte seit 1929, keine Vorhersage</span>` : '') + (used.size ? `<br><small class="mut">Band unten = wo lag das Geld: </small>${[...used].map(a => `<span><i style="background:${ACOL[a] || '#888'}"></i>${esc(ANM[a] || a)}</span>`).join('')}` : '');
+  $('lg_' + id).innerHTML = on.map(x => `<span><i style="background:${KCOL(x.k)}"></i>${esc(x.nm)}</span>`).join('') + (on.length === 2 ? `<span><i style="background:rgba(34,197,94,.5)"></i>grün = ${esc((on.filter(x => x.mess).length === 1 ? on.find(x => !x.mess) : on[0]).nm)} vorn</span><span><i style="background:rgba(239,68,68,.5)"></i>rot = dahinter</span>` : on.length > 2 ? '<span class="mut">Grün/Rot-Fläche erscheint bei genau zwei Linien</span>' : '') + (fut.length ? `<span><i style="background:transparent;border-top:2px dashed var(--mut);height:0"></i>Ausblick 30 Jahre (Mitte${on.filter(z => !z.noOut).length <= 2 ? ', schlechteste/beste 10 %' : ''}) – aus der Geschichte seit 1929, keine Vorhersage</span>` : '') + (used.size ? `<br><small class="mut">Band unten = wo lag das Geld: </small>${[...used].map(a => `<span><i style="background:${ACOL[a] || '#888'}"></i>${esc(ANM[a] || a)}</span>`).join('')}` : '');
   // Überlagerung: Heute-Linie, abgetönte Zukunft, Bänder
+  const TT = [...new Set(ser.flatMap(x => x.d.map(p => p[0])))].sort((a, b) => a - b);
   const ov = document.createElement('canvas'); ov.style.cssText = 'position:absolute;left:0;top:0;pointer-events:none;z-index:3'; el.appendChild(ov);
   const paint = () => { try { const W = el.clientWidth, Hh = el.clientHeight, dpr = window.devicePixelRatio || 1; ov.width = W * dpr; ov.height = Hh * dpr; ov.style.width = W + 'px'; ov.style.height = Hh + 'px'; const g = ov.getContext('2d'); g.scale(dpr, dpr); g.clearRect(0, 0, W, Hh);
-      const ts = ch.timeScale(), X = t => ts.timeToCoordinate(t * 86400), axH = 28, pw = W - (ch.priceScale('right').width ? ch.priceScale('right').width() : 60);
+      const ts = ch.timeScale(), X = t => { let lo = 0, hi = TT.length - 1; if (!TT.length) return null; if (t <= TT[0]) t = TT[0]; else { while (lo < hi) { const m = (lo + hi + 1) >> 1; if (TT[m] <= t) lo = m; else hi = m - 1; } t = TT[lo]; } return ts.timeToCoordinate(t * 86400); }, axH = 28, pw = W - (ch.priceScale('right').width ? ch.priceScale('right').width() : 60);
       if (fut.length) { const x0 = X(lastT); if (x0 != null && isFinite(x0)) { g.fillStyle = 'rgba(148,163,184,.08)'; g.fillRect(x0, 0, Math.max(0, pw - x0), Hh - axH); g.strokeStyle = 'rgba(148,163,184,.9)'; g.setLineDash([4, 3]); g.beginPath(); g.moveTo(x0 + .5, 0); g.lineTo(x0 + .5, Hh - axH); g.stroke(); g.setLineDash([]); g.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--mut') || '#999'; g.font = '11px Inter, sans-serif'; g.fillText('heute · ab hier Ausblick', Math.min(x0 + 4, pw - 130), 12); } }
+      if (on.length === 2) { const ms = on.filter(x => x.mess), A = ms.length === 1 ? on.find(x => !x.mess) : on[0], B = on.find(x => x !== A), sA = ser[on.indexOf(A)]._s;
+        if (sA) { const Bd = B.d, bAt = t => { let lo = 0, hi = Bd.length - 1; if (t < Bd[0][0]) return null; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (Bd[m][0] <= t) lo = m; else hi = m - 1; } return Bd[lo][1]; };
+          let prev = null; for (const [t, v] of A.d) { const w = bAt(t), x = X(t); if (w == null || x == null) { prev = null; continue; } const ya = sA.priceToCoordinate(v), yb = sA.priceToCoordinate(w); if (ya == null || yb == null) { prev = null; continue; }
+            if (prev && x > prev[0]) { g.fillStyle = (v + prev[3]) >= (w + prev[4]) ? 'rgba(34,197,94,.22)' : 'rgba(239,68,68,.22)'; g.beginPath(); g.moveTo(prev[0], prev[1]); g.lineTo(x, ya); g.lineTo(x, yb); g.lineTo(prev[0], prev[2]); g.closePath(); g.fill(); }
+            prev = [x, ya, yb, v, w]; } } }
       bands.forEach((x, bi) => { const y = Hh - axH - (bands.length - bi) * 8; g.fillStyle = KCOL(x.k); g.beginPath(); g.arc(4, y + 3, 3, 0, 7); g.fill();
         x.hb.forEach((h, j) => { const a = X(h[0]), nx = j + 1 < x.hb.length ? X(x.hb[j + 1][0]) : X(x.d[x.d.length - 1][0]); if (a == null || nx == null) return; const l = Math.max(10, a), r = Math.min(pw, nx); if (r > l) { g.fillStyle = ACOL[h[1]] || '#888'; g.fillRect(l, y, r - l, 6); } }); }); } catch (e) {} };
   setTimeout(paint, 30); try { ch.timeScale().subscribeVisibleLogicalRangeChange(() => requestAnimationFrame(paint)); } catch (e) {} }
@@ -6803,12 +6853,12 @@ let lsSel = store('ls') || 'zweik';
 function renderLS(el){ const X = D.lstr, S = X.s, md = (y, m) => Math.round(Date.UTC(y, m - 1, 1) / 864e5), Y = d => d ? d.slice(0, 4) : '–';
   const MN = {allw: 'S&P 500 halten (auch Ersatz für die Welt)', holdnq: 'Nasdaq 100 halten (vor 1985 S&P als Ersatz)'}, nm = k => MN[k] || PS[k] || k;
   const mk = k => { const L = S[k]; if (!L) return null; const c = L.c.map(([y, m, v]) => [md(y, m), v * 100]), X2 = scaleC(c);
-    return {k, nm: nm(k), mess: !!MN[k], cagr: L.cagr, mdd: L.mdd, w10: L.w10 && L.w10[1] ? L.w10[0] / L.w10[1] * 100 : null, end: X2.end, paid: X2.paid, d: X2.d, hb: (L.hb || []).map(([y, m, a]) => [md(y, m), a])}; };
+    const mi = mddInfo(c); return {k, nm: nm(k), mess: !!MN[k], cagr: SPR() ? paOf(X2.d) : L.cagr, mdd: mi.mdd, mhi: mi.hi, mlo: mi.lo, w10: L.w10 && L.w10[1] ? L.w10[0] / L.w10[1] * 100 : null, end: X2.end, paid: X2.paid, d: X2.d, hb: (L.hb || []).map(([y, m, a]) => [md(y, m), a])}; };
   const M = ['allw', 'holdnq'].map(mk).filter(Boolean), R = Object.keys(S).filter(k => !MN[k]).map(mk).filter(Boolean).sort((a, b) => b.cagr - a.cagr).map((r, i) => ({...r, i}));
   shownOf('ls', ['allw', 'holdnq', 'zweik', 'zwei']); if (M.length) M[M.length - 1].mlast = 1;
   const yy = v => (v >= 0 ? '+' : '−') + Math.abs(v).toLocaleString('de-DE', {minimumFractionDigits: 1, maximumFractionDigits: 1}) + ' %';
   const cols = [{k: 'sw', l: '', s: false, f: r => swBtn('ls', r.k)}, {k: 'i', l: 'Platz', v: 1, f: r => r.mess ? '<span class="tag l">Messlatte</span>' : r.i + 1}, {k: 'nm', l: 'Strategie', f: r => `<b>${esc(r.nm)}</b>`}, {k: 'end', l: 'Endwert', v: 1, f: r => eur0(r.end)},
-    {k: 'cagr', l: 'pro Jahr', v: 1, f: r => yy(r.cagr), c: r => r.mess ? '' : r.cagr > S.allw.cagr ? 'up' : 'dn'}, {k: 'mdd', l: 'größter Rückgang', v: 1, f: r => pc(r.mdd), c: () => 'dn'}, {k: 'w10', l: '10-J.-Fenster vorn', v: 1, f: r => r.k === 'allw' ? '–' : Math.round(r.w10) + ' %'}];
+    {k: 'cagr', l: '<span title="Durchschnitt pro Jahr mit Zinseszins (mit Sparplan: geldgewichtet)">Ø pro Jahr</span>', v: 1, f: r => yy(r.cagr), c: r => r.mess ? '' : r.cagr > S.allw.cagr ? 'up' : 'dn'}, {k: 'mdd', l: '<span title="tiefster Fall vom vorherigen Hoch (Datum: Hoch → Tief)">größter Rückgang</span>', v: 1, f: r => `${pc(r.mdd)}${r.mhi ? `<br><small class="mut">${ddTxt(r)}</small>` : ''}`, c: () => 'dn'}, {k: 'w10', l: '10-J.-Fenster vorn', v: 1, f: r => r.k === 'allw' ? '–' : Math.round(r.w10) + ' %'}];
   el.innerHTML = `<small class="mut">USA ab ${Y(X.from)} · Nasdaq 100 erst ab ${Y(X.nq_from)}, davor rechnet die Regel mit dem S&P 500 als Ersatz · vor Steuern, gehandelt am Folgetag, Bargeld zum Geldmarktzins · Startkapital ${eur0(CAP())}${SPR() ? ` + ${eur0(SPR())} im Monat` : ''}</small>
     <div class="chart" id="ch_ls" style="height:320px;position:relative;margin-top:8px"></div><div class="tstrip" id="cs_ls">${HINT()}</div><div class="legend" id="lg_ls"></div>
     ${isPC() ? sTab2('ls', cols, M, R) : M.map(r => mRow('ls', {...r, ret: r.cagr, diff: null})).join('') + R.map(r => mRow('ls', {...r, ret: r.cagr, diff: null})).join('')}
@@ -7013,8 +7063,20 @@ function rep4(){ let o = `\n== DATEN & FEHLER ==\nWerte geladen: ${D.rows.length
   const bad = (D.log || []).filter(x => !/: ok \(|Strategie .*fertig/.test(x)); o += `\nProtokoll (ohne erfolgreiche Werte), ${bad.length} Zeilen:\n` + bad.join('\n') + '\n';
   const old = D.rows.filter(r => r.d < Math.floor(new Date(D.updated) / 864e5) - 6); if (old.length) o += '\nKurse älter als 6 Tage: ' + old.map(r => `${r.sym} (${dstr(r.d)})`).join(', ') + '\n';
   return o; }
+// v87: alle Werte der Strategieseite (wie in den Tabellen, mit dem eingestellten Zeitraum, Startkapital und Sparplan) – zum Nachprüfen
+function tabText(){ const f = v => v == null || !isFinite(v) ? '–' : (Math.round(v * 10) / 10).toLocaleString('de-DE'), e0 = v => v == null ? '–' : Math.round(v).toLocaleString('de-DE') + ' €';
+  let o = `\n== STRATEGIESEITE: TABELLENWERTE (v87) – Zeitraum ab ${AST()}, Startkapital ${e0(CAP())}, Sparplan ${e0(SPR())}/Monat ==\n`;
+  const blk = (t, X) => { o += `-- ${t} --\nPlatz | Strategie | Endwert | Rendite | Ø pro Jahr | größter Rückgang (Hoch → Tief) | Vorsprung | 5-J. vorn | Note\n`;
+    X.M.forEach(r => o += `Messlatte | ${r.nm} | ${e0(r.end)} | ${f(r.ret)} % | ${f(r.pa)} % | ${f(r.mdd)} % (${ddTxt(r)}) | ${r.k === 'allw' ? '–' : f(r.diff) + ' Pkt.'} | – | –\n`);
+    X.R.forEach(r => o += `${r.i + 1} | ${r.nm} | ${e0(r.end)} | ${f(r.ret)} % | ${f(r.pa)} % | ${f(r.mdd)} % (${ddTxt(r)}) | ${f(r.diff)} Pkt. | ${r.p5 == null ? '–' : Math.round(r.p5) + ' %'} | ${r.note ?? '–'}\n`); };
+  try { blk('Langfristig investieren (nach Steuern)', rowsX('lt')); } catch (e) { o += `Langfrist: ${e}\n`; }
+  try { blk('Altersvorsorgedepot (ohne Steuer, ohne Hebel)', rowsX('av')); } catch (e) { o += `Altersvorsorge: ${e}\n`; }
+  try { const T = tradeX(); o += `-- Trading (ohne Steuern) --\nRegel | Ø pro Jahr | größter Rückgang (Hoch → Tief) | Trades/J. | Ergebnis | Kurve\n`; [...T.M, ...T.R].forEach(r => o += `${r.mess ? 'Messlatte: ' : ''}${r.nm} | ${f(r.ret)} % | ${r.dd == null ? '–' : '−' + f(r.dd) + ' %'} (${ddTxt(r)}) | ${f(r.py)} | ${r.mess ? '–' : r.ok ? 'bestanden' : 'durchgefallen'} | ${TRC(r.k) ? 'ja' : 'nein'}\n`); } catch (e) { o += `Trading: ${e}\n`; }
+  try { const X = D.lstr; if (X && X.s) { o += `-- Langzeit-Check (vor Steuern, USA ab ${String(X.from).slice(0, 4)}, Nasdaq echt ab ${String(X.nq_from || '').slice(0, 4)}) --\nStrategie | Ø pro Jahr | größter Rückgang (Hoch → Tief) | 10-J.-Fenster vorn\n`;
+      Object.keys(X.s).forEach(k => { const L = X.s[k], c = L.c.map(([y, m, v]) => [Math.round(Date.UTC(y, m - 1, 1) / 864e5), v]), mi = mddInfo(c); o += `${k === 'allw' ? 'S&P 500 halten' : k === 'holdnq' ? 'Nasdaq 100 halten' : PS[k] || k} | ${f(L.cagr)} % | ${f(mi.mdd)} % (${mY(mi.hi)} → ${mY(mi.lo)}) | ${L.w10 && L.w10[1] ? Math.round(L.w10[0] / L.w10[1] * 100) + ' %' : '–'}\n`; }); } } catch (e) { o += `Langzeit-Check: ${e}\n`; }
+  return o; }
 async function report(n){ let o = repHead(n);
-  if (n === 1 || n === 5) o += rep1(); if (n === 2 || n === 5) o += await rep2(); if (n === 3 || n === 5) o += rep3(); if (n === 4 || n === 5) o += rep4(); if (n === 5) o += ltText(true);
+  if (n === 1 || n === 5) o += rep1(); if (n === 2 || n === 5) o += await rep2(); if (n === 3 || n === 5) { try { await strLoad(); o += tabText(); } catch (e) { o += `\n(Tabellenwerte: ${e})\n`; } o += rep3(); } if (n === 4 || n === 5) o += rep4(); if (n === 5) o += ltText(true);
   const d = new Date(), p2 = x => String(x).padStart(2, '0'), name = `aktien-paket-${n}-${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}-${p2(d.getHours())}-${p2(d.getMinutes())}.txt`;
   const b = new Blob([o], {type: 'text/plain;charset=utf-8'}), a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = name; document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000); }
 function moreHtml(){ const edit = D.repo ? `https://github.com/${D.repo}/edit/main/wunsch.txt` : '', fails = (D.log || []).filter(x => !/: ok|fertig/.test(x)).slice(-20);
@@ -7726,6 +7788,7 @@ html,body{overflow-x:hidden;max-width:100%}html{touch-action:pan-x pan-y;-webkit
   html:is([data-app=ak],[data-app=hub]) nav#nav button.on{background:var(--acc2);color:var(--acc)}
   html:is([data-app=ak],[data-app=hub]) header{position:fixed!important;top:0;left:0;width:232px;z-index:12;background:transparent!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
   html:is([data-app=ak],[data-app=hub]) header .hrow{max-width:none!important;margin:0!important;padding:20px 18px!important}
+  html[data-app=ak] header{z-index:35!important;pointer-events:none}html[data-app=ak] header .hrow *{pointer-events:auto}   /* v85: Logo, „Aktien“ und Version lagen am PC unter dem Menü */
   html:is([data-app=ak],[data-app=hub]) body>.wrap{max-width:none!important;margin:0 0 0 232px!important;padding:56px 40px 60px!important}
   .dgrid{display:grid;grid-template-columns:1fr 1fr;gap:0 26px;align-items:start}
   .dblk{min-width:0}.dblk.wide{grid-column:1/-1}.dblk>h2:first-child{margin-top:20px}
