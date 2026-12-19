@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 75 – 19.12.2026 02:24
-APP_VERSION = "75 (19.12.2026 02:24)"
+# Aktien-Dashboard – Version 76 – 19.12.2026 04:51
+APP_VERSION = "76 (19.12.2026 04:51)"
 
 # ------------------------------------------------------------------ Kursarchiv (Minutenkurse) – eigener kleiner Lauf, nur Python-Bordmittel (v62/v130, v63/v131: Alpaca + schlanker Abruf)
 #   Aufruf: python3 update.py --archiv <ordner>   (Steuerdatei .github/workflows/kurse.yml, einmal täglich)
@@ -507,7 +507,7 @@ if len(_sys.argv) > 2 and _sys.argv[1] == "--archiv":
                 _old = _js.load(open(_itp)); _skip = str(_old.get("stand", ""))[:10] == _NOW.strftime("%Y-%m-%d")
             except Exception:
                 pass
-        if not _skip:
+        if False and not _skip:   # v76/v138: Intraday-Test gestrichen (verliert in allen Varianten) – letztes Ergebnis bleibt im Archiv
             _r = _sp.run([_sys.executable, _os.path.abspath(__file__), "--itest", _OUT], capture_output=True, text=True, timeout=45 * 60)
             if _r.returncode != 0: _err("Intraday-Test: " + ((_r.stderr or "")[-160:] or f"Abbruch (Code {_r.returncode})"))
             elif _GIT: _sp.run(["git", "-C", _OUT, "add", "--", f"{_b}/itest.json"])
@@ -3147,6 +3147,28 @@ def bnf_run(A, days, yr, rfb, bench, taxr=0.26375, fee=0.001, fix=1.0):
         return {"n": len(L), "r": round(float(np.mean(L)), 3) if L else None, "win": round(100 * float(np.mean([x > 0 for x in L]))) if L else None}
     out["tr"] = {key: {"alle": avg([t[1] for t in L]), "bulle": avg([t[1] for t in L if t[3]]), "baer": avg([t[1] for t in L if not t[3]]),
                        "ruhig": avg([t[1] for t in L if t[4]]), "wild": avg([t[1] for t in L if not t[4]])} for key, L in TR.items()}
+    # v76: Diagnose der Variante ohne Docht/Volumen – woher kommt das Ergebnis? (beste Einzeltrades, Anteil der 10 besten, enge Stopps)
+    try:
+        D_ = []
+        for s, m in M["F20x"].items():
+            last = -10; a = A[s]
+            for j in np.flatnonzero(m):
+                if j < i0 or j - last < 3: continue
+                r = bnf_trade(a, j, n)
+                if r:
+                    e = a["c"][j]; rk = e - a["l"][j] * 0.999
+                    if not (rk > e * 0.005): rk = e * 0.03
+                    D_.append((s, int(days[j]), round(float(rk / e) * 100, 2), round(float(r[0]), 2), round(float(r[0] * rk / e) * 100, 2))); last = j
+        if D_:
+            pc = np.array([x[4] for x in D_]); o_ = np.argsort(-pc); tot = float(pc.sum()); bysym = {}
+            for x in D_: bysym[x[0]] = bysym.get(x[0], 0.0) + x[4]
+            eng = [x[4] for x in D_ if x[2] < 1]
+            out["diag"] = {"n": len(D_), "avg_pct": round(float(pc.mean()), 2), "med_stop": round(float(np.median([x[2] for x in D_])), 2), "win": round(float((pc > 0).mean() * 100)),
+                           "top": [list(D_[i]) for i in o_[:8]], "top10_anteil": round(float(pc[o_[:10]].sum() / tot * 100)) if tot > 0 else None,
+                           "ohne_top10": round(float(np.delete(pc, o_[:10]).mean()), 2) if len(pc) > 20 else None, "syms": [[k, round(v, 1)] for k, v in sorted(bysym.items(), key=lambda kv: -kv[1])[:5]],
+                           "gross": int((pc > 40).sum()), "eng": {"n": len(eng), "avg": round(float(np.mean(eng)), 2) if eng else None}}
+    except Exception as e:
+        out["diag"] = {"err": str(e)[:80]}
     return out
 
 
@@ -3249,11 +3271,7 @@ def mom_test():
     rf = ff["RF"]; mkt = (ff["Mkt-RF"] + ff["RF"]).to_frame("m")
     i12 = i12.reindex(ff.index).dropna(how="all"); i49 = i49.reindex(ff.index).dropna(how="all")
     per = {"h1": ("1927-01-01", "1976-12-01"), "h2": ("1977-01-01", "2099-01-01"), "p00": ("2000-01-01", "2099-01-01")}
-    VAR = [("m12", i12, 3, 1, False, (12, 1), 1), ("m12q", i12, 3, 3, False, (12, 1), 1), ("m12a", i12, 3, 1, True, (12, 1), 1), ("m49", i49, 5, 1, False, (12, 1), 1), ("m49a", i49, 5, 1, True, (12, 1), 1),
-           # v62: andere Rückblicke (jeweils ohne den letzten Monat) und die Umkehr-Strategie (Verlierer der letzten 5 Jahre ohne das letzte Jahr kaufen)
-           ("l3", i12, 3, 1, False, (3, 1), 1), ("l6", i12, 3, 1, False, (6, 1), 1), ("l9", i12, 3, 1, False, (9, 1), 1), ("l1", i12, 3, 1, False, (1, 0), 1),
-           ("re1", i12, 3, 1, 1, (12, 1), 1), ("re3", i12, 3, 1, 3, (12, 1), 1), ("re6", i12, 3, 1, 6, (12, 1), 1),
-           ("rv12", i12, 3, 1, False, (60, 12), -1), ("rv12y", i12, 3, 12, False, (60, 12), -1), ("rv49", i49, 5, 1, False, (60, 12), -1)]
+    VAR = [("m12", i12, 3, 1, False, (12, 1), 1), ("m12q", i12, 3, 3, False, (12, 1), 1), ("m12a", i12, 3, 1, True, (12, 1), 1), ("m49", i49, 5, 1, False, (12, 1), 1), ("m49a", i49, 5, 1, True, (12, 1), 1)]      # v76: Rückblick 1/3/6/9, Wiedereinstieg und Umkehr gestrichen (brachten nichts)
     for pk, (a, b) in per.items():
         o = {}; s0 = pd.Timestamp(a) - pd.DateOffset(months=12)          # 12 Monate Vorlauf für das erste Signal
         sl = lambda D, lead=12: D[(D.index >= pd.Timestamp(a) - pd.DateOffset(months=lead)) & (D.index <= pd.Timestamp(b))]
@@ -3264,6 +3282,13 @@ def mom_test():
             Dd = sl(D, max(12, wn[0]))
             if len(Dd) < 60 + wn[0]: continue
             v, n_o = mom_sim(Dd, rf, top, ev, absf, win=wn, sgn=sg); w, ix2 = cut(v, Dd); o[key] = mom_stats(w, ix2, n_o)
+        try:   # v76: dieselbe Regel ohne Steuer (wie im Altersvorsorgedepot)
+            Dn = sl(i12, 12)
+            for key, absf in (("m12n", False), ("m12an", True)):
+                v, n_o = mom_sim(Dn, rf, 3, 1, absf, tax=False); w, ix2 = cut(v, Dn); o[key] = mom_stats(w, ix2, n_o)
+            hv2, _ = mom_sim(M, rf, 1, 1, False, tax=False); w, ix2 = cut(hv2, M); o["holdn"] = mom_stats(w, ix2)
+        except Exception:
+            pass
         # Einzelaktien-Momentum (vor Kosten und Steuern) gegen Markt (ebenso)
         hi = sl(mo[mo.columns[-1]]); mk = sl(mkt["m"]); hi = hi[hi.index >= pd.Timestamp(a)]; mk = mk[mk.index >= pd.Timestamp(a)]
         gh = (1 + hi.fillna(0)).cumprod().values * 10000; gm = (1 + mk.fillna(0)).cumprod().values * 10000
@@ -3770,6 +3795,151 @@ def stage_rob():
     return out
 
 
+# ------------------------------------------------------------------ v76: HEBEL-TEST – gehebelte Fonds nur im Aufwärtstrend (nur Auswertung)
+#   Idee („Leverage for the Long Run“): Hebel lohnt nur, solange der Markt über seiner 200-Tage-Linie liegt; darunter Tagesgeld.
+#   Schalter: S&P-500-Schluss über Linie × 1,03 → rein, unter Linie × 0,97 → raus (Puffer gegen Hin und Her). Gehandelt zum Schluss desselben Tages; „1 Tag später“ = erst am Folgetag.
+#   Produkte: täglich gehebelter Fonds = Hebel × Tagesrendite − (Hebel − 1) × Tagesgeld-Zins − Kosten (2×: 1 % p.a., 3×: 1,5 % p.a.); Short 1× = −Rendite + 2 × Zins − 1 % p.a.
+#   S&P mit Dividenden (Shiller), Nasdaq ohne. 0,1 % je Wechsel. „ohne Steuer“ = Altersvorsorgedepot bzw. vor Steuer; „nach Steuer“ = normales Depot:
+#   26,375 % auf realisierte Gewinne, 1.000 € frei, Verlustverrechnung, am Ende alles verkauft; Teilfreistellung 30 % nur für ungehebelte Fonds (Hebel-Fonds vorsichtig ohne).
+#   „Futures“: gleiche Regel über Terminkontrakte – nur 0,3 % Kosten p.a., dafür jedes Jahr voll versteuert.
+#   Dazu: alle 10-Jahres-Zeiträume gegen Halten und der Sparplan 150 €/Monat über 20 Jahre (ohne Steuer).
+LEV = {}
+
+
+def lev_sim(R, rfd, plan, years, a, b, tax=True, tfs=None, mtm=False, start=10000.0, fb=1000.0, rate=0.26375, curve=False):
+    """wie stage_sim, aber Teilfreistellung je Anlage (tfs[k], sonst 0,7) und optional jährliche Vollversteuerung (Futures). plan[j] = Anlage ab dem Folgetag."""
+    k = int(plan[a]); V = start; B = start; gain = 0.0; zins = 0.0; carry = 0.0; sw = 0; peak = start; dd = 0.0
+    tfs = tfs or {}; C = np.full(b - a + 1, np.nan) if curve else None
+    if curve: C[0] = V
+    def ytax(extra=0.0):
+        nonlocal gain, zins, carry
+        base = gain + extra + zins + carry
+        if base < 0: carry = base; tx = 0.0
+        else: carry = 0.0; tx = max(0.0, base - fb) * rate
+        gain = 0.0; zins = 0.0
+        return tx if tax else 0.0
+    for j in range(a + 1, b + 1):
+        if k == 0:
+            z = V * rfd[j]; V += z; zins += z
+        else:
+            V *= 1 + R[k][j]
+        nk = int(plan[j])
+        if nk != k:
+            if k: gain += (V * 0.999 - B) * tfs.get(k, 0.7)
+            V *= 0.999; B = V; sw += 1; k = nk
+        if years[j] != years[j - 1]:
+            if mtm and k: gain += (V - B) * tfs.get(k, 1.0); B = V
+            tx = ytax(); f = tx / V if V > 0 else 0; V -= tx; B *= (1 - f) if k else 1
+        peak = max(peak, V); dd = max(dd, 1 - V / peak)
+        if curve: C[j - a] = V
+    end = V - ytax((V - B) * tfs.get(k, 0.7) if k else 0.0)
+    yrs = (b - a) / 252.0
+    o = {"cagr": round(((end / start) ** (1 / max(0.5, yrs)) - 1) * 100, 2) if end > 0 else -100.0, "dd": round(dd * 100, 1), "swy": round(sw / max(0.5, yrs), 1)}
+    return (o, C) if curve else o
+
+
+def lev_buf(px, L=200, b=0.03):
+    """Schalter mit Puffer: 1 = über der L-Tage-Linie (rein ab Linie × (1+b), raus ab Linie × (1−b)). Gibt Zustand je Tag und die Linie."""
+    ma = pd.Series(px).rolling(L, min_periods=L).mean().values; st = 0; out = np.zeros(len(px), np.int8)
+    for j in range(len(px)):
+        m = ma[j]
+        if m == m:
+            if st == 0 and px[j] > m * (1 + b): st = 1
+            elif st == 1 and px[j] < m * (1 - b): st = 0
+        out[j] = st
+    return out, ma
+
+
+def lev_sav(R, rfd, plan, me, starts, L, monthly=150.0):
+    """Sparplan ohne Steuer: 150 € je Monatsende in die Anlage des Plans, 0,1 % je Wechsel. Endwert je Startpunkt (rechnet mit Wachstumsfaktoren, deshalb schnell)."""
+    n = len(plan); pos = np.r_[plan[0], plan[:-1]].astype(int); Rm = np.vstack([rfd] + [np.nan_to_num(R[k]) for k in range(1, len(R))])
+    f = 1 + Rm[pos, np.arange(n)]; f[1:] *= np.where(plan[1:] != plan[:-1], 0.999, 1.0)
+    C = np.cumprod(f); inv = np.zeros(n); inv[me] = 1 / C[me]; P = np.cumsum(inv)
+    return np.array([monthly * C[a + L] * (P[a + L] - P[a]) for a in starts])
+
+
+def lever_test():
+    sx = BOT_IN.get("spx"); nd = BOT_IN.get("ndx"); rfd = BOT_IN.get("rfd")
+    if sx is None or rfd is None or len(sx) < 5000: return {"err": "keine S&P-Tageskurse"}
+    rf = pd.Series(rfd, index=sx.index); out = {"bl": {}}
+    def block(idx, with_q):
+        s = sx.reindex(idx).ffill().values.astype(float); r_f = rf.reindex(idx).ffill().fillna(0).values; n = len(idx)
+        dy = np.zeros(n)
+        try:
+            if SHDF is not None and "d" in SHDF:
+                y = (SHDF["d"] / SHDF["p"]).dropna(); y.index = y.index + pd.offsets.MonthEnd(0)
+                dy = np.nan_to_num(y.reindex(idx, method="ffill").values / 252, nan=0.0)
+        except Exception:
+            pass
+        rs0 = np.r_[0.0, s[1:] / s[:-1] - 1]; rs = rs0 + dy
+        lev = lambda r, L, cost: L * r - (L - 1) * r_f - cost / 252
+        me = [j for j in range(n - 1) if idx[j + 1].month != idx[j].month]
+        def monthly(px, hi, lo=0):
+            mc = px[me]; m10 = pd.Series(mc).rolling(10, min_periods=10).mean().values; p = np.zeros(n, np.int8); cur = hi; k = 0
+            A = {j: ((mc[i] > m10[i]) if m10[i] == m10[i] else True) for i, j in enumerate(me)}
+            for j in range(n):
+                if j in A: cur = hi if A[j] else lo
+                p[j] = cur
+            return p, A
+        sgS, maS = lev_buf(s); vS = pd.Series(rs0).rolling(20, min_periods=15).std().values * np.sqrt(252)
+        late = lambda p: np.r_[p[0], p[:-1]].astype(np.int8)
+        yrs = np.array([x.year for x in idx]); a0 = min(n - 1, 260); mid = (a0 + n - 1) // 2
+        per = {"all": (a0, n - 1), "h1": (a0, mid), "h2": (mid, n - 1)}
+        j00 = int(np.searchsorted(np.array([x.toordinal() for x in idx]), dt.date(2000, 1, 1).toordinal()))
+        if j00 > a0 + 500: per["p00"] = (j00, n - 1)
+        if not with_q:
+            R = [None, rs, lev(rs, 2, 0.01), lev(rs, 3, 0.015), -rs + 2 * r_f - 0.01 / 252, lev(rs, 2, 0.003)]; tfs = {2: 1.0, 3: 1.0, 4: 1.0, 5: 1.0}
+            W = lambda hi, lo=0, sg=sgS: np.where(sg == 1, hi, lo).astype(np.int8)
+            PL = {"hS": np.ones(n, np.int8), "h2": np.full(n, 2, np.int8), "h3": np.full(n, 3, np.int8), "t1": W(1), "t2": W(2), "t3": W(3), "t2l": late(W(2)), "t3l": late(W(3)),
+                  "m2": monthly(s, 2)[0], "t2a": W(2, 1), "ls": W(1, 4), "v2": np.where(sgS == 1, np.where(np.nan_to_num(vS, nan=9) < 0.25, 2, 1), 0).astype(np.int8), "f2": W(5),
+                  "r100": W(2, 0, lev_buf(s, 100)[0]), "r150": W(2, 0, lev_buf(s, 150)[0]), "r250": W(2, 0, lev_buf(s, 250)[0]), "rb1": W(2, 0, lev_buf(s, 200, 0.01)[0]), "rb5": W(2, 0, lev_buf(s, 200, 0.05)[0])}
+            MTM = {"f2"}; ref = ["hS"]; cmpk = ["t2", "t2l", "t3"]; savk = ["hS", "t1", "t2", "t2l", "t3", "m2"]
+            jetzt = {"sp_ueber": bool(sgS[-1]), "sp_abst": round(float(s[-1] / maS[-1] - 1) * 100, 1) if maS[-1] == maS[-1] else None, "vol_sp": round(float(vS[-1]) * 100, 1) if vS[-1] == vS[-1] else None}
+            ch = np.flatnonzero(np.diff(sgS) != 0); jetzt["seit"] = str(idx[ch[-1] + 1].date()) if len(ch) else None
+        else:
+            q = nd.reindex(idx).ffill().values.astype(float); rq = np.r_[0.0, q[1:] / q[:-1] - 1]
+            sgQ, maQ = lev_buf(q); vQ = pd.Series(rq).rolling(20, min_periods=15).std().values * np.sqrt(252)
+            R = [None, rs, rq, lev(rq, 2, 0.01), lev(rs, 2, 0.01), lev(rq, 3, 0.015)]; tfs = {3: 1.0, 4: 1.0, 5: 1.0}
+            both = (sgS == 1) & (sgQ == 1); mS, As = monthly(s, 1); mQ, Aq = monthly(q, 1)
+            s3m = np.where(mQ == 1, 2, np.where(mS == 1, 1, 0)).astype(np.int8)
+            PL = {"hS": np.ones(n, np.int8), "hQ": np.full(n, 2, np.int8), "hQ2": np.full(n, 3, np.int8), "s3m": s3m, "s3d": np.where(sgQ == 1, 2, np.where(sgS == 1, 1, 0)).astype(np.int8),
+                  "z2": np.where(sgS == 1, 2, 0).astype(np.int8), "zq": np.where(sgQ == 1, 2, 0).astype(np.int8), "t2": np.where(sgS == 1, 4, 0).astype(np.int8),
+                  "q2s": np.where(sgS == 1, 3, 0).astype(np.int8), "q2q": np.where(sgQ == 1, 3, 0).astype(np.int8), "q2b": np.where(both, 3, 0).astype(np.int8),
+                  "q2v": np.where(both, np.where(np.nan_to_num(vQ, nan=9) < 0.30, 3, 2), 0).astype(np.int8), "q3s": np.where(sgS == 1, 5, 0).astype(np.int8)}
+            PL["q2sl"] = late(PL["q2s"]); PL["z2l"] = late(PL["z2"])
+            MTM = set(); ref = ["hS", "hQ"]; cmpk = ["z2", "s3d", "q2s", "q2sl"]; savk = ["hS", "hQ", "s3m", "s3d", "z2", "q2s", "q2sl", "hQ2"]
+            jetzt = {"nd_ueber": bool(sgQ[-1]), "nd_abst": round(float(q[-1] / maQ[-1] - 1) * 100, 1) if maQ[-1] == maQ[-1] else None, "vol_nd": round(float(vQ[-1]) * 100, 1) if vQ[-1] == vQ[-1] else None}
+        o = {"von": str(idx[a0].date()), "bis": str(idx[-1].date()), "per": {}, "jetzt": jetzt}
+        for pk, (a, b) in per.items():
+            x = {"from": str(idx[a].year), "to": str(idx[b].year)}
+            for key, p in PL.items():
+                x[key] = {"vor": lev_sim(R, r_f, p, yrs, a, b, tax=False, tfs=tfs, mtm=key in MTM), "nach": lev_sim(R, r_f, p, yrs, a, b, tax=True, tfs=tfs, mtm=key in MTM)}
+            o["per"][pk] = x
+        # alle 10-Jahres-Zeiträume (ohne Steuer) gegen Halten
+        CV = {k: lev_sim(R, r_f, PL[k], yrs, a0, n - 1, tax=False, tfs=tfs, curve=True)[1] for k in set(cmpk + ref)}; K10 = 2520; o["z10"] = {}
+        if n - a0 > K10 + 500:
+            g = lambda c: (c[K10:] / c[:-K10]) ** 0.1 - 1
+            for k in cmpk:
+                a_ = g(CV[k]); o["z10"][k] = {r: {"besser": round(float((a_ > g(CV[r])).mean() * 100)), "med": [round(float(np.median(a_)) * 100, 1), round(float(np.median(g(CV[r]))) * 100, 1)],
+                                                  "schlecht": [round(float(a_.min()) * 100, 1), round(float(g(CV[r]).min()) * 100, 1)]} for r in ref}
+        # schlechteste Tage und Jahre der Hebel-Regel
+        k0 = "t2l" if not with_q else "q2sl"; c = CV.get(k0) if k0 in CV else lev_sim(R, r_f, PL[k0], yrs, a0, n - 1, tax=False, tfs=tfs, curve=True)[1]
+        d1 = np.r_[0.0, c[1:] / c[:-1] - 1]; w = np.argsort(d1)[:3]; o["tage"] = [[str(idx[a0 + int(i)].date()), round(float(d1[i]) * 100, 1)] for i in w]
+        ys = pd.Series(c, index=idx[a0:]).groupby(yrs[a0:]).last().pct_change().dropna(); o["jahre"] = [[int(y), round(float(v) * 100)] for y, v in ys.nsmallest(3).items()]
+        o["drin"] = round(float((PL[k0][a0:] != 0).mean()) * 100)
+        # Sparplan 150 €/Monat, 20 Jahre, ohne Steuer
+        L = 20 * 252; starts = [j for i, j in enumerate(me) if i % 3 == 0 and j + L < n and j >= a0]
+        if starts:
+            res = {k: lev_sav(R, r_f, PL[k], me, starts, L) for k in savk}; rh = res["hS"]
+            o["sp"] = {"n": len(starts), "von": str(idx[starts[0]].year), "bis": str(idx[starts[-1]].year), "v": {k: {"median": int(np.median(v)), "schlecht": int(v.min()), "p10": int(np.percentile(v, 10)),
+                       "besser": None if k == "hS" else round(float((v > rh).mean() * 100))} for k, v in res.items()}}
+        return o
+    out["bl"]["S"] = block(sx.index, False)
+    if nd is not None and len(nd) >= 2500:
+        out["bl"]["Q"] = block(sx.index[sx.index >= nd.index[0]], True)
+    return out
+
+
 def itest_load(base):
     # v73/v134: Ergebnis des Intraday-Tests aus dem Kursarchiv-Zweig „kurse“ (läuft im Kursarchiv-Lauf, weil nur der die Minutenkurse hat)
     try:
@@ -3779,7 +3949,7 @@ def itest_load(base):
         with _u.urlopen(f"https://raw.githubusercontent.com/{repo}/kurse/{base}/itest.json?t={int(time.time())}", timeout=20) as r:
             return json.loads(r.read().decode())
     except Exception as e:
-        return {"err": "noch kein Ergebnis – kommt mit dem nächsten Kursarchiv-Lauf" if "404" in str(e) else str(e)[:100]}
+        return {"err": "gestrichen (v76) – mit echten Minutenkursen nachgerechnet (QQQ, SPY 2016–2026): keine der 7 Regeln verdient Geld (−12 % bis +0,1 % p.a.), in beiden Hälften" if "404" in str(e) else str(e)[:100]}
 
 
 def tv_out():
@@ -4605,7 +4775,7 @@ def main():
     except Exception as e:
         log(f"Turtle-Test: {e}")
     try:   # v60: Price-Action-Test (Tages- und Stundenkurse)
-        t0_ = time.time(); PA.update(pa_aktien(calD, np.asarray(P["ALLW"], float), rfd, [k for k in S if meta.get(k, {}).get("art") == "A"])); log(f"Price-Action-Test: {round(time.time() - t0_)} s, Tag {(PA.get('d') or {}).get('n')} / Stunde {(PA.get('h') or {}).get('n')} Aktien")
+        PA.clear(); PA["aus"] = "v76"; log("Price-Action-Test: gestrichen (v76) – in allen Varianten weit hinter dem Halten")
     except Exception as e:
         log(f"Price-Action-Test: {e}")
     try:
@@ -4648,6 +4818,10 @@ def main():
                 ROB.clear(); ROB.update(stage_rob()); log("Drei-Stufen-Gegenprobe: fertig")
             except Exception as e:
                 STG["mix"] = {"err": str(e)[:120]}
+            try:   # v76: Hebel-Test
+                t1_ = time.time(); LEV.clear(); LEV.update(lever_test()); log(f"Hebel-Test: {round(time.time() - t1_)} s")
+            except Exception as e:
+                LEV.clear(); LEV["err"] = str(e)[:120]; log(f"Hebel-Test: {e}")
         except Exception as e:
             log(f"Drei-Stufen-Test: {e}")
     except Exception as e:
@@ -4660,7 +4834,7 @@ def main():
     names = {k: meta[k]["n"] for k in meta}
     payload = {"v": APP_VERSION, "updated": now.isoformat(timespec="seconds"), "rows": rows, "strats": STRATS, "pstrats": PSTRATS, "prules": PRULES, "names": names,
                "rf": rf, "rfsrc": rf_src, "infl": infl, "inflsrc": infl_src, "bmsrc": " → ".join(src), "repo": os.environ.get("GITHUB_REPOSITORY", ""),
-               "kq": KQ, "tt5": TT5, "pa": PA, "mom": MOMT, "bot": BOT, "stg": STG, "sav": SAV, "rob": ROB, "bnf": BNF, "itest": itest_load("m1"), "avd": AVD, "tv": tv_out(), "zts": zt_surv(), "zt": {k: {"syms": v["syms"], "n1": len(v["x1"]), "n3": len(v["x3"]), "r1": round(float(np.mean(v["r1"])), 1) if v["r1"] else None, "r3": round(float(np.mean(v["r3"])), 1) if v["r3"] else None,
+               "kq": KQ, "tt5": TT5, "pa": PA, "mom": MOMT, "bot": BOT, "stg": STG, "sav": SAV, "rob": ROB, "lev": LEV, "bnf": BNF, "itest": itest_load("m1"), "avd": AVD, "tv": tv_out(), "zts": zt_surv(), "zt": {k: {"syms": v["syms"], "n1": len(v["x1"]), "n3": len(v["x3"]), "r1": round(float(np.mean(v["r1"])), 1) if v["r1"] else None, "r3": round(float(np.mean(v["r3"])), 1) if v["r3"] else None,
                           "x1": round(float(np.mean(v["x1"])), 1) if v["x1"] else None, "x3": round(float(np.mean(v["x3"])), 1) if v["x3"] else None,
                           "m1": round(float(np.median(v["x1"])), 1) if v["x1"] else None, "m3": round(float(np.median(v["x3"])), 1) if v["x3"] else None,
                           "w1": round(sum(1 for x in v["x1"] if (x > 0) == (k[1] == "b")) / len(v["x1"]) * 100) if v["x1"] else None,
@@ -5967,14 +6141,30 @@ function rep3(){ const A = D.rows.filter(r => r.art === 'A'), W = A.filter(r => 
     if (B.pick) (x => o += x + "\n")(`Jahr für Jahr gewählte Schwelle: ${Object.entries(B.pick).map(([y, k]) => y + ' ' + k).join(', ')}`);
     if (B.tr) { (x => o += x + "\n")('Einzeltrades vor Kosten, Ø R (Anzahl, Treffer): alle | Messlatte über 200-Tage-Linie (Bulle) | darunter (Bär) | ruhige Werte | wilde Werte');
       const a = x => x && x.n ? `${f(x.r)} R (${x.n}, ${x.win} %)` : '–';
-      Object.keys(B.tr).forEach(k => { const t = B.tr[k]; (x => o += x + "\n")(`${N[k] || k}: ${a(t.alle)} | ${a(t.bulle)} | ${a(t.baer)} | ${a(t.ruhig)} | ${a(t.wild)}`); }); } }
+      Object.keys(B.tr).forEach(k => { const t = B.tr[k]; (x => o += x + "\n")(`${N[k] || k}: ${a(t.alle)} | ${a(t.bulle)} | ${a(t.baer)} | ${a(t.ruhig)} | ${a(t.wild)}`); }); }
+    const G = B.diag; if (G && G.n) { const dd = d => new Date(d * 864e5).toISOString().slice(0, 10);
+      (x => o += x + "\n")(`Diagnose „ohne Docht/Volumen“ (v76): ${G.n} Einzeltrades, Ø ${f(G.avg_pct)} % je Trade vor Kosten (Treffer ${G.win} %), mittlerer Stopp-Abstand ${f(G.med_stop)} % · die 10 besten Trades liefern ${G.top10_anteil ?? '–'} % der Summe, ohne sie Ø ${f(G.ohne_top10)} % · Trades über +40 %: ${G.gross} · Stopp enger als 1 %: ${G.eng.n} Trades, Ø ${f(G.eng.avg)} %`);
+      (x => o += x + "\n")(`beste Trades (Wert, Tag, Stopp-Abstand, R, Ergebnis): ${G.top.map(t => `${t[0]} ${dd(t[1])} ${f(t[2])} % ${f(t[3])} R +${f(t[4])} %`).join(' · ')}`);
+      (x => o += x + "\n")(`größter Beitrag je Wert (Summe %): ${G.syms.map(t => `${t[0]} ${f(t[1])}`).join(', ')} · Nachrechnung mit sauberen US-Kursen (105 Großwerte, 2016–2026): nur 1,5 % p.a. – der Ausreißer ist dort nicht bestätigt.`); }
+    else if (G && G.err) (x => o += x + "\n")(`Diagnose: ${G.err}`); }
   else if (B && B.err) (x => o += x + "\n")(`\n== BNF-TEST (v74/v136): ${B.err}`); }
+  { const Lv = D.lev || {}; if (Lv.bl) { const e = x => Number(x).toLocaleString('de-DE') + ' €', P = {all: 'gesamt', h1: '1. Hälfte', h2: '2. Hälfte', p00: 'ab 2000'};
+      const NS = {hS: 'S&P 500 halten', h2: '2× halten', h3: '3× halten', t1: '1× über 200-Tage-Linie ±3 %, sonst Tagesgeld', t2: '2× über Linie ±3 %, sonst Tagesgeld', t3: '3× über Linie ±3 %, sonst Tagesgeld', t2l: '2× über Linie, 1 Tag später gehandelt', t3l: '3× über Linie, 1 Tag später gehandelt', m2: '2× über 10-Monats-Linie (Monatsende)', t2a: '2× über Linie, darunter 1×', ls: '1× über Linie, darunter Short 1×', v2: '2× über Linie nur bei Schwankung unter 25 %, sonst 1×', f2: '2× über Linie mit Futures (jedes Jahr versteuert)', r100: 'Gegenprobe 2×: 100-Tage-Linie', r150: 'Gegenprobe 2×: 150-Tage-Linie', r250: 'Gegenprobe 2×: 250-Tage-Linie', rb1: 'Gegenprobe 2×: Puffer ±1 %', rb5: 'Gegenprobe 2×: Puffer ±5 %'};
+      const NQ = {hS: 'S&P 500 halten', hQ: 'Nasdaq 100 halten', hQ2: 'Nasdaq 2× halten', s3m: 'Drei Stufen (Monatsende, wie bisher)', s3d: 'Drei Stufen täglich (200-Tage-Linie ±3 %)', z2: 'Zwei Stufen: Nasdaq, solange S&P über Linie ±3 %, sonst Tagesgeld', z2l: 'Zwei Stufen, 1 Tag später gehandelt', zq: 'Nasdaq, solange Nasdaq über eigener Linie', t2: 'S&P 2× über Linie (zum Vergleich)', q2s: 'Nasdaq 2×, solange S&P über Linie ±3 %', q2sl: 'Nasdaq 2× (S&P-Schalter), 1 Tag später gehandelt', q2q: 'Nasdaq 2× nach eigener Linie', q2b: 'Nasdaq 2× nur wenn beide über Linie', q2v: 'Nasdaq 2× wenn beide über Linie und Schwankung unter 30 %, sonst 1×', q3s: 'Nasdaq 3×, solange S&P über Linie'};
+      o += `\n== HEBEL-TEST (v76, nur Auswertung): gehebelte Fonds nur im Aufwärtstrend ==\nSchalter: S&P-500-Schluss über 200-Tage-Linie × 1,03 → rein, unter Linie × 0,97 → raus, sonst Tagesgeld. Gehebelter Fonds = Hebel × Tagesrendite − Finanzierung zum Tagesgeld-Zins − Kosten (2×: 1 %, 3×: 1,5 % p.a.). 0,1 % je Wechsel. „ohne Steuer“ = Altersvorsorgedepot/vor Steuer, „nach Steuer“ = normales Depot (26,4 %, 1.000 € frei, Hebel-Fonds ohne Teilfreistellung, am Ende alles verkauft). S&P mit Dividenden, Nasdaq ohne.\n`;
+      for (const [bk, N, ttl] of [['S', NS, 'S&P 500'], ['Q', NQ, 'Nasdaq 100 mit S&P-Schalter']]) { const B = Lv.bl[bk]; if (!B) continue;
+        o += `--- ${ttl} (${B.von} bis ${B.bis}) ---\n` + Object.keys(P).filter(k => B.per[k]).map(k => { const X = B.per[k]; return `-- ${P[k]} (${X.from}–${X.to}) --\n` + Object.keys(N).filter(v => X[v]).map(v => `${N[v]}: ohne Steuer ${f1(X[v].vor.cagr)} % p.a., nach Steuer ${f1(X[v].nach.cagr)} %, Rückgang ${f1(X[v].vor.dd)} %, ${f1(X[v].vor.swy)} Wechsel/J.`).join('\n'); }).join('\n') + '\n';
+        const Z = B.z10 || {}; if (Object.keys(Z).length) o += `-- alle 10-Jahres-Zeiträume, ohne Steuer --\n` + Object.keys(Z).map(k => Object.keys(Z[k]).map(r => `${N[k]} gegen ${N[r]}: besser in ${Z[k][r].besser} % · Median ${f1(Z[k][r].med[0])} % vs ${f1(Z[k][r].med[1])} % p.a. · schlechtester ${f1(Z[k][r].schlecht[0])} % vs ${f1(Z[k][r].schlecht[1])} %`).join('\n')).join('\n') + '\n';
+        if (B.sp) o += `-- Sparplan 150 €/Monat über 20 Jahre, ohne Steuer, ${B.sp.n} Zeiträume (Start ${B.sp.von}–${B.sp.bis}): Median / schlechteste 10 % / schlechtester Fall · wie oft besser als S&P halten --\n` + Object.keys(B.sp.v).map(k => { const x = B.sp.v[k]; return `${N[k]}: ${e(x.median)} / ${e(x.p10)} / ${e(x.schlecht)}${x.besser != null ? ` · ${x.besser} %` : ''}`; }).join('\n') + '\n';
+        o += `Hebel-Regel (${bk === 'S' ? '2× S&P' : 'Nasdaq 2× mit S&P-Schalter'}, 1 Tag später gehandelt): investiert in ${B.drin} % der Zeit · schlechteste Tage ${(B.tage || []).map(t => `${t[0]} ${f1(t[1])} %`).join(', ')} · schlechteste Jahre ${(B.jahre || []).map(t => `${t[0]} ${t[1]} %`).join(', ')}\n`;
+        const J = B.jetzt || {}; o += bk === 'S' ? `Stand jetzt: S&P ${J.sp_ueber ? 'ÜBER' : 'UNTER'} der Linie (Schalter ${J.sp_ueber ? 'an: Hebel' : 'aus: Tagesgeld'}${J.seit ? ' seit ' + J.seit : ''}), Abstand zur 200-Tage-Linie ${J.sp_abst != null ? f1(J.sp_abst) + ' %' : '–'}, Schwankung ${J.vol_sp != null ? f1(J.vol_sp) + ' %' : '–'}\n` : `Stand jetzt: Nasdaq ${J.nd_ueber ? 'über' : 'unter'} seiner Linie, Abstand ${J.nd_abst != null ? f1(J.nd_abst) + ' %' : '–'}, Schwankung ${J.vol_nd != null ? f1(J.vol_nd) + ' %' : '–'}\n`; } }
+    else if (Lv.err) o += `\n== HEBEL-TEST (v76) ==\n${Lv.err}\n`; }
   { const R = D.rob || {}; if (R.v) { const e = x => Number(x).toLocaleString('de-DE') + ' €', g = x => x ? `${f1(x.cagr)} % (Rückg. ${f1(x.dd)} %)` : '–';
       const nm = k => k === 'hS' ? 'S&P 500 halten' : k[0] === 'L' ? `${k.slice(1)} Mon., Monatsende` : `10 Mon., am ${k.slice(1)}.`;
       o += `\n== GEGENPROBE DREI STUFEN (v72, ohne Steuer wie im Altersvorsorgedepot) ==\nLinienlänge 1–12 Monate (1 = über dem Vorschluss) und Stichtag statt Monatsende. Einmalanlage p.a.: gesamt ${(R.per.all||[]).join('–')} | 1. Hälfte | 2. Hälfte · Sparplan 150 €/Monat, 20 J., ${R.n} Zeiträume: Median / schlechtester Fall / wie oft besser als S&P\n`
         + Object.keys(R.v).map(k => { const x = R.v[k]; return `${nm(k)}: ${g(x.all)} | ${g(x.h1)} | ${g(x.h2)} · ${x.sp ? `${e(x.sp.median)} / ${e(x.sp.schlecht)}${x.sp.besser != null ? ` / ${x.sp.besser} %` : ''}` : '–'}`; }).join('\n') + '\n'; }
     else if (R.err) o += `\n== GEGENPROBE DREI STUFEN (v72) ==\n${R.err}\n`; }
-  { const S = D.sav || {}; if (S.v) { const N = {hS: 'S&P 500 halten (für Welt-ETF)', hQ: 'Nasdaq 100 halten', halb: 'halb/halb halten', mS: 'Monatsregel S&P', s3: 'Drei Stufen', zeit: 'Nasdaq-Anteil nach Zeit', teuer: 'Nasdaq-Anteil nach Teuerung', woche: 'Drei Stufen Wochenkerzen'}, e = x => Number(x).toLocaleString('de-DE') + ' €';
+  { const S = D.sav || {}; if (S.v) { const N = {hS: 'S&P 500 halten (für Welt-ETF)', hQ: 'Nasdaq 100 halten', halb: 'halb/halb halten', mS: 'Monatsregel S&P', s3: 'Drei Stufen', zeit: 'Nasdaq-Anteil nach Zeit'}, e = x => Number(x).toLocaleString('de-DE') + ' €';
       o += `\n== SPARPLAN-TEST ALTERSVORSORGEDEPOT (v70, ohne Steuer, 150 €/Monat, 20 Jahre) ==\n${S.n} Zeiträume, Start ${S.von}–${S.bis}, eingezahlt je ${e(S.eingezahlt)}. Endwert: Mittel / Median / schlechtester 10 % / schlechtester Fall · wie oft besser als S&P halten\n`
         + Object.keys(N).filter(k => S.v[k]).map(k => { const x = S.v[k]; return `${N[k]}: ${e(x.mittel)} / ${e(x.median)} / ${e(x.p10)} / ${e(x.schlecht)}${x.besser != null ? ` · in ${x.besser} % der Fälle besser` : ''}`; }).join('\n') + '\n'; }
     else if (S.err) o += `\n== SPARPLAN-TEST (v70) ==\n${S.err}\n`; }
@@ -5984,7 +6174,7 @@ function rep3(){ const A = D.rows.filter(r => r.art === 'A'), W = A.filter(r => 
         + Object.keys(P).filter(k => G.per[k]).map(k => { const X = G.per[k]; return `-- ${P[k]} (${X.from}–${X.to}) --\n` + Object.keys(N).filter(v => X[v]).map(v => `${N[v]}: vor Steuer ${st(X[v].vor)} p.a., nach Steuer ${st(X[v].nach)} p.a., Rückgang ${f1(X[v].vor.dd)} %, ${f1(X[v].vor.swy)} Wechsel/J.`).join('\n'); }).join('\n')
         + (G.jetzt ? `\nStand jetzt: Nasdaq ${G.jetzt.nasdaq_ueber ? 'über' : 'unter'} seiner 10-Monats-Linie, S&P ${G.jetzt.sp_ueber ? 'über' : 'unter'} seiner.` : '') + '\n'; }
     else if (G.err) o += `\n== DREI-STUFEN-TEST (v68) ==\n${G.err}\n`;
-    const M = G.mix || {}; if (M.per) { const N = {hS: 'S&P 500 halten', halb: 'halb Nasdaq / halb S&P halten', s3: 'Drei Stufen (wie v68, ab hier gleicher Zeitraum)', zeit: 'Nasdaq-Anteil nach ZEIT (12 Mon. 100 %, dann −25 Pkt./Jahr)', teuer: 'Nasdaq-Anteil nach TEUERUNG (Nasdaq/S&P gegen 5-J.-Schnitt)', woche: 'Drei Stufen mit WOCHENKERZEN (43-Wochen-Linie)'};
+    const M = G.mix || {}; if (M.per) { const N = {hS: 'S&P 500 halten', halb: 'halb Nasdaq / halb S&P halten', s3: 'Drei Stufen (wie v68, ab hier gleicher Zeitraum)', zeit: 'Nasdaq-Anteil nach ZEIT (12 Mon. 100 %, dann −25 Pkt./Jahr)'};
       const P = {all: 'gesamt', h1: '1. Hälfte', h2: '2. Hälfte', p00: 'ab 2000'}, st = x => `${f1(x.cagr)} %`;
       o += `-- v69: Nasdaq-Anteil schrittweise abbauen + Wochenkerzen (S&P unter Linie → alles Tagesgeld; Umschichtung ab 10 Punkten Änderung; Steuer wie v67) --\n`
         + Object.keys(P).filter(k => M.per[k]).map(k => { const X = M.per[k]; return `${P[k]} (${X.from}–${X.to}):\n` + Object.keys(N).filter(v => X[v]).map(v => `   ${N[v]}: vor Steuer ${st(X[v].vor)}, nach Steuer ${st(X[v].nach)}, Rückgang ${f1(X[v].vor.dd)} %, ${f1(X[v].vor.swy)} Orders/J.`).join('\n'); }).join('\n')
@@ -6007,6 +6197,7 @@ function rep3(){ const A = D.rows.filter(r => r.art === 'A'), W = A.filter(r => 
   { const MO = D.mom || {}; if (MO.h1 || MO.h2) { const st = x => x ? `${f1(x.cagr)} % p.a., Rückgang ${f1(x.dd)} %${x.opy != null ? `, ${f1(x.opy)} Orders/J.` : ''}` : '–';
       const N = {hold: 'US-Gesamtmarkt halten', m12: `${MO.n12} Branchen, Top 3, monatlich`, m12q: `${MO.n12} Branchen, Top 3, vierteljährlich`, m12a: `${MO.n12} Branchen, Top 3, nur wenn besser als Tagesgeld`, m49: `${MO.n49} Branchen, Top 5, monatlich`, m49a: `${MO.n49} Branchen, Top 5, nur wenn besser als Tagesgeld`, re1: 'v64: Top 3, Tagesgeld-Filter, Wiedereinstieg schon nach 1 guten Monat', re3: 'v64: Top 3, Tagesgeld-Filter, Wiedereinstieg nach 3 guten Monaten', re6: 'v64: Top 3, Tagesgeld-Filter, Wiedereinstieg nach 6 guten Monaten', l1: 'v62: Rückblick 1 Monat', l3: 'v62: Rückblick 3 Monate (ohne letzten)', l6: 'v62: Rückblick 6 Monate (ohne letzten)', l9: 'v62: Rückblick 9 Monate (ohne letzten)', rv12: `v62: UMKEHR ${MO.n12} Branchen – 3 größte Verlierer der letzten 5 Jahre (ohne letztes Jahr), monatlich`, rv12y: `v62: UMKEHR ${MO.n12} Branchen – dasselbe, nur einmal im Jahr`, rv49: `v62: UMKEHR ${MO.n49} Branchen – 5 größte Verlierer`};
       const P = {h1: '1. Hälfte', h2: '2. Hälfte', p00: 'seit 2000'};
+      N.holdn = 'v76: US-Gesamtmarkt halten – OHNE Steuer (Altersvorsorgedepot)'; N.m12n = `v76: ${MO.n12} Branchen, Top 3, monatlich – OHNE Steuer`; N.m12an = `v76: ${MO.n12} Branchen, Top 3, nur wenn besser als Tagesgeld – OHNE Steuer`;
       o += `\n== MOMENTUM-TEST (v61, Kenneth-French-Daten inkl. verschwundener Firmen, nur Auswertung) ==\nMonatsende: Branchen mit der besten Rendite der letzten 12 Monate ohne den letzten Monat kaufen, gleich gewichtet; nur ausscheidende Branchen werden verkauft. Wie mit Branchen-ETFs: 0,1 % + 1 € je Order, Steuer jährlich (Teilfreistellung 30 %, 1.000 € frei), am Ende alles verkauft und versteuert – Messlatte ebenso. US-Markt, Renditen mit Dividenden.\n`
         + Object.keys(P).filter(k => MO[k]).map(k => { const X = MO[k]; return `-- ${P[k]} (${X.from}–${X.to}) --\n` + Object.keys(N).filter(v => X[v]).map(v => `${N[v]}: ${st(X[v])}`).join('\n')
           + `\nEinzelaktien-Momentum (oberste 10 %, VOR Kosten und Steuern): ${st(X.stk)} gegen Markt ebenso ${st(X.mkt0)} · Vorsprung weg bei Kosten ab ${f1(X.stk && X.stk.be)} % pro Monat`
@@ -6014,7 +6205,8 @@ function rep3(){ const A = D.rows.filter(r => r.art === 'A'), W = A.filter(r => 
         + (() => { const E = MO.etf; if (!E) return MO.etf_err ? `\nEchte Branchen-ETFs: Fehler ${MO.etf_err}` : ''; const EN = {hold: 'SPY (S&P 500) halten', t3: 'Top 3, Rückblick 12 Monate', t3a: 'Top 3, nur wenn besser als Tagesgeld', t3r1: 'v64: dasselbe, Wiedereinstieg nach 1 gutem Monat', t3r3: 'v64: Wiedereinstieg nach 3 guten Monaten', t3r6: 'v64: Wiedereinstieg nach 6 guten Monaten', t2: 'Top 2, Rückblick 12 Monate', t3l6: 'Top 3, Rückblick 6 Monate', rv: 'UMKEHR: 3 größte Verlierer der letzten 5 Jahre'};
             return `\n-- v62: Gegenprobe mit ECHTEN US-Branchen-ETFs (SPDR, ${E.n} Stück, Kurse ab ${E.from} bis ${E.to}, gleiche Regeln, mit Steuer) --\n` + ['all', 'h1', 'h2'].filter(k => E[k]).map(k => `${k === 'all' ? 'gesamt' : k === 'h1' ? '1. Hälfte' : '2. Hälfte'} (${E[k].from}–${E[k].to}): ` + Object.keys(EN).filter(v => E[k][v]).map(v => `${EN[v]} ${st(E[k][v])}`).join(' | ')).join('\n'); })()
         + `\n10-Jahres-Zeiträume, in denen ${MO.n12} Branchen Top 3 (vor Steuern) den Markt schlug: ${MO.w10 ?? '–'} %\n`; } }
-  { const PA = D.pa || {}; if (PA.d || PA.h) { const Y = d => new Date(d * 864e5).getFullYear(), M = d => new Date(d * 864e5).toLocaleDateString('de-DE', {month: '2-digit', year: 'numeric'});
+  { const PA = D.pa || {}; if (PA.aus) o += `\n== PRICE-ACTION-TEST: gestrichen (v76) ==\nIn allen Varianten weit hinter dem Halten (Tageskurse −31 bis +5 % p.a. gegen 9 bis 12 % beim Halten, Stundenkurse −88 bis −5 % p.a.; Stand Version 75). Wird nicht mehr berechnet – das spart Laufzeit.\n`;
+    if (PA.d || PA.h) { const Y = d => new Date(d * 864e5).getFullYear(), M = d => new Date(d * 864e5).toLocaleDateString('de-DE', {month: '2-digit', year: 'numeric'});
       const st = x => x ? `${f1(x.cagr)} % p.a., Rückgang ${f1(x.dd)} %, ${x.n} Trades (${f1(x.py)}/J.), Treffer ${x.win ?? '–'} %, Ø Gewinn ${f1(x.avgw)} R / Ø Verlust ${f1(x.avgl)} R, Profit-Faktor ${f1(x.pf)}` : '–';
       const N = {T3: 'Ziel 3R', T4: 'Ziel 4R', TC: 'ohne Ziel (nur Stopp/Trendbruch)', T3s25: 'Ziel 3R, Stopp-Verluste +0,25 R', T3s50: 'Ziel 3R, Stopp-Verluste +0,5 R', T3x10: 'Ziel 3R, ohne die 10 % erfolgreichsten Aktien'};
       const blk = (T, l, fm) => T ? `-- ${l}: ${T.n} Aktien, ${fm(T.from)}–${fm(T.to)}, Teilung ${fm(T.mid)} --\nAll-World halten: 1. Hälfte ${T.hold.h1 ? f1(T.hold.h1.cagr) + ' % p.a. (Rückgang ' + f1(T.hold.h1.dd) + ' %)' : '–'} | 2. Hälfte ${T.hold.h2 ? f1(T.hold.h2.cagr) + ' % p.a. (Rückgang ' + f1(T.hold.h2.dd) + ' %)' : '–'}\n`
