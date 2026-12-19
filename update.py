@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 80 – 19.12.2026 13:35
-APP_VERSION = "80 (19.12.2026 13:35)"
+# Aktien-Dashboard – Version 81 – 19.12.2026 15:45
+APP_VERSION = "81 (19.12.2026 15:45)"
 
 # ------------------------------------------------------------------ Kursarchiv (Minutenkurse) – eigener kleiner Lauf, nur Python-Bordmittel (v62/v130, v63/v131: Alpaca + schlanker Abruf)
 #   Aufruf: python3 update.py --archiv <ordner>   (Steuerdatei .github/workflows/kurse.yml, einmal täglich)
@@ -1240,6 +1240,7 @@ PSTRATS = {"mom10": "Momentum: die 10 stärksten Aktien", "etfrot": "ETF-Rotatio
            "crashsp": "S&P 500 mit Crash-Schutz", "crashdax": "DAX mit Crash-Schutz", "multi": "Welt-ETF Mehr-Faktoren (Trend, Bewertung, Benner)",
            "zwei": "Zwei Stufen: Nasdaq 100 nur im Aufwärtstrend", "nq2": "Nasdaq 100 2× nur im Aufwärtstrend",
            "zweik": "Nasdaq 100: raus nur, wenn Trend UND Kredit warnen", "spk": "S&P 500: raus nur, wenn Trend UND Kredit warnen",
+           "mixk": "Halb Nasdaq-Kredit-Regel, halb All-World",
            "allw": "All-World halten (Messlatte)", "cash": "Tagesgeld"}
 PRULES = {
     "mom10": ["Einmal im Monat: alle Aktien nach ihrem Kursplus der letzten 12 Monate ordnen (der letzte Monat zählt nicht).", "Die 10 stärksten werden zu je 10 % gehalten. Wer aus den Top 10 fällt, wird verkauft."],
@@ -1265,6 +1266,8 @@ PRULES = {
              "Gehandelt wird am nächsten Tag. Etwa ein Wechsel im Jahr. Ohne Hebel – auch fürs Altersvorsorgedepot geeignet (dort steuerfrei)."],
     "zweik": ["Wie „Zwei Stufen“, aber raus aufs Tagesgeld nur, wenn BEIDES warnt: der S&P-500-ETF liegt mehr als 3 % unter seiner 200-Tage-Linie UND der Kreditaufschlag (Zinsaufschlag riskanter Firmen, Moody's BAA − AAA) liegt deutlich über seinem 12-Monats-Schnitt.",
               "Der Kreditaufschlag zählt erst zwei Monate später (so spät wird er veröffentlicht). Im Test 1929–2026 mit dem S&P: 11,4 % statt 9,9 % im Jahr bei weniger Wechseln, aber etwas größeren Rückgängen."],
+    "mixk": ["Zum Start die Hälfte in die Regel „Nasdaq 100: raus nur, wenn Trend UND Kredit warnen“, die andere Hälfte in den All-World-ETF und liegen lassen.",
+             "Beide Hälften laufen getrennt weiter, es wird nicht nachgeglichen (spart Steuern). So hängt nicht alles am Nasdaq."],
     "spk": ["Wie „zweik“, aber mit dem S&P-500-ETF statt dem Nasdaq: raus nur, wenn Trend UND Kreditaufschlag warnen."],
     "nq2": ["Wie „Zwei Stufen“, aber mit einem zweifach gehebelten Nasdaq-100-Fonds statt dem normalen ETF (hier nachgebildet: doppelte Tagesrendite, Finanzierung zum Tagesgeld-Zins, 1 % Kosten im Jahr).",
             "Hohes Risiko: Ein Absturz an einem Tag trifft doppelt (19.10.1987 wären es rund −30 % gewesen). Im Test seit 1986 gut 21 % im Jahr, aber Rückgänge bis 63 %. Nicht fürs Altersvorsorgedepot (Hebel dort nicht erlaubt)."],
@@ -1487,6 +1490,16 @@ def portfolio(P, cal, meta, rfd, i0, key, budget=10000.0, log_trades=False):
             px = P[u][j]; ma = np.nanmean(P[u][prev])
             return {u: 1.0 if not (ma > 0) or px > ma else lo_w}
         return port_run(P, cal, keys, tf_of, rfd, i0, t, monthly, budget, tol=0.05, log_trades=log_trades)
+    if key == "mixk":     # v81: halb Nasdaq-Kredit-Regel, halb All-World, getrennt, ohne Nachgleichen
+        b = portfolio(P, cal, meta, rfd, i0, "zweik", budget * 0.5, log_trades)
+        if b is None: return None
+        a = portfolio(P, cal, meta, rfd, i0, "allw", budget * 0.5, log_trades)
+        hold = {}
+        tot = (a["eq"][n - 1] + b["eq"][n - 1]) or 1
+        for r, part in ((a, a["eq"][n - 1] / tot), (b, b["eq"][n - 1] / tot)):
+            for k, w in r["hold"].items(): hold[k] = round(hold.get(k, 0) + w * part, 3)
+        eq = a["eq"] + b["eq"]; pkv = np.fmax.accumulate(np.where(np.isnan(eq), -np.inf, eq)); dd = np.nanmin(eq / pkv - 1)
+        return {"net": a["net"] + b["net"], "eq": eq, "mdd": float(dd) * 100, "trades": a["trades"] + b["trades"], "hold": hold, "tl": sorted(a["tl"] + b["tl"])}
     if key == "core":
         a = portfolio(P, cal, meta, rfd, i0, "allw", budget * 0.8, log_trades)
         b = portfolio(P, cal, meta, rfd, i0, "mom10", budget * 0.2, log_trades)
