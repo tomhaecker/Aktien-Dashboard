@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 87 – 19.12.2026 22:40
-APP_VERSION = "87 (19.12.2026 22:40)"
+# Aktien-Dashboard – Version 88 – 21.12.2026 23:50
+APP_VERSION = "88 (21.12.2026 23:50)"
 
 # ------------------------------------------------------------------ Kursarchiv (Minutenkurse) – eigener kleiner Lauf, nur Python-Bordmittel (v62/v130, v63/v131: Alpaca + schlanker Abruf)
 #   Aufruf: python3 update.py --archiv <ordner>   (Steuerdatei .github/workflows/kurse.yml, einmal täglich)
@@ -1254,6 +1254,7 @@ PSTRATS = {"mom10": "Momentum: die 10 stärksten Aktien", "etfrot": "ETF-Rotatio
            "zwei": "Zwei Stufen: Nasdaq 100 nur im Aufwärtstrend", "nq2": "Nasdaq 100 2× nur im Aufwärtstrend",
            "sp2": "S&P 500 2× nur im Aufwärtstrend", "nqeig": "Nasdaq 100 nach eigener 200-Tage-Linie", "nqbeide": "Nasdaq 100 nur, wenn S&P und Nasdaq im Aufwärtstrend",
            "zweik": "Nasdaq 100: raus nur, wenn Trend UND Kredit warnen", "spk": "S&P 500: raus nur, wenn Trend UND Kredit warnen",
+           "zweiu": "Nasdaq 100: raus nur, wenn Trend UND Arbeitslosigkeit warnen", "spu": "S&P 500: raus nur, wenn Trend UND Arbeitslosigkeit warnen",
            "mixk": "Halb Nasdaq-Kredit-Regel, halb All-World",
            "drei": "Drei Stufen: Nasdaq, Welt oder Geldmarkt (Monatsende)",
            "allw": "All-World halten (Messlatte)", "holdsp": "S&P 500 halten (Messlatte)", "holdnq": "Nasdaq 100 halten (Messlatte)", "cash": "Tagesgeld"}
@@ -1292,6 +1293,10 @@ PRULES = {
     "mixk": ["Zum Start die Hälfte in die Regel „Nasdaq 100: raus nur, wenn Trend UND Kredit warnen“, die andere Hälfte in den All-World-ETF und liegen lassen.",
              "Beide Hälften laufen getrennt weiter, es wird nicht nachgeglichen (spart Steuern). So hängt nicht alles am Nasdaq."],
     "spk": ["Wie „zweik“, aber mit dem S&P-500-ETF statt dem Nasdaq: raus nur, wenn Trend UND Kreditaufschlag warnen."],
+    "spu": ["Täglich: S&P-500-ETF halten. Raus aufs Tagesgeld nur, wenn BEIDES warnt: der S&P 500 liegt mehr als 3 % unter seiner 200-Tage-Linie UND die US-Arbeitslosigkeit steigt (Sahm-Regel: 3-Monats-Schnitt 0,5 Punkte über seinem Tief der letzten 12 Monate).",
+            "Die Arbeitslosenzahl zählt erst ab dem 8. des Folgemonats (so spät wird sie veröffentlicht). Ein Kurssturz ohne steigende Arbeitslosigkeit wird ausgesessen. Im Test seit 1948: mehr Rendite und kleinere Rückgänge als Halten, aber es gab nur rund elf Rezessionen."],
+    "zweiu": ["Wie „S&P 500: raus nur, wenn Trend UND Arbeitslosigkeit warnen“, aber investiert wird in den Nasdaq-100-ETF.",
+              "Gegenprobe zur Kredit-Regel: Im Dotcom-Crash blieb der Kreditaufschlag ruhig und die Nasdaq-Kredit-Regel fiel fast so tief wie der Nasdaq. Die Arbeitslosigkeit stieg 2001 – ob das rechtzeitig war, zeigt der Langzeit-Check."],
     "nq2": ["Wie „Zwei Stufen“, aber mit einem zweifach gehebelten Nasdaq-100-Fonds statt dem normalen ETF (hier nachgebildet: doppelte Tagesrendite, Finanzierung zum Tagesgeld-Zins, 1 % Kosten im Jahr).",
             "Hohes Risiko: Ein Absturz an einem Tag trifft doppelt (19.10.1987 wären es rund −30 % gewesen). Im Test seit 1986 gut 21 % im Jahr, aber Rückgänge bis 63 %. Nicht fürs Altersvorsorgedepot (Hebel dort nicht erlaubt)."],
     "crashdax": ["10-Monats-Regel (streng) mit dem DAX-ETF statt All-World."],
@@ -1505,11 +1510,16 @@ def portfolio(P, cal, meta, rfd, i0, key, budget=10000.0, log_trades=False):
             fr = sum(good) / len(good) if good else 1.0
             return {"ALLW": 1.0 if fr >= 0.999 else 0.7 if fr >= 0.5 else 0.4}
         return port_run(P, cal, keys, tf_of, rfd, i0, t, monthly, budget, tol=0.05, log_trades=log_trades)
-    if key in ("zweik", "spk"):     # v80: raus nur, wenn S&P-Linie UND Kreditaufschlag warnen
-        u = "SXRV.DE" if key == "zweik" else "SXR8.DE"; s_ = "SXR8.DE"; F_ = BOT_IN.get("fredm")
-        if u not in P or s_ not in P or F_ is None or not {"BAA", "AAA"} <= set(F_.columns): return None
-        m_ = F_[["BAA", "AAA"]].dropna(); cs = m_["BAA"] - m_["AAA"]; cs.index = cs.index + pd.offsets.MonthBegin(2)
-        stress = (cs > cs.rolling(12, min_periods=12).mean() + 0.10).reindex(pd.DatetimeIndex(cal), method="ffill").fillna(False).values.astype(bool)
+    if key in ("zweik", "spk", "zweiu", "spu"):     # v80: raus nur, wenn S&P-Linie UND Kreditaufschlag warnen · v88: …UND Arbeitslosigkeit (Sahm-Regel)
+        u = "SXRV.DE" if key in ("zweik", "zweiu") else "SXR8.DE"; s_ = "SXR8.DE"; F_ = BOT_IN.get("fredm")
+        if u not in P or s_ not in P or F_ is None: return None
+        if key in ("zweik", "spk"):
+            if not {"BAA", "AAA"} <= set(F_.columns): return None
+            m_ = F_[["BAA", "AAA"]].dropna(); cs = m_["BAA"] - m_["AAA"]; cs.index = cs.index + pd.offsets.MonthBegin(2)
+            stress = (cs > cs.rolling(12, min_periods=12).mean() + 0.10).reindex(pd.DatetimeIndex(cal), method="ffill").fillna(False).values.astype(bool)
+        else:
+            if "UNRATE" not in F_.columns: return None
+            stress = sahm_of(ur_month(F_)[0], 0.5)[0].reindex(pd.DatetimeIndex(cal), method="ffill").fillna(False).values.astype(bool)
         px = P[s_]; ma = pd.Series(px).rolling(200, min_periods=200).mean().values; st = np.zeros(n, np.int8); cur = 0
         for j in range(n):
             if ma[j] == ma[j]:
@@ -2444,6 +2454,16 @@ def crash_baro():
         F = pd.DataFrame({"GS10": 4 + np.sin(np.arange(n) / 50), "TB3MS": 3.5 + 1.6 * np.sin(np.arange(n) / 37), "BAA": 6 + np.abs(np.sin(np.arange(n) / 23)), "AAA": 5.2,
                           "UNRATE": 5 + 2 * np.sin(np.arange(n) / 70), "NCBEILQ027S": np.exp(np.arange(n) / 150) * 1e5, "GDP": np.exp(np.arange(n) / 170) * 300}, index=idx)
     BOT_IN["fredm"] = F      # v79: für den Frühwarn-Test
+    try:   # v88: wöchentliche Erstanträge (ICSA) getrennt – wöchentliche und monatliche Reihen nicht in einer Tabelle mischen
+        if OFFLINE:
+            wi = pd.date_range("1967-01-07", "2026-12-12", freq="W-SAT"); BOT_IN["icsa"] = pd.Series(300000 + 80000 * np.sin(np.arange(len(wi)) / 40), index=wi)
+        else:
+            try:
+                BOT_IN["icsa"] = fred_api(["ICSA"])["ICSA"].dropna()
+            except Exception:
+                BOT_IN["icsa"] = fred_multi(["ICSA"])["ICSA"].dropna()
+    except Exception as e:
+        log(f"Erstanträge (ICSA): {str(e)[:120]}")
     col = lambda k: None if F is None or k not in F or not F[k].notna().any() else F[k].dropna()
     # v32: Ersatz, wenn FRED einzelne Reihen nicht liefert
     if col("UNRATE") is None and not OFFLINE:
@@ -3999,10 +4019,18 @@ def long_strats():
     dr = late(np.where(mS == 0, 0, np.where(mQ == 1, 2, 1))); W["drei"] = np.where(dr == 2, rq, np.where(dr == 1, rs, r_f))
     if has_k:
         okk = late((sg == 1) | ~stress); W["zweik"] = np.where(okk, rq, r_f); W["spk"] = np.where(okk, rs, r_f)
+    has_u = False
+    try:   # v88: Arbeitslosigkeits-Regel (Sahm), ab 1948 echte Zahlen, davor grobe Jahreswerte
+        if F_ is not None and "UNRATE" in F_.columns:
+            shu = sahm_of(ur_month(F_)[0], 0.5)[0].reindex(idx, method="ffill").fillna(False).values.astype(bool)
+            oku = late((sg == 1) | ~shu); W["zweiu"] = np.where(oku, rq, r_f); W["spu"] = np.where(oku, rs, r_f); has_u = True
+    except Exception as e:
+        log(f"Langzeit-Strategien Arbeitslosigkeit: {str(e)[:100]}")
     W["holdnq"] = rq                                                # v84: Nasdaq halten (vor 1985 S&P als Ersatz)
     LB = {"allw": np.full(n, "SXR8.DE", object), "holdnq": np.full(n, "SXRV.DE", object), "zwei": np.where(zw, "SXRV.DE", "cash"), "nq2": np.where(zw, "NQ2X", "cash"),
           "crashsp": np.where(late(mS == 1), "SXR8.DE", "cash"), "drei": np.where(dr == 2, "SXRV.DE", np.where(dr == 1, "ALLW", "cash"))}
     if has_k: LB["zweik"] = np.where(okk, "SXRV.DE", "cash"); LB["spk"] = np.where(okk, "SXR8.DE", "cash")
+    if has_u: LB["zweiu"] = np.where(oku, "SXRV.DE", "cash"); LB["spu"] = np.where(oku, "SXR8.DE", "cash")
     out = {"from": str(idx[260].date()), "nq_from": str(idx[q0].date()) if q0 is not None else None, "s": {}}
     a0 = 260; yrs = (n - 1 - a0) / 252
     eqs = {k: np.cumprod(1 + np.nan_to_num(r[a0:], nan=0.0)) for k, r in W.items()}
@@ -4256,6 +4284,35 @@ def eckert_aktien(cal, P, syms):
 #   Frühwarnung: Kreditaufschlag (Moody's BAA − AAA, monatlich ab 1919) und Zinskurve (10 Jahre − 3 Monate, monatlich ab 1934). Monatswerte zählen erst ab dem übernächsten Monat (Veröffentlichung).
 #   Alle Regeln mit dem S&P 500 (mit Dividenden), 1 Tag später gehandelt, sonst Tagesgeld, ohne Steuer; 1× und 2×.
 EARLY = {}
+LEB_UR = {1928: 4.2, 1929: 3.2, 1930: 8.7, 1931: 15.9, 1932: 23.6, 1933: 24.9, 1934: 21.7, 1935: 20.1, 1936: 16.9, 1937: 14.3, 1938: 19.0, 1939: 17.2, 1940: 14.6, 1941: 9.9, 1942: 4.7, 1943: 1.9, 1944: 1.2, 1945: 1.9, 1946: 3.9, 1947: 3.9}
+
+
+def ur_month(F):
+    """v88: Arbeitslosenquote USA mit ehrlichem Veröffentlichungstag. Monatswert erst ab dem 8. des Folgemonats (die BLS meldet am ersten Freitag);
+    vor 1948 grobe Jahreswerte (Lebergott), jeweils erst ab Mitte Januar des Folgejahres bekannt. Ergebnis: Serie mit Stichtag = ab wann bekannt."""
+    u = None
+    if F is not None and "UNRATE" in F.columns:
+        u = F["UNRATE"].dropna(); u.index = pd.DatetimeIndex(u.index) + pd.offsets.MonthBegin(1) + pd.Timedelta(days=7)
+    first = u.index[0] if u is not None and len(u) else pd.Timestamp("1948-02-08")
+    ld = pd.date_range("1929-01-15", first - pd.Timedelta(days=1), freq="MS") + pd.Timedelta(days=14)
+    lm = pd.Series([LEB_UR.get(d.year - 1, np.nan) for d in ld], index=ld).dropna()
+    um = pd.concat([lm, u if u is not None else pd.Series(dtype=float)]).sort_index()
+    return um[~um.index.duplicated(keep="last")], (str(first.date()) if u is not None and len(u) else None)
+
+
+def sahm_of(um, thr=0.5):
+    """Sahm-Regel: 3-Monats-Schnitt der Arbeitslosenquote liegt thr Punkte über seinem Tief der vorherigen 12 Monate."""
+    a3 = um.rolling(3, min_periods=3).mean(); rise = a3 - a3.rolling(12, min_periods=12).min().shift(1)
+    return rise >= thr, a3, rise
+
+
+def claims_warn(cl, thr=0.20):
+    """v88: Wöchentliche Erstanträge auf Arbeitslosengeld (ab 1967): 4-Wochen-Schnitt mindestens thr über seinem Tief der letzten 52 Wochen.
+    Gemeldet donnerstags für die Woche bis Samstag → erst 5 Tage nach Wochenende nutzbar."""
+    c = cl.dropna().astype(float); c.index = pd.DatetimeIndex(c.index) + pd.Timedelta(days=5)
+    a4 = c.rolling(4, min_periods=4).mean(); lo = a4.rolling(52, min_periods=40).min().shift(1)
+    return a4 >= lo * (1 + thr), a4, lo
+
 
 
 def early_test():
@@ -4275,21 +4332,23 @@ def early_test():
         b = n - 1 if b is None else b; p = late(p)
         return {"1": lev_sim(R, r_f, p, yrs, a, b, tax=False), "2": lev_sim(R, r_f, (p * 2).astype(np.int8), yrs, a, b, tax=False, tfs={2: 1.0})}
     PL = {"sp": sg.copy()}
-    # ---- v84: Arbeitslosigkeit (USA): ab 1948 FRED UNRATE (1 Monat verzögert), davor grobe Ersatzreihe aus Jahreswerten (Lebergott) – nur als Gegenprobe
-    urd = sahm = urrise = None
+    # ---- v84/v88: Arbeitslosigkeit (USA): ab 1948 echte Monatswerte, erst ab dem 8. des Folgemonats genutzt; davor grobe Jahreswerte (Lebergott), erst im Folgejahr bekannt
+    urd = sahm = urrise = None; SH = {}
     try:
-        LEB = {1928: 4.2, 1929: 3.2, 1930: 8.7, 1931: 15.9, 1932: 23.6, 1933: 24.9, 1934: 21.7, 1935: 20.1, 1936: 16.9, 1937: 14.3, 1938: 19.0, 1939: 17.2, 1940: 14.6, 1941: 9.9, 1942: 4.7, 1943: 1.9, 1944: 1.2, 1945: 1.9, 1946: 3.9, 1947: 3.9}
-        lm = pd.Series({pd.Timestamp(f"{y}-07-01"): v for y, v in LEB.items()}).resample("MS").interpolate()
-        u = None
-        if F is not None and "UNRATE" in F.columns:
-            u = F["UNRATE"].dropna(); u.index = pd.DatetimeIndex(u.index) + pd.offsets.MonthBegin(1)
-        um = pd.concat([lm[lm.index < (u.index[0] if u is not None and len(u) else pd.Timestamp("1948-02-01"))], u if u is not None else pd.Series(dtype=float)]).sort_index()
-        a3 = um.rolling(3, min_periods=3).mean(); sh = (a3 - a3.rolling(12, min_periods=12).min().shift(1)) >= 0.5
+        um, ur_ab = ur_month(F)
+        sh, a3, rise = sahm_of(um, 0.5)
         sahm = sh.reindex(idx, method="ffill").fillna(False).values.astype(bool)
         urrise = (a3 > a3.shift(1) + 0.05).reindex(idx, method="ffill").fillna(False).values.astype(bool)
         urd = um.reindex(idx, method="ffill").values
         PL["sp_o_ur"] = ((sg == 1) | ~sahm).astype(np.int8)                     # raus nur, wenn Linie UND Arbeitslosigkeit (Sahm) warnen
-        out["ur_jetzt"] = {"wert": round(float(um.iloc[-1]), 1), "sahm": bool(sh.iloc[-1]), "anstieg": round(float(a3.iloc[-1] - a3.rolling(12, min_periods=12).min().shift(1).iloc[-1]), 2) if len(a3) > 13 else None, "ab": str(u.index[0].date()) if u is not None and len(u) else None}
+        for th_ in (0.3, 0.4, 0.6, 0.7):                                         # v88: Gegenprobe mit anderen Schwellen – hält die Regel, oder war 0,5 nur Glück?
+            SH[th_] = sahm_of(um, th_)[0].reindex(idx, method="ffill").fillna(False).values.astype(bool)
+            PL[f"sp_o_ur{int(th_ * 10)}"] = ((sg == 1) | ~SH[th_]).astype(np.int8)
+        out["ur_jetzt"] = {"wert": round(float(um.iloc[-1]), 1), "sahm": bool(sh.iloc[-1]), "anstieg": round(float(rise.iloc[-1]), 2) if rise.iloc[-1] == rise.iloc[-1] else None, "ab": ur_ab,
+                           "stand": str(um.index[-1].date())}
+        # v88: jede Warnung einzeln – wann löste die Sahm-Regel aus, wann war sie wieder ruhig
+        sw = sh.astype(int).diff().fillna(0); on_ = [d for d in sh.index[sw > 0]]; off_ = [d for d in sh.index[sw < 0]]
+        out["sahm_fälle"] = [[str(d.date()), str(next((e for e in off_ if e > d), pd.NaT).date()) if any(e > d for e in off_) else None] for d in on_ if d.year >= 1930]
     except Exception as e:
         out["ur_err"] = str(e)[:100]
     # ---- Breite
@@ -4327,15 +4386,15 @@ def early_test():
             csd = None
         bmax20 = pd.Series(br).rolling(20, min_periods=1).max().values
         RE = {}
-        for th, key, filt in ((0.85, "re85", None), (0.88, "re88", None), (0.90, "re90", None), (0.85, "re85k", "kred"), (0.85, "re85d", "dreh"), (0.85, "re85kd", "beide"), (0.85, "re85u", "ur")):
+        for th, key, filt in ((0.85, "re85", None), (0.88, "re88", None), (0.90, "re90", None), (0.85, "re85k", "kred"), (0.85, "re85d", "dreh"), (0.85, "re85kd", "beide"), (0.85, "re85u", "ur"), (0.85, "ur_kombi", "kombi")):
             if filt in ("kred", "beide") and csd is None: continue
-            if filt == "ur" and urrise is None: continue
+            if filt in ("ur", "kombi") and (urrise is None or sahm is None): continue
             st = 0; hold_until = -1; o_ = np.zeros(n, np.int8); evs = []
             for j in range(n):
                 m_ = ma[j]
                 if m_ == m_:
                     if filt is None: early = br[j] == br[j] and br[j] >= th
-                    elif filt == "ur": early = br[j] == br[j] and br[j] >= th and not urrise[j]      # v84: erst rein, wenn die Arbeitslosigkeit nicht mehr steigt
+                    elif filt in ("ur", "kombi"): early = br[j] == br[j] and br[j] >= th and not urrise[j]      # v84: erst rein, wenn die Arbeitslosigkeit nicht mehr steigt
                     else:
                         turn = bmax20[j] >= th and br[j] == br[j] and br[j] <= bmax20[j] - 0.25        # Breite dreht deutlich: 25 Punkte weniger Branchen unten als vor kurzem
                         calm = not csd[j]                                                                # Kreditaufschlag steigt nicht mehr
@@ -4343,7 +4402,7 @@ def early_test():
                     if st == 0 and (s[j] > m_ * 1.03 or early):
                         st = 1; hold_until = j + 63 if s[j] <= m_ * 1.03 else -1
                         if hold_until > 0: evs.append(j)
-                    elif st == 1 and j > hold_until and s[j] < m_ * 0.97: st = 0
+                    elif st == 1 and j > hold_until and s[j] < m_ * 0.97 and (filt != "kombi" or sahm[j]): st = 0     # v88 kombi: raus nur, wenn auch die Sahm-Regel warnt
                 o_[j] = st
             PL[key] = o_
             RE[key] = [[str(idx[j].date()), round(float(s[min(n - 1, j + 126)] / s[j] - 1) * 100, 1), round(float(s[j:min(n, j + 126)].min() / s[j] - 1) * 100, 1)] for j in evs if j > 260]
@@ -4404,6 +4463,30 @@ def early_test():
                 PL["kurve_kred"] = ((sg == 1) & ~(caut & (PL["kred"] == 0))).astype(np.int8)   # raus bei Linie oder (Vorsicht und Kreditstress)
     except Exception as e:
         out["fred_err"] = str(e)[:100]
+    # ---- v88: wöchentliche Erstanträge (ab 1967) – schneller als die Monatszahl
+    clw = None
+    try:
+        cl = BOT_IN.get("icsa")
+        if cl is not None and len(cl) > 500:
+            cw_, a4, lo4 = claims_warn(cl, 0.20); clw = cw_.reindex(idx, method="ffill").fillna(False).values.astype(bool)
+            c0 = int(np.searchsorted(idx, cw_.index[60])); clw[:c0] = False
+            PL["sp_o_cl"] = ((sg == 1) | ~clw).astype(np.int8)                                   # raus nur, wenn Linie UND Erstanträge warnen
+            if sahm is not None: PL["sp_o_ucl"] = ((sg == 1) | ~(clw | sahm)).astype(np.int8)    # raus nur, wenn Linie UND (Sahm ODER Erstanträge) warnen
+            out["cl_jetzt"] = {"wert": int(round(float(cl.dropna().iloc[-1]))), "schnitt4": int(round(float(a4.iloc[-1]))), "tief52": int(round(float(lo4.iloc[-1]))) if lo4.iloc[-1] == lo4.iloc[-1] else None,
+                               "warn": bool(cw_.iloc[-1]), "ab": str(cw_.index[60].date()), "stand": str(cl.dropna().index[-1].date())}
+    except Exception as e:
+        out["cl_err"] = str(e)[:100]
+    # ---- v88: jede Phase draußen einzeln (Arbeitslosigkeits-Regeln): raus, wieder rein, S&P in der Zeit, also was das Aussteigen gebracht hat
+    def phases(p, a=260):
+        q = late(p); L = []; j = a
+        while j < n:
+            if q[j] == 0 and (j == a or q[j - 1] == 1):
+                k = j
+                while k < n and q[k] == 0: k += 1
+                e_ = min(k, n - 1); L.append([str(idx[j].date()), str(idx[e_].date()) if k < n else None, round(float(s[e_] / s[j] - 1) * 100, 1), round((e_ - j) / 21, 1)]); j = k
+            j += 1
+        return L
+    out["phasen"] = {k: phases(PL[k]) for k in ("sp", "sp_o_ur", "ur_kombi", "sp_o_ucl") if k in PL}
     # ---- Vergleich aller Regeln
     a0 = 260; mid = (a0 + n - 1) // 2; per = {"all": (a0, n - 1), "h1": (a0, mid), "h2": (mid, n - 1)}
     out["per"] = {}
@@ -4419,7 +4502,239 @@ def early_test():
             out["per"]["p48"] = x
     except Exception as e:
         out["p48_err"] = str(e)[:100]
+    try:   # v88: ab 1967 (Erstanträge vorhanden)
+        a67 = int(np.searchsorted(idx, pd.Timestamp("1968-01-02")))
+        if clw is not None and a67 > 260:
+            x = {"from": str(idx[a67].year), "to": str(idx[n - 1].year), "hold": {"1": lev_sim(R, r_f, np.ones(n, np.int8), yrs, a67, n - 1, tax=False)}}
+            for k, p in PL.items(): x[k] = ev(p, a67, n - 1)
+            out["per"]["p67"] = x
+    except Exception as e:
+        out["p67_err"] = str(e)[:100]
     out["jetzt"] = {k: bool(p[-1]) for k, p in PL.items()}
+    return out
+
+
+# ------------------------------------------------------------------ v88: Ideen aus Toms Screenshots – Saisonalität, Fibonacci, Qualität, Quartalszahlen
+X88 = {}
+MON_N = ["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"]
+
+
+def _cagr_dd(eq, yrs):
+    eq = np.asarray(eq, float); pk = np.maximum.accumulate(eq)
+    return round(float((eq[-1] / eq[0]) ** (1 / max(yrs, 0.1)) - 1) * 100, 1), round(float((eq / pk - 1).min()) * 100, 1)
+
+
+def season_test():
+    """Saisonalität am S&P 500 (mit Dividenden, ab 1928) und Nasdaq 100 (ab 1985): Monate, Wochentage, „Sell in May“, Monatswechsel."""
+    sx = BOT_IN.get("spx"); rfd = BOT_IN.get("rfd"); nd = BOT_IN.get("ndx")
+    if sx is None or rfd is None or len(sx) < 5000: return {"err": "keine langen S&P-Tageskurse"}
+    idx = sx.index; s = sx.values.astype(float); n = len(s); r_f = pd.Series(rfd, index=idx).ffill().fillna(0).values
+    dy = np.zeros(n)
+    try:
+        if SHDF is not None and "d" in SHDF:
+            y = (SHDF["d"] / SHDF["p"]).dropna(); y.index = y.index + pd.offsets.MonthEnd(0); dy = np.nan_to_num(y.reindex(idx, method="ffill").values / 252, nan=0.0)
+    except Exception:
+        pass
+    out = {"von": str(idx[0].date()), "bis": str(idx[-1].date())}
+    def one(r, ix, rf):
+        o = {}
+        mo = pd.Series(1 + r, index=ix).groupby([ix.year, ix.month]).prod() - 1
+        M = {}
+        for m in range(1, 13):
+            v = mo[mo.index.get_level_values(1) == m].values
+            M[MON_N[m - 1]] = {"avg": round(float(v.mean()) * 100, 2), "med": round(float(np.median(v)) * 100, 2), "pos": round(float((v > 0).mean()) * 100), "n": int(len(v))}
+        o["monate"] = M
+        # erste und zweite Hälfte getrennt – ein echter Effekt sollte in beiden auftauchen
+        yrs_ = mo.index.get_level_values(0); mid = int(np.median(np.unique(yrs_)))
+        o["monate_h"] = {MON_N[m - 1]: [round(float(mo[(mo.index.get_level_values(1) == m) & (yrs_ < mid)].mean()) * 100, 2), round(float(mo[(mo.index.get_level_values(1) == m) & (yrs_ >= mid)].mean()) * 100, 2)] for m in range(1, 13)}
+        o["mitte"] = mid
+        wd = np.array([d.weekday() for d in ix]); W = {}
+        for k, nm in enumerate(["Mo", "Di", "Mi", "Do", "Fr"]):
+            v = r[wd == k]; W[nm] = {"avg": round(float(v.mean()) * 100, 3), "pos": round(float((v > 0).mean()) * 100), "n": int(len(v))}
+        o["tage"] = W
+        # Regeln (Handel am Folgetag, 0,1 % je Wechsel) gegen Halten
+        mm = np.array([d.month for d in ix]); nxt = np.r_[mm[1:], mm[-1]]
+        lastday = mm != nxt; pos_in_m = np.zeros(len(ix), int); c = 0
+        for j in range(len(ix)):
+            c = 1 if j == 0 or mm[j] != mm[j - 1] else c + 1; pos_in_m[j] = c
+        sp_ = np.r_[s[0], s] if False else None
+        rules = {"halten": np.ones(len(ix), bool),
+                 "sell_in_may": np.isin(mm, [11, 12, 1, 2, 3, 4]),                       # Nov–Apr investiert, Mai–Okt Tagesgeld
+                 "monatswechsel": lastday | (pos_in_m <= 3),                               # letzter + erste 3 Handelstage des Monats
+                 "ohne_sep": mm != 9}                                                     # nur der schwächste Monat (September) draußen
+        yrs = len(ix) / 252; R = {}
+        for k, inv in rules.items():
+            inv_ = np.r_[inv[0], inv[:-1]]; sw = np.r_[0, np.abs(np.diff(inv_.astype(int)))]
+            d = np.where(inv_, r, rf) - sw * 0.001; eq = np.cumprod(1 + d)
+            h = len(ix) // 2; c1, dd1 = _cagr_dd(eq[:h + 1], h / 252); c2, dd2 = _cagr_dd(eq[h:] / eq[h], (len(ix) - h) / 252)
+            cg, dd = _cagr_dd(eq, yrs); R[k] = {"cagr": cg, "dd": dd, "h1": c1, "h2": c2, "inv": round(float(inv_.mean()) * 100), "swy": round(float(sw.sum()) / yrs, 1)}
+        o["regeln"] = R; o["h_bis"] = str(ix[len(ix) // 2].year)
+        return o
+    rs = np.r_[0.0, s[1:] / s[:-1] - 1] + dy
+    out["sp"] = one(rs[1:], idx[1:], r_f[1:])
+    if nd is not None and len(nd) > 2000:
+        q = nd.dropna().astype(float); rq = (q / q.shift(1) - 1).dropna(); rfq = pd.Series(r_f, index=idx).reindex(rq.index, method="ffill").fillna(0).values
+        out["nq"] = one(rq.values, rq.index, rfq); out["nq"]["von"] = str(rq.index[0].date())
+    return out
+
+
+FIB_L = [0.236, 0.382, 0.5, 0.618, 0.786]          # Fibonacci-Stufen
+CTL_L = [0.30, 0.45, 0.55, 0.70]                   # Gegenprobe: beliebige andere Stufen
+
+
+def fibo_trades(c, lv, up=0.20, look=126, cost=0.001, maxd=60):
+    """Nach einem klaren Anstieg (neues 6-Monats-Hoch, mind. +20 % vom Tief davor) auf den Rücksetzer zur Stufe lv warten.
+    Einstieg am Tag nach der ersten Drehung (Schlusskurs höher als am Vortag) im Bereich der Stufe, solange das Tief hält.
+    Ausstieg: altes Hoch erreicht (Ziel), Tief unterschritten (Stopp) oder nach 60 Tagen. 0,1 % Kosten je Kauf und Verkauf."""
+    c = np.asarray(c, float); n = len(c); T = []; j = look
+    H = L = None; touched = False
+    while j < n - 2:
+        x = c[j]
+        if not (x > 0): j += 1; continue
+        w = c[j - look:j]; w = w[w > 0]
+        if len(w) > look // 2 and x >= w.max():                          # neues 6-Monats-Hoch
+            lo = w.min()
+            if x / lo - 1 >= up: H, L, touched = x, lo, False
+            else: H = None
+            j += 1; continue
+        if H is None: j += 1; continue
+        lvl = H - lv * (H - L)
+        if x <= L: H = None; j += 1; continue                            # Tief gebrochen – Bewegung vorbei
+        if not touched and x <= lvl: touched = True
+        if touched and x > c[j - 1] and x <= lvl * 1.03:                  # Drehung nahe der Stufe
+            e = c[j + 1]; k = j + 1
+            while k < min(n - 1, j + 1 + maxd):
+                k += 1
+                if c[k] >= H or c[k] <= L: break
+            if e > 0 and c[k] > 0: T.append((c[k] / e - 1 - 2 * cost, k - j - 1))
+            H = None; j = k + 1; continue
+        if touched and x > lvl * 1.03: touched = False if x > lvl * 1.08 else touched
+        j += 1
+    return T
+
+
+def fibo_stats(series_list, levels):
+    """series_list: Liste von Kursreihen. Je Stufe: Zahl der Trades, Ø Ergebnis, Trefferquote, Ø Tage, Vorsprung vor Halten in derselben Zeit."""
+    drift = []
+    for c in series_list:
+        c = np.asarray(c, float); c = c[c > 0]
+        if len(c) > 300: drift.append(np.log(c[-1] / c[0]) / len(c))
+    dr = float(np.mean(drift)) if drift else 0.0
+    out = {}
+    for lv in levels:
+        T = [t for c in series_list for t in fibo_trades(c, lv)]
+        if not T: out[str(lv)] = {"n": 0}; continue
+        r = np.array([t[0] for t in T]); d = np.array([t[1] for t in T], float)
+        out[str(lv)] = {"n": len(T), "avg": round(float(r.mean()) * 100, 2), "hit": round(float((r > 0).mean()) * 100), "tage": round(float(d.mean()), 1),
+                        "vorsprung": round(float(r.mean() - (np.exp(dr * d.mean()) - 1)) * 100, 2)}
+    return out
+
+
+def fibo_test(P=None, syms=()):
+    out = {}
+    sx = BOT_IN.get("spx"); nd = BOT_IN.get("ndx")
+    try:
+        if sx is not None and len(sx) > 5000:
+            out["sp"] = {"fib": fibo_stats([sx.values], FIB_L), "ctl": fibo_stats([sx.values], CTL_L), "von": str(sx.index[0].year)}
+        if nd is not None and len(nd) > 2000:
+            out["nq"] = {"fib": fibo_stats([nd.dropna().values], FIB_L), "ctl": fibo_stats([nd.dropna().values], CTL_L), "von": str(nd.dropna().index[0].year)}
+        if P is not None and syms:
+            L = [P[k][np.isfinite(P[k])] for k in syms if k in P and np.isfinite(P[k]).sum() > 800]
+            out["aktien"] = {"fib": fibo_stats(L, FIB_L), "ctl": fibo_stats(L, CTL_L), "n": len(L)}
+    except Exception as e:
+        out["err"] = str(e)[:120]
+    return out
+
+
+def qual_test(cal, calD, P, VS, F, syms):
+    """Qualitäts- und Bewertungs-Filter (Punkt für Punkt, nur was am jeweiligen Tag veröffentlicht war). Einmal im Monat die 10 besten, gleich gewichtet, 0,1 % Kosten.
+    Achtung: Die Liste besteht aus heutigen Werten – Firmen, die zwischendurch pleitegingen oder aus dem Index flogen, fehlen (Überlebens-Verzerrung)."""
+    n = len(cal); ks = [k for k in syms if k in VS and k in P]
+    if len(ks) < 30: return {"err": f"zu wenige Aktien mit Kennzahlen ({len(ks)})"}
+    def on_cal(k, a):
+        t = VS[k]["t"]; ix = np.searchsorted(t, calD, side="right") - 1
+        return np.where(ix >= 0, np.asarray(a, float)[np.clip(ix, 0, None)], np.nan)
+    G = {}
+    for k in ks:
+        v = VS[k]
+        try:
+            dps = np.full(len(v["t"]), np.nan)
+            if F.get(k, {}).get("dps"): dps = asof(F[k]["dps"], v["t"])[0]
+            with np.errstate(divide="ignore", invalid="ignore"):
+                G[k] = {"ni": on_cal(k, v["ni"]), "debt": on_cal(k, np.asarray(v["li"], float) / np.where(np.asarray(v["assets"], float) > 0, v["assets"], np.nan)),
+                        "gr": on_cal(k, np.asarray(v["rev"], float) / np.asarray(v["rev_old"], float) - 1), "mar": on_cal(k, np.asarray(v["ni"], float) / np.asarray(v["rev"], float)),
+                        "pe": on_cal(k, v["pe"]), "pay": on_cal(k, dps / np.asarray(v["eps"], float)), "dps": on_cal(k, dps), "conv": on_cal(k, v["conv"])}
+        except Exception:
+            pass
+    ks = list(G); sec = {k: (SECT.get(k) or SECX.get(k) or "x") for k in ks}
+    me = [j for j in range(1, n) if cal[j].month != cal[j - 1].month]
+    def rank(v, hi_good):
+        v = np.asarray(v, float); ok = np.isfinite(v); r = np.full(len(v), np.nan)
+        if ok.sum() < 5: return r
+        o = np.argsort(np.argsort(np.where(ok, v if hi_good else -v, -np.inf))); r[ok] = o[ok] / max(1, ok.sum() - 1); return r
+    picks = {"qual": [], "qualval": [], "val": [], "div": [], "alle": []}
+    for j in me:
+        el = [k for k in ks if G[k]["ni"][j] > 0 and np.isfinite(P[k][j]) and P[k][j] > 0]
+        if len(el) < 20:
+            for x in picks.values(): x.append([])
+            continue
+        A = lambda f: np.array([G[k][f][j] for k in el], float)
+        pe = A("pe"); per = np.full(len(el), np.nan)
+        for sc in set(sec[k] for k in el):          # KGV im Vergleich zum Median der eigenen Branche
+            m_ = np.array([sec[k] == sc for k in el]) & (pe > 0)
+            if m_.sum() >= 3: per[m_] = pe[m_] / np.median(pe[m_])
+        q = np.nanmean(np.vstack([rank(A("debt"), False), rank(A("gr"), True), rank(A("mar"), True)]), axis=0)
+        v = rank(per, False); qv = np.nanmean(np.vstack([q, v]), axis=0)
+        top = lambda sc: [el[i] for i in np.argsort(-np.nan_to_num(sc, nan=-1))[:10] if np.isfinite(sc[i])]
+        picks["qual"].append(top(q)); picks["qualval"].append(top(qv)); picks["val"].append(top(-np.where(np.isfinite(per), per, np.nan)))
+        with np.errstate(divide="ignore", invalid="ignore"):
+            yld = A("dps") / (np.array([P[k][j] for k in el]) / np.where(np.isfinite(A("conv")) & (A("conv") > 0), A("conv"), 1))
+        okd = (A("pay") > 0) & (A("pay") <= 0.7) & (yld > 0) & (A("debt") <= 0.9)
+        picks["div"].append(top(np.where(okd, yld, np.nan))); picks["alle"].append(el)
+    out = {"n": len(ks), "von": str(cal[me[0]].date()) if me else None}
+    for nm, L in picks.items():
+        eq = [1.0]; prev = set()
+        for i, j in enumerate(me[:-1]):
+            j2 = me[i + 1]; sel = L[i]
+            if not sel: eq.append(eq[-1]); prev = set(); continue
+            rr = [P[k][j2] / P[k][j] - 1 for k in sel if P[k][j] > 0 and np.isfinite(P[k][j2])]
+            turn = len(set(sel) ^ prev) / max(1, 2 * len(sel)) if nm != "alle" else 0
+            eq.append(eq[-1] * (1 + (np.mean(rr) if rr else 0) - 2 * 0.001 * turn)); prev = set(sel)
+        eq = np.array(eq); yrs = len(eq) / 12; h = len(eq) // 2
+        cg, dd = _cagr_dd(eq, yrs)
+        out[nm] = {"cagr": cg, "dd": dd, "h1": _cagr_dd(eq[:h + 1], h / 12)[0], "h2": _cagr_dd(eq[h:] / eq[h], (len(eq) - h) / 12)[0], "jetzt": L[-1][:10] if L else []}
+    if "ALLW" in P:
+        a = P["ALLW"]; eq = np.array([a[j] for j in me if a[j] > 0]); out["allw"] = {"cagr": _cagr_dd(eq, len(eq) / 12)[0], "dd": _cagr_dd(eq, len(eq) / 12)[1]}
+    return out
+
+
+def pead_test(cal, calD, P, F, syms):
+    """Kursreaktion um den Quartalsbericht. Überraschung = Gewinn je Aktie im Vergleich zum Vorjahresquartal, geteilt durch die übliche Schwankung dieser Veränderung
+    (Analystenschätzungen sind nicht kostenlos). Stichtag = Einreichung bei der SEC (oft ein paar Tage nach der Pressemitteilung).
+    Gemessen: die 60 Handelstage danach, minus All-World in derselben Zeit."""
+    a = P.get("ALLW"); n = len(calD); EV = []
+    for k in syms:
+        f = F.get(k) or {}; rows = f.get("eps")
+        if f.get("src") != "SEC" or not rows or k not in P: continue
+        rows = sorted(rows, key=lambda x: x[2]); px = P[k]; d = []
+        for i in range(1, len(rows)):
+            a0, v0, e0 = rows[i - 1]; a1, v1, e1 = rows[i]
+            if 70 <= e1 - e0 <= 110: d.append((a1, v1 - v0))
+        for i in range(8, len(d)):
+            sd = np.std([x[1] for x in d[i - 8:i]])
+            if not sd > 0: continue
+            sue = d[i][1] / sd; j = int(np.searchsorted(calD, d[i][0]))
+            if j < 3 or j + 62 >= n or not (px[j - 2] > 0 and px[j + 1] > 0 and px[j + 61] > 0 and a[j + 1] > 0 and a[j + 61] > 0): continue
+            EV.append((sue, px[j + 1] / px[j - 2] - 1, (px[j + 61] / px[j + 1] - 1) - (a[j + 61] / a[j + 1] - 1)))
+    if len(EV) < 200: return {"err": f"zu wenige Quartalsberichte mit Kursen ({len(EV)})"}
+    E = np.array(EV); out = {"n": len(E)}
+    def buckets(col, q=5):
+        cut = np.quantile(E[:, col], np.linspace(0, 1, q + 1)); B = []
+        for b in range(q):
+            m = (E[:, col] >= cut[b]) & ((E[:, col] < cut[b + 1]) if b < q - 1 else True)
+            B.append({"n": int(m.sum()), "nach60": round(float(E[m, 2].mean()) * 100, 2), "pos": round(float((E[m, 2] > 0).mean()) * 100), "reak": round(float(E[m, 1].mean()) * 100, 2)})
+        return B
+    out["sue"] = buckets(0); out["reak"] = buckets(1)
     return out
 
 
@@ -4972,6 +5287,11 @@ def main():
         except Exception as e:
             log(f"{sym}: Bewertung fehlgeschlagen ({str(e)[:80]})")
     log(f"Bewertung: {len(VS)} von {len(stocks)} Aktien mit Kennzahlen")
+    try:   # v88: Qualitäts-/Bewertungs-Filter und Quartalszahlen-Test
+        t8_ = time.time(); us_ = [k for k, _, c_ in stocks if c_ == "USD"]
+        X88["qual"] = qual_test(cal, calD, P, VS, F, us_); X88["pead"] = pead_test(cal, calD, P, F, us_); log(f"Qualitäts-/Quartalszahlen-Test: {round(time.time() - t8_)} s")
+    except Exception as e:
+        X88["qual"] = {"err": str(e)[:120]}; log(f"Qualitäts-Test: {e}")
     with open("site/data/fund.json", "w") as f:
         json.dump({"day": str(dt.date.today()), "v": APP_VERSION, "fmt": FUND_FMT, "f": F, "log": FUNDLOG}, f, separators=(",", ":"), default=jdef)
     # Bewertungs-Schnappschuss je Lauf (wächst mit der Zeit, auch für Europa)
@@ -5038,7 +5358,7 @@ def main():
                 d5 += 1; gs, gb = e[j + 1260] / e[j], b[j + 1260] / b[j]; w5 += gs > gb; ex.append((gs ** 0.2 - gb ** 0.2) * 100)
         res["max"]["roll5"] = [w5, d5, round(float(np.mean(ex)), 2) if ex else None, round(float(np.min(ex)), 2) if ex else None]
     # v82: Rangliste fürs Altersvorsorgedepot – ohne Abgeltungsteuer (dort steuerfrei), nur ETF-Strategien ohne Hebel
-    AVDK = [k for k in ("allw", "holdsp", "holdnq", "drei", "zwei", "zweik", "mixk", "spk", "nqeig", "nqbeide", "crash", "crashs", "crashsp", "crashdax", "reserve", "etfrot", "secrot", "multi", "revetf", "revcty") if k in PSTRATS]
+    AVDK = [k for k in ("allw", "holdsp", "holdnq", "drei", "zwei", "zweik", "zweiu", "mixk", "spk", "spu", "nqeig", "nqbeide", "crash", "crashs", "crashsp", "crashdax", "reserve", "etfrot", "secrot", "multi", "revetf", "revcty") if k in PSTRATS]
     AVR = {}; AVTL = {}
     try:
         NOTAX[0] = True; t0_ = time.time()
@@ -5454,6 +5774,10 @@ def main():
                     t2_ = time.time(); EARLY.clear(); EARLY.update(early_test()); log(f"Breiten-/Frühwarn-Test: {round(time.time() - t2_)} s")
                 except Exception as e:
                     EARLY.clear(); EARLY["err"] = str(e)[:120]; log(f"Breiten-/Frühwarn-Test: {e}")
+                try:   # v88: Saisonalität und Fibonacci
+                    t3_ = time.time(); X88["saison"] = season_test(); X88["fibo"] = fibo_test(P, [k for k in S if meta.get(k, {}).get("art") == "A"]); log(f"Saison-/Fibonacci-Test: {round(time.time() - t3_)} s")
+                except Exception as e:
+                    X88["saison"] = {"err": str(e)[:120]}; log(f"Saison-/Fibonacci-Test: {e}")
             except Exception as e:
                 LEV.clear(); LEV["err"] = str(e)[:120]; log(f"Hebel-Test: {e}")
         except Exception as e:
@@ -5468,7 +5792,7 @@ def main():
     names = {k: meta[k]["n"] for k in meta}
     payload = {"v": APP_VERSION, "updated": now.isoformat(timespec="seconds"), "rows": rows, "strats": STRATS, "pstrats": PSTRATS, "prules": PRULES, "names": names,
                "rf": rf, "rfsrc": rf_src, "infl": infl, "inflsrc": infl_src, "bmsrc": " → ".join(src), "repo": os.environ.get("GITHUB_REPOSITORY", ""),
-               "kq": KQ, "tt5": TT5, "pa": PA, "mom": MOMT, "bot": BOT, "stg": STG, "sav": SAV, "rob": ROB, "lev": LEV, "early": EARLY, "bnf": BNF, "eck": ECK, "itest": itest_load("m1"), "avd": AVD, "avg": AVG, "lstr": LONGS, "tv": tv_out(), "zts": zt_surv(), "zt": {k: {"syms": v["syms"], "n1": len(v["x1"]), "n3": len(v["x3"]), "r1": round(float(np.mean(v["r1"])), 1) if v["r1"] else None, "r3": round(float(np.mean(v["r3"])), 1) if v["r3"] else None,
+               "kq": KQ, "tt5": TT5, "pa": PA, "mom": MOMT, "bot": BOT, "stg": STG, "sav": SAV, "rob": ROB, "lev": LEV, "early": EARLY, "x88": X88, "bnf": BNF, "eck": ECK, "itest": itest_load("m1"), "avd": AVD, "avg": AVG, "lstr": LONGS, "tv": tv_out(), "zts": zt_surv(), "zt": {k: {"syms": v["syms"], "n1": len(v["x1"]), "n3": len(v["x3"]), "r1": round(float(np.mean(v["r1"])), 1) if v["r1"] else None, "r3": round(float(np.mean(v["r3"])), 1) if v["r3"] else None,
                           "x1": round(float(np.mean(v["x1"])), 1) if v["x1"] else None, "x3": round(float(np.mean(v["x3"])), 1) if v["x3"] else None,
                           "m1": round(float(np.median(v["x1"])), 1) if v["x1"] else None, "m3": round(float(np.median(v["x3"])), 1) if v["x3"] else None,
                           "w1": round(sum(1 for x in v["x1"] if (x > 0) == (k[1] == "b")) / len(v["x1"]) * 100) if v["x1"] else None,
@@ -6142,7 +6466,7 @@ html.shotwide *{overflow-x:visible!important}html.shotwide .wrap{max-width:none!
       o[a] = x; }
     RS = o; RSt = Date.now(); RSbusy = false; paint(); }
   const rsRow = a => { const x = (RS || {})[a]; if (!x) return `<div class="orow"><div class="grow"><b>${a}</b><small>lädt …</small></div></div>`; const R = x.run, when = R && R.t ? new Date(R.t).toLocaleString('de-DE', {day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'}) : '';
-    return `<div class="orow"><div class="grow"><b>${a}</b> · ${x.v ? 'Version ' + x.v : E(x.err || '–')}<small>${R ? (R.st !== 'completed' ? 'Lauf läuft gerade' : R.c === 'success' ? 'letzter Lauf erfolgreich' : 'letzter Lauf: ' + E(R.c || '?')) + ' · ' + when + ' · ' + E(R.nm || '') : a === 'Finanzen' ? 'Seite ohne eigenen Lauf' : ''}</small></div><span class="ost ${R && R.st === 'completed' && R.c !== 'success' ? 'bad' : 'ok'}">${R && R.st === 'completed' && R.c === 'success' ? '✓' : R && R.st !== 'completed' ? '…' : R ? '✗' : ''}</span></div>`; };
+    return `<div class="orow"><div class="grow"><b>${a}</b> · ${x.v ? 'Version ' + x.v : E(x.err || '–')}<small>${R ? (R.st !== 'completed' ? 'Lauf läuft gerade' : R.c === 'success' ? 'letzter Lauf erfolgreich' : 'letzter Lauf: ' + E(R.c || '?')) + ' · ' + when + ' · ' + E(R.nm || '') : a === 'Finanzen' ? 'Seite ohne eigenen Lauf · online' : ''}</small></div>${R ? `<span class="ost ${R.st === 'completed' && R.c !== 'success' ? 'bad' : 'ok'}">${R.st === 'completed' && R.c === 'success' ? '✓' : R.st !== 'completed' ? '…' : '✗'}</span>` : x.v ? '<span class="ost ok">✓</span>' : ''}</div>`; };
   function html(){ const has = !!tok(), J = jobs().slice().reverse(), K = JSON.parse(LG('ops_vapid') || 'null'); if (has) setTimeout(repoStat, 0);
     const up = `<h2>Update einspielen</h2><div class="card ops">
       ${has ? `<p class="note" style="margin-top:0">Neue Dateien von Claude hier auswählen – auch mehrere auf einmal. Die App erkennt an der ersten Zeile, wohin jede Datei gehört, und lädt nur neuere Versionen hoch.</p>
@@ -6271,7 +6595,7 @@ html.shotwide *{overflow-x:visible!important}html.shotwide .wrap{max-width:none!
   // Wer „Mehr“ über die Leiste verlässt, landet beim nächsten Mal wieder auf der Liste
   window.MORE_LEAVE = key => { SS('more_' + key, null); };
 })();
-</script><!--/GLOSS--><style>.stab tr.mlast td{border-bottom:2px solid var(--mut)!important}.sr.mlast{border-bottom:2px solid var(--mut)!important}
+</script><!--/GLOSS--><style>.rkg{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px 14px;margin:8px 0}.rkg>div{display:flex;flex-direction:column}.rkg b{font-size:17px}.rkc{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:6px 18px;margin-top:6px}.rkb>div{display:grid;grid-template-columns:minmax(80px,1.2fr) 2fr 44px;align-items:center;gap:6px;font-size:12.5px;margin:3px 0}.rkb span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.rkb i{display:block;height:8px;border-radius:4px;background:var(--acc,#3b82f6);opacity:.75}.rkb b{text-align:right;font-weight:600}.stab tr.mlast td{border-bottom:2px solid var(--mut)!important}.sr.mlast{border-bottom:2px solid var(--mut)!important}
 html.locked body>*:not(#lockov){visibility:hidden!important}
 .dctl{margin:12px 0 0;gap:10px;flex-wrap:wrap}.dfl{display:inline-flex;align-items:center;gap:8px;font-size:13px;font-weight:700;color:var(--mut)}.dfl input{background:var(--card);color:var(--txt);border:1px solid var(--line2);border-radius:10px;padding:7px 10px;font:inherit;font-weight:600;color-scheme:dark}
 .ybars{display:flex;align-items:flex-end;gap:3px;height:66px;margin-top:12px;overflow-x:auto}.yb{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;min-width:18px;flex:1}.yb span{width:70%;border-radius:3px 3px 0 0}.yb span.p{background:var(--up)}.yb span.n{background:var(--dn);opacity:.85}.yb small{font-size:9px;color:var(--mut);margin-top:2px}
@@ -6666,7 +6990,7 @@ function stratListHtml(){ if (!STR) { strLoad().then(() => { if (tab === 'strat'
     ${(() => { const A = rowsA(true); return A.length ? `<details class="card"><summary>Archiv: Einzelaktien-Strategien (geschönt, ${A.length})</summary><p class="note">Diese Strategien wählen aus den heute größten Firmen. Firmen, die früher groß waren und abgestürzt sind, fehlen – dadurch sehen sie besser aus, als sie damals gewesen wären.</p>${A.map(r => `<div class="card" data-st="${r.k}" style="cursor:pointer"><div class="ctl"><b>${esc(PS[r.k])}</b><span class="tag l">geschönt</span></div><div class="ctl" style="margin-top:8px;align-items:baseline"><span class="big ${cls(r.ret)}" style="font-size:26px">${pp(r.ret)}</span><span style="text-align:right;font-size:13px">All-World ${pp(r.bret)}<br><b class="${cls(r.diff)}">Vorsprung ${ppk(r.diff)}</b></span></div><p class="note" style="margin:6px 0 0">${esc(D.prules[r.k][0])}</p></div>`).join('')}</details>` : ''; })()}`; }
 document.addEventListener('change', e => { const t = e.target; if (!t || (t.id !== 'scap' && t.id !== 'sspar')) return; store(t.id === 'scap' ? 'cap' : 'spar', String(Math.max(0, +t.value || 0))); render(); });
 // Ausblick: 30 Jahre aus allen historischen 30-Jahres-Zeiträumen (Monatswerte ab 1929), mit Startkapital + Sparplan; Steuer grob (Abgeltung auf den Gewinn, 30 % Teilfreistellung) außer im Altersvorsorgedepot
-const LMAP = {allw: 'allw', holdsp: 'allw', holdnq: 'holdnq', zwei: 'zwei', zweik: 'zweik', spk: 'spk', drei: 'drei', crashsp: 'crashsp', nq2: 'nq2', mixk: 'mixk'};
+const LMAP = {allw: 'allw', holdsp: 'allw', holdnq: 'holdnq', zwei: 'zwei', zweik: 'zweik', spk: 'spk', zweiu: 'zweiu', spu: 'spu', drei: 'drei', crashsp: 'crashsp', nq2: 'nq2', mixk: 'mixk'};
 function outlook(k, lastV, lastT, tax){ const L = D.lstr && D.lstr.s && D.lstr.s[LMAP[k]]; if (!L || !L.c || L.c.length < 400 || !(lastV > 0)) return null; const E = L.c.map(x => x[2]), H = 360, S = SPR(), N = E.length;
   const inv = [0]; for (let i = 0; i < N; i++) inv.push(inv[i] + 1 / E[i]); const Y = [];
   for (let y = 1; y <= 360; y++) { const h = y, v = []; for (let t = 0; t + H < N; t++) { const g = E[t + h] / E[t]; let x = lastV * g + (S ? S * E[t + h] * (inv[t + h] - inv[t]) : 0); if (tax) { const pd = lastV + S * h; x -= Math.max(0, x - pd) * 0.7 * 0.26375; } v.push(x); }
@@ -6688,11 +7012,13 @@ function drawStratChart(id, items){ const el = $('ch_' + id); if (!el) return; c
     if (pv && la) { CHV[id] = {...pv, lock: 1}; setTimeout(() => { if (CHV[id]) delete CHV[id].lock; }, 400); try { ch.timeScale().setVisibleRange({from: pv.from * 86400, to: pv.to * 86400}); } catch (e) {}
       let r = pv.rng; if (la.act === 'on') { const nl = ser.filter(x => x.nm && on.some(o => o.k === la.k && x.nm.startsWith(o.nm))), nr = dR(nl, pv.from, pv.to); if (nr && r) r = [Math.min(r[0], nr[0]), Math.max(r[1], nr[1])]; else if (nr) r = nr; }
       fix(r); CHV[id] = {from: pv.from, to: pv.to, rng: r, lock: 1}; }
-    else { const all = ser.flatMap(x => x.d.map(p => p[0])); CHV[id] = {from: Math.min(...all), to: Math.max(...all), rng: dR(ser, -Infinity, Infinity)}; }
+    else { const all = ser.flatMap(x => x.d.map(p => p[0])), a0 = Math.min(...all), a1 = fut.length ? lastT : Math.max(...all);   // v88: Start ohne Ausblick – die Zukunft liegt rechts daneben, per Wischen
+      if (fut.length) try { ch.timeScale().setVisibleRange({from: a0 * 86400, to: a1 * 86400}); } catch (e) {}
+      CHV[id] = {from: a0, to: a1, rng: dR(ser, a0, a1)}; }
     try { ch.timeScale().subscribeVisibleTimeRangeChange(v => { if (!v || CHV[id].lock) return; const f = v.from / 86400, t = v.to / 86400; if (Math.abs(f - CHV[id].from) > 1 || Math.abs(t - CHV[id].to) > 1) { CHV[id].from = f; CHV[id].to = t; CHV[id].rng = dR(ser, f, t); } }); } catch (e) {}
     const st = $('cs_' + id); if (st) st.addEventListener('dblclick', () => { delete CHV[id]; const y = window.scrollY; render(); window.scrollTo(0, y); }); }
   const used = new Set(); bands.forEach(x => x.hb.forEach(h => used.add(h[1])));
-  $('lg_' + id).innerHTML = on.map(x => `<span><i style="background:${KCOL(x.k)}"></i>${esc(x.nm)}</span>`).join('') + (on.length === 2 ? `<span><i style="background:rgba(34,197,94,.5)"></i>grün = ${esc((on.filter(x => x.mess).length === 1 ? on.find(x => !x.mess) : on[0]).nm)} vorn</span><span><i style="background:rgba(239,68,68,.5)"></i>rot = dahinter</span>` : on.length > 2 ? '<span class="mut">Grün/Rot-Fläche erscheint bei genau zwei Linien</span>' : '') + (fut.length ? `<span><i style="background:transparent;border-top:2px dashed var(--mut);height:0"></i>Ausblick 30 Jahre (Mitte${on.filter(z => !z.noOut).length <= 2 ? ', schlechteste/beste 10 %' : ''}) – aus der Geschichte seit 1929, keine Vorhersage</span>` : '') + (used.size ? `<br><small class="mut">Band unten = wo lag das Geld: </small>${[...used].map(a => `<span><i style="background:${ACOL[a] || '#888'}"></i>${esc(ANM[a] || a)}</span>`).join('')}` : '');
+  $('lg_' + id).innerHTML = on.map(x => `<span><i style="background:${KCOL(x.k)}"></i>${esc(x.nm)}</span>`).join('') + (on.length === 2 ? `<span><i style="background:rgba(34,197,94,.5)"></i>grün = obere Linie steigt stärker (Abstand wächst)</span><span><i style="background:rgba(239,68,68,.5)"></i>rot = obere Linie steigt schwächer (Abstand schrumpft)</span>` : on.length > 2 ? '<span class="mut">Grün/Rot-Fläche erscheint bei genau zwei Linien</span>' : '') + (fut.length ? '<span class="mut">Ausblick 30 Jahre: Chart nach links wischen bzw. ziehen →</span>' : '') + (fut.length ? `<span><i style="background:transparent;border-top:2px dashed var(--mut);height:0"></i>Ausblick 30 Jahre (Mitte${on.filter(z => !z.noOut).length <= 2 ? ', schlechteste/beste 10 %' : ''}) – aus der Geschichte seit 1929, keine Vorhersage</span>` : '') + (used.size ? `<br><small class="mut">Band unten = wo lag das Geld: </small>${[...used].map(a => `<span><i style="background:${ACOL[a] || '#888'}"></i>${esc(ANM[a] || a)}</span>`).join('')}` : '');
   // Überlagerung: Heute-Linie, abgetönte Zukunft, Bänder
   const TT = [...new Set(ser.flatMap(x => x.d.map(p => p[0])))].sort((a, b) => a - b);
   const ov = document.createElement('canvas'); ov.style.cssText = 'position:absolute;left:0;top:0;pointer-events:none;z-index:3'; el.appendChild(ov);
@@ -6701,8 +7027,11 @@ function drawStratChart(id, items){ const el = $('ch_' + id); if (!el) return; c
       if (fut.length) { const x0 = X(lastT); if (x0 != null && isFinite(x0)) { g.fillStyle = 'rgba(148,163,184,.08)'; g.fillRect(x0, 0, Math.max(0, pw - x0), Hh - axH); g.strokeStyle = 'rgba(148,163,184,.9)'; g.setLineDash([4, 3]); g.beginPath(); g.moveTo(x0 + .5, 0); g.lineTo(x0 + .5, Hh - axH); g.stroke(); g.setLineDash([]); g.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--mut') || '#999'; g.font = '11px Inter, sans-serif'; g.fillText('heute · ab hier Ausblick', Math.min(x0 + 4, pw - 130), 12); } }
       if (on.length === 2) { const ms = on.filter(x => x.mess), A = ms.length === 1 ? on.find(x => !x.mess) : on[0], B = on.find(x => x !== A), sA = ser[on.indexOf(A)]._s;
         if (sA) { const Bd = B.d, bAt = t => { let lo = 0, hi = Bd.length - 1; if (t < Bd[0][0]) return null; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (Bd[m][0] <= t) lo = m; else hi = m - 1; } return Bd[lo][1]; };
+          const Ad = A.d, aAt = t => { let lo = 0, hi = Ad.length - 1; if (t < Ad[0][0]) return null; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (Ad[m][0] <= t) lo = m; else hi = m - 1; } return Ad[lo][1]; };
+          // v88: Farbe nach Steigung (gleitend über einen Monat): grün, wo die obere Linie stärker steigt als die untere (Abstand wächst), rot, wo sie schwächer steigt (Abstand schrumpft)
           let prev = null; for (const [t, v] of A.d) { const w = bAt(t), x = X(t); if (w == null || x == null) { prev = null; continue; } const ya = sA.priceToCoordinate(v), yb = sA.priceToCoordinate(w); if (ya == null || yb == null) { prev = null; continue; }
-            if (prev && x > prev[0]) { g.fillStyle = (v + prev[3]) >= (w + prev[4]) ? 'rgba(34,197,94,.22)' : 'rgba(239,68,68,.22)'; g.beginPath(); g.moveTo(prev[0], prev[1]); g.lineTo(x, ya); g.lineTo(x, yb); g.lineTo(prev[0], prev[2]); g.closePath(); g.fill(); }
+            const v0 = aAt(t - 30), w0 = bAt(t - 30), gA = v0 > 0 ? v / v0 : 1, gB = w0 > 0 ? w / w0 : 1, wid = v >= w ? gA >= gB : gB >= gA;
+            if (prev && x > prev[0]) { g.fillStyle = wid ? 'rgba(34,197,94,.22)' : 'rgba(239,68,68,.22)'; g.beginPath(); g.moveTo(prev[0], prev[1]); g.lineTo(x, ya); g.lineTo(x, yb); g.lineTo(prev[0], prev[2]); g.closePath(); g.fill(); }
             prev = [x, ya, yb, v, w]; } } }
       bands.forEach((x, bi) => { const y = Hh - axH - (bands.length - bi) * 8; g.fillStyle = KCOL(x.k); g.beginPath(); g.arc(4, y + 3, 3, 0, 7); g.fill();
         x.hb.forEach((h, j) => { const a = X(h[0]), nx = j + 1 < x.hb.length ? X(x.hb[j + 1][0]) : X(x.d[x.d.length - 1][0]); if (a == null || nx == null) return; const l = Math.max(10, a), r = Math.min(pw, nx); if (r > l) { g.fillStyle = ACOL[h[1]] || '#888'; g.fillRect(l, y, r - l, 6); } }); }); } catch (e) {} };
@@ -6770,7 +7099,7 @@ function render(){ clearCharts(); document.querySelectorAll('#nav button').forEa
   if (!$('ov').classList.contains('open')) document.body.style.overflow = ''; if (window.deskGroup) deskGroup(M);
   if (tab === 'mkt' && tileSel === 'etfcmp') try { etfCmpChart(); } catch (e) { console.log('etf', e); }
   if (window.MORE_MENU) { if (['home', 'mkt', 'strat', 'fav', 'dep', 'paper'].includes(tab)) { window.MORE_REBUILD = null; if (window.MORE_LEAVE) MORE_LEAVE('aktien'); } else { window.MORE_REBUILD = () => MORE_MENU(M, MORE_H2(M), 'aktien'); MORE_REBUILD(); } }
-  if (tab === 'dep') depotChart(); if (tab === 'strat' && STR) { stratCharts(); renderLT(); } if (tab === 'mkt') { const q = $('q'); if (q) { q.value = query; q.oninput = e => { query = e.target.value.trim(); $('mlist').innerHTML = mktList(); }; } } }
+  if (tab === 'dep') { depotChart(); riskCard(); } if (tab === 'strat' && STR) { stratCharts(); renderLT(); } if (tab === 'mkt') { const q = $('q'); if (q) { q.value = query; q.oninput = e => { query = e.target.value.trim(); $('mlist').innerHTML = mktList(); }; } } }
 function favPage(){ const L = D.rows.filter(r => favs.has(r.id)); const bk = '<button class="back" data-tab="home">‹ Übersicht</button>';
   return `${bk}<h2 style="margin-top:4px">Favoriten</h2>${L.length ? `<div class="card" style="padding:4px 12px">${L.map(r => rowHtml(r).replace('<div class="rt">', `<div class="rt">${r.sig ? sgBadge(r.sig.a) : ''}`)).join('')}</div>` : '<div class="card note">Noch keine Favoriten. Tippe bei einem Wert auf den Stern ★ – dann erscheint er hier.</div>'}`; }
 // v28: Favoriten am PC als breite Tabelle (wie der Aktienfilter, sortierbar), am Handy kompakte Liste
@@ -6987,7 +7316,7 @@ function rep3(){ const A = D.rows.filter(r => r.art === 'A'), W = A.filter(r => 
         o += `Stand jetzt: ${Object.keys(B.jetzt || {}).map(k => `${NS[k].split(' (')[0]} ${B.jetzt[k] ? 'AN' : 'aus'}`).join(' · ')}\n`; } }
     else if (Lv.sw && Lv.sw.err) o += `\nSCHALTER-TEST: ${Lv.sw.err}\n`;
     else if (Lv.err) o += `\n== HEBEL-TEST (v76) ==\n${Lv.err}\n`; }
-  { const E = D.early || {}; if (E.per) { const N = {sp: 'S&P über 200-Tage-Linie ±3 % (wie bisher)', re85: 'dazu früher wieder rein, wenn 85 % der Branchen unter beiden Linien', re88: 'dazu früher wieder rein bei 88 %', re90: 'dazu früher wieder rein bei 90 %', re85k: 'früher rein bei 85 %, aber nur wenn der Kreditaufschlag nicht mehr steigt (v80)', re85d: 'früher rein erst, wenn die Breite deutlich dreht (v80)', re85kd: 'früher rein nur mit beiden Filtern (v80)', kred: 'nur Kreditaufschlag (raus bei Stress)', sp_kred: 'raus, wenn Linie ODER Kreditaufschlag warnt', sp_o_kred: 'raus nur, wenn Linie UND Kreditaufschlag warnen', kurve_eng: 'Zinskurve als Vorwarnung: dann ohne Puffer raus', kurve_kred: 'raus bei Linie oder (Zinskurven-Vorwarnung und Kreditstress)', sp_o_ur: 'raus nur, wenn Linie UND Arbeitslosigkeit (Sahm-Regel) warnen (v84)', sp_o_kur: 'raus nur, wenn Linie UND (Kredit ODER Arbeitslosigkeit) warnen (v84)', re85u: 'früher rein bei 85 %, aber nur wenn die Arbeitslosigkeit nicht mehr steigt (v84)'}, P = {all: 'gesamt', h1: '1. Hälfte', h2: '2. Hälfte', p48: 'ab 1948 (echte Arbeitslosenzahlen; davor nur grobe Ersatzreihe aus Jahreswerten)'};
+  { const E = D.early || {}; if (E.per) { const N = {sp: 'S&P über 200-Tage-Linie ±3 % (wie bisher)', re85: 'dazu früher wieder rein, wenn 85 % der Branchen unter beiden Linien', re88: 'dazu früher wieder rein bei 88 %', re90: 'dazu früher wieder rein bei 90 %', re85k: 'früher rein bei 85 %, aber nur wenn der Kreditaufschlag nicht mehr steigt (v80)', re85d: 'früher rein erst, wenn die Breite deutlich dreht (v80)', re85kd: 'früher rein nur mit beiden Filtern (v80)', kred: 'nur Kreditaufschlag (raus bei Stress)', sp_kred: 'raus, wenn Linie ODER Kreditaufschlag warnt', sp_o_kred: 'raus nur, wenn Linie UND Kreditaufschlag warnen', kurve_eng: 'Zinskurve als Vorwarnung: dann ohne Puffer raus', kurve_kred: 'raus bei Linie oder (Zinskurven-Vorwarnung und Kreditstress)', sp_o_ur: 'raus nur, wenn Linie UND Arbeitslosigkeit (Sahm-Regel) warnen (v84)', sp_o_kur: 'raus nur, wenn Linie UND (Kredit ODER Arbeitslosigkeit) warnen (v84)', re85u: 'früher rein bei 85 %, aber nur wenn die Arbeitslosigkeit nicht mehr steigt (v84)', ur_kombi: 'KOMBI: raus nur bei Linie UND Sahm, früher rein bei 85 % wenn die Arbeitslosigkeit nicht mehr steigt (v88)', sp_o_ur3: 'Gegenprobe Sahm-Schwelle 0,3 Punkte (v88)', sp_o_ur4: 'Gegenprobe Sahm-Schwelle 0,4 Punkte (v88)', sp_o_ur6: 'Gegenprobe Sahm-Schwelle 0,6 Punkte (v88)', sp_o_ur7: 'Gegenprobe Sahm-Schwelle 0,7 Punkte (v88)', sp_o_cl: 'raus nur, wenn Linie UND Erstanträge (4-Wochen-Schnitt 20 % über Jahrestief) warnen (v88, ab 1967)', sp_o_ucl: 'raus nur, wenn Linie UND (Sahm ODER Erstanträge) warnen (v88, ab 1967)'}, P = {all: 'gesamt', h1: '1. Hälfte', h2: '2. Hälfte', p48: 'ab 1948 (echte Arbeitslosenzahlen; davor nur grobe Ersatzreihe aus Jahreswerten)', p67: 'ab 1968 (Erstanträge vorhanden – Hauptvergleich für die Erstanträge)'};
       o += `\n== BREITEN- UND FRÜHWARN-TEST (v79, nur Auswertung): S&P 500 mit Dividenden, 1 Tag später gehandelt, sonst Tagesgeld, ohne Steuer. Je Regel: 1× | 2× ==\n`;
       Object.keys(P).forEach(pk => { const X = E.per[pk]; if (!X) return; o += `-- ${P[pk]} (${X.from}–${X.to}) · halten ${f1(X.hold['1'].cagr)} % p.a., Rückg. ${f1(X.hold['1'].dd)} % --\n` + Object.keys(N).filter(k => X[k]).map(k => `${N[k]}: ${f1(X[k]['1'].cagr)} % (Rückg. ${f1(X[k]['1'].dd)} %, ${f1(X[k]['1'].swy)} Wechsel/J.) | ${f1(X[k]['2'].cagr)} % (Rückg. ${f1(X[k]['2'].dd)} %)`).join('\n') + '\n'; });
       const B = E.breite; if (B) { o += `-- Kaufsignal Breite (49 US-Branchen, Kenneth French): S&P danach nach 1 | 3 | 6 Monaten (Ø / Median / Anteil im Plus / schlechtester) · alle Tage im Schnitt: ${f1(B.alle['21'])} | ${f1(B.alle['63'])} | ${f1(B.alle['126'])} % --\n`;
@@ -6995,12 +7324,34 @@ function rep3(){ const A = D.rows.filter(r => r.art === 'A'), W = A.filter(r => 
         Object.keys(B.sig).forEach(th => { const x = B.sig[th]; o += `ab ${th} % unter beiden Linien (${x.n} Signale): ${z(x['21'])} | ${z(x['63'])} | ${z(x['126'])} · schlechteste Fälle nach 6 Monaten: ${(x.schlecht || []).map(t => `${t[0]} ${f1(t[1])} %`).join(', ')} · letzte Signale: ${(x.fall || []).map(t => `${t[0]} ${f1(t[1])} %`).join(', ')}\n`; });
         o += `Stand jetzt: ${B.jetzt ?? '–'} % der Branchen unter beiden Linien\n`; }
       const K = E.kurve; if (K) { o += `-- Zinskurve (10 Jahre − 3 Monate): jede Umkehrung · Monate bis zum Börsenhoch | bis zum Bruch der 200-Tage-Linie | vom Ende der Umkehrung bis zum Hoch · größter Rückgang danach --\n` + (K.fälle || []).map(e => e.offen ? `${e.start}: läuft noch` : e.fehl ? `${e.start}: Fehlalarm (kein Rückgang von 20 % in 4 Jahren)` : `${e.start}${e.ende ? ' bis ' + e.ende : ''}: ${f1(e.mon_hoch)} | ${e.mon_bruch == null ? '–' : f1(e.mon_bruch)} | ${e.mon_hoch_ende == null ? '–' : f1(e.mon_hoch_ende)} Monate · ${e.tief} %`).join('\n') + `\nStand jetzt: Kurve ${f1(K.jetzt)} Prozentpunkte${K.invers ? ' (umgekehrt)' : ''}\n`; }
-      if (E.re_ev) { const NR = {re85: 'ohne Filter', re85k: 'Kreditfilter', re85d: 'Dreh-Filter', re85kd: 'beide Filter', re85u: 'Arbeitslosigkeits-Filter (vor 1948 grobe Ersatzreihe)'}; o += `-- Früher Wiedereinstieg, jeder Fall: Datum, S&P 6 Monate danach, tiefster Stand in diesen 6 Monaten (schlechte Fälle = Einstieg mitten in den Crash) --\n`;
+      if (E.re_ev) { const NR = {re85: 'ohne Filter', re85k: 'Kreditfilter', re85d: 'Dreh-Filter', re85kd: 'beide Filter', re85u: 'Arbeitslosigkeits-Filter (vor 1948 grobe Ersatzreihe)', ur_kombi: 'Kombi-Regel (v88)'}; o += `-- Früher Wiedereinstieg, jeder Fall: Datum, S&P 6 Monate danach, tiefster Stand in diesen 6 Monaten (schlechte Fälle = Einstieg mitten in den Crash) --\n`;
         Object.keys(NR).filter(k => E.re_ev[k]).forEach(k => { const L = E.re_ev[k]; const bad = L.filter(x => x[1] < 0).length; o += `${NR[k]} (${L.length} Einstiege, ${bad} danach im Minus): ${L.map(x => `${x[0]} ${f1(x[1])} % (tief ${f1(x[2])} %)`).join(' · ')}\n`; }); }
       if (E.ur_jetzt) o += `Arbeitslosigkeit USA jetzt: ${f1(E.ur_jetzt.wert)} % · Anstieg zum 12-Monats-Tief (3-Monats-Schnitt) ${E.ur_jetzt.anstieg == null ? '–' : f1(E.ur_jetzt.anstieg)} Punkte${E.ur_jetzt.sahm ? ' – Sahm-Regel ausgelöst' : ' – Sahm-Regel nicht ausgelöst'} (echte Monatswerte ab ${E.ur_jetzt.ab || '1948'}, davor Ersatzreihe)\n`;
+      if (E.phasen) { const NP = {sp: 'nur 200-Tage-Linie', sp_o_ur: 'Linie UND Sahm', ur_kombi: 'Kombi-Regel', sp_o_ucl: 'Linie UND (Sahm ODER Erstanträge)'}; o += `-- v88: jede Phase draußen (raus · wieder rein · S&P in dieser Zeit · Monate). S&P im Minus = Aussteigen hat sich gelohnt, im Plus = verpasst --\n`;
+        Object.keys(NP).filter(k => E.phasen[k]).forEach(k => { const L = E.phasen[k], good = L.filter(x => x[2] < 0).length, sum = L.reduce((a, x) => a * (1 + x[2] / 100), 1); o += `${NP[k]} (${L.length} Phasen, ${good} davon gelohnt, S&P über alle Phasen zusammen ${f1((sum - 1) * 100)} %): ${L.map(x => `${x[0]} → ${x[1] || 'läuft'} ${f1(x[2])} % (${f1(x[3])} M.)`).join(' · ')}\n`; }); }
+      if (E.sahm_fälle) o += `-- v88: jede Sahm-Warnung (an → aus) --\n${E.sahm_fälle.map(x => `${x[0]} → ${x[1] || 'läuft'}`).join(' · ')}\n`;
+      if (E.cl_jetzt) o += `Erstanträge jetzt: ${E.cl_jetzt.wert.toLocaleString('de-DE')} (4-Wochen-Schnitt ${E.cl_jetzt.schnitt4.toLocaleString('de-DE')}, Tief der letzten 52 Wochen ${E.cl_jetzt.tief52 == null ? '–' : E.cl_jetzt.tief52.toLocaleString('de-DE')})${E.cl_jetzt.warn ? ' – WARNUNG (20 % über Tief)' : ' – unauffällig'}, Stand ${E.cl_jetzt.stand}\n`;
       if (E.kred_jetzt) o += `Kreditaufschlag jetzt: ${f1(E.kred_jetzt.wert)} Prozentpunkte${E.kred_jetzt.stress ? ' – Stress (deutlich über seinem 12-Monats-Schnitt)' : ' – unauffällig'}\n`;
-      if (E.br_err || E.fred_err || E.ur_err) o += `Hinweise: ${[E.br_err, E.fred_err, E.ur_err].filter(Boolean).join(' · ')}\n`; }
+      if (E.br_err || E.fred_err || E.ur_err || E.cl_err || E.p67_err) o += `Hinweise: ${[E.br_err, E.fred_err, E.ur_err, E.cl_err, E.p67_err].filter(Boolean).join(' · ')}\n`; }
     else if (E.err) o += `\n== BREITEN- UND FRÜHWARN-TEST (v79): ${E.err}\n`; }
+  { const X = D.x88 || {}, pf = v => v == null ? '–' : f1(v) + ' %';
+    o += `\n== v88: IDEEN AUS DEN SCREENSHOTS (Saisonalität, Fibonacci, Qualität, Quartalszahlen) ==\n`;
+    const S = X.saison; if (S && !S.err) { [['sp', 'S&P 500 mit Dividenden'], ['nq', 'Nasdaq 100']].forEach(([k, nm]) => { const A = S[k]; if (!A) return;
+        o += `-- Saisonalität ${nm} (${A.von || S.von} bis ${S.bis}) · Monate: Ø / Median / Anteil im Plus · in Klammern Ø 1. Hälfte | 2. Hälfte (Grenze ${A.mitte}) --\n` + Object.keys(A.monate).map(m => `${m}: ${f1(A.monate[m].avg)} / ${f1(A.monate[m].med)} % / ${A.monate[m].pos} % (${f1(A.monate_h[m][0])} | ${f1(A.monate_h[m][1])})`).join(' · ') + '\n';
+        o += `Wochentage (Ø Tagesrendite / Anteil im Plus): ` + Object.keys(A.tage).map(d => `${d} ${A.tage[d].avg.toLocaleString('de-DE')} % / ${A.tage[d].pos} %`).join(' · ') + '\n';
+        const RN = {halten: 'Halten', sell_in_may: '„Sell in May“ (Nov–Apr investiert, Mai–Okt Tagesgeld)', monatswechsel: 'nur um den Monatswechsel (letzter + erste 3 Tage)', ohne_sep: 'nur September draußen'};
+        o += `Regeln (0,1 % je Wechsel, Handel am Folgetag): ` + Object.keys(RN).filter(r => A.regeln[r]).map(r => { const x = A.regeln[r]; return `${RN[r]}: ${pf(x.cagr)} p.a. (Rückg. ${f1(x.dd)} %, 1. Hälfte ${pf(x.h1)}, 2. Hälfte ${pf(x.h2)}, ${x.inv} % der Zeit investiert)`; }).join(' · ') + '\n'; }); }
+    else if (S && S.err) o += `Saisonalität: ${S.err}\n`;
+    const Fi = X.fibo; if (Fi) { const row = (L) => Object.keys(L).map(l => { const x = L[l]; return x.n ? `${(+l * 100).toLocaleString('de-DE')} %: ${x.n} Trades, Ø ${f1(x.avg)} %, ${x.hit} % Treffer, Ø ${f1(x.tage)} Tage, gegenüber Halten ${x.vorsprung > 0 ? '+' : ''}${f1(x.vorsprung)} Pkt.` : `${(+l * 100).toLocaleString('de-DE')} %: keine Trades`; }).join(' · ');
+      o += `-- Fibonacci-Rücksetzer (nach +20 % auf ein 6-Monats-Hoch: Einstieg bei Drehung an der Stufe, Ziel altes Hoch, Stopp unter dem Tief, max. 60 Tage, 0,1 % Kosten je Seite). Vergleich: echte Fibonacci-Stufen gegen beliebige andere --\n`;
+      [['sp', 'S&P 500'], ['nq', 'Nasdaq 100'], ['aktien', 'Einzelaktien der Liste']].forEach(([k, nm]) => { const A = Fi[k]; if (!A) return; o += `${nm}${A.von ? ' ab ' + A.von : ''}${A.n ? ' (' + A.n + ' Aktien)' : ''} – Fibonacci: ${row(A.fib)}\n  Gegenprobe: ${row(A.ctl)}\n`; });
+      if (Fi.err) o += `Fibonacci: ${Fi.err}\n`; }
+    const Q = X.qual; if (Q && !Q.err) { const QN = {qual: 'Qualität (wenig Schulden, Umsatzwachstum, Gewinnspanne)', qualval: 'Qualität + günstig im Branchenvergleich (KGV ÷ Branchen-Median)', val: 'nur günstig im Branchenvergleich', div: 'Dividende: höchste Rendite mit Ausschüttung ≤ 70 % des Gewinns und Schulden ≤ 90 %', alle: 'Vergleich: alle Aktien mit Gewinn, gleich gewichtet', allw: 'Vergleich: All-World-ETF'};
+      o += `-- Qualitäts-Filter (US-Aktien mit SEC-Zahlen, ${Q.n} Aktien, ab ${Q.von}; monatlich die 10 besten, gleich gewichtet, 0,1 % Kosten). ACHTUNG Überlebens-Verzerrung: nur heutige Firmen in der Liste --\n` + Object.keys(QN).filter(k => Q[k]).map(k => `${QN[k]}: ${pf(Q[k].cagr)} p.a. (Rückg. ${f1(Q[k].dd)} %${Q[k].h1 != null ? `, 1. Hälfte ${pf(Q[k].h1)}, 2. Hälfte ${pf(Q[k].h2)}` : ''})${Q[k].jetzt && k !== 'alle' ? ' · jetzt: ' + Q[k].jetzt.join(', ') : ''}`).join('\n') + '\n'; }
+    else if (Q && Q.err) o += `Qualitäts-Filter: ${Q.err}\n`;
+    const Pe = X.pead; if (Pe && !Pe.err) { const bl = (B, lbl) => B.map((b, i) => `${lbl} ${i + 1}: ${b.n} Berichte, Reaktion ${f1(b.reak)} %, danach 60 Tage ${b.nach60 > 0 ? '+' : ''}${f1(b.nach60)} % gegenüber All-World (${b.pos} % besser)`).join(' · ');
+      o += `-- Quartalszahlen (${Pe.n} Berichte; Überraschung = Gewinn je Aktie gegenüber Vorjahresquartal ÷ übliche Schwankung, ohne Analystenschätzungen; Stichtag SEC-Einreichung) --\nnach Überraschung (1 = schlechteste, 5 = beste): ${bl(Pe.sue, 'Gruppe')}\nnach Kursreaktion (−2 bis +1 Tag): ${bl(Pe.reak, 'Gruppe')}\n`; }
+    else if (Pe && Pe.err) o += `Quartalszahlen: ${Pe.err}\n`; }
   { const R = D.rob || {}; if (R.v) { const e = x => Number(x).toLocaleString('de-DE') + ' €', g = x => x ? `${f1(x.cagr)} % (Rückg. ${f1(x.dd)} %)` : '–';
       const nm = k => k === 'hS' ? 'S&P 500 halten' : k[0] === 'L' ? `${k.slice(1)} Mon., Monatsende` : `10 Mon., am ${k.slice(1)}.`;
       o += `\n== GEGENPROBE DREI STUFEN (v72, ohne Steuer wie im Altersvorsorgedepot) ==\nLinienlänge 1–12 Monate (1 = über dem Vorschluss) und Stichtag statt Monatsende. Einmalanlage p.a.: gesamt ${(R.per.all||[]).join('–')} | 1. Hälfte | 2. Hälfte · Sparplan 150 €/Monat, 20 J., ${R.n} Zeiträume: Median / schlechtester Fall / wie oft besser als S&P\n`
@@ -7509,7 +7860,7 @@ document.addEventListener('change', e => { const i = e.target.closest && e.targe
 // v78: Eckert-Alarm – Depot-Aktien, die 25 % unter ihrem Jahreshoch liegen (nur auf dem Handy abgeglichen, nichts verlässt das Gerät)
 function eckCard(ids){ const J = (D.eck && D.eck.jetzt) || []; if (!J.length) return ''; const by = {}; ids.forEach(id => { const r = D.rows.find(x => x.id === id); if (r) by[r.sym] = r; });
   const L = J.filter(x => by[x[0]]).sort((a, b) => a[1] - b[1]); if (!L.length) return ''; const dd = d => new Date(d * 864e5).toLocaleDateString('de-DE');
-  return `<h2>Eckert-Alarm</h2><div class="card">${L.map(x => `<div class="mrow"><span>🔔 <b>${esc(by[x[0]].n)}</b><small class="mut"> seit ${dd(x[2])}${x[3] ? '' : ' · Markt war im Abschwung'}</small></span><b class="neg">${String(x[1]).replace('.', ',')} %</b></div>`).join('')}
+  return `<h2>Eckert-Alarm</h2><div class="card">${L.map(x => `<div class="mrow"><span>🔔 <b>${esc(by[x[0]].n)}</b><small class="mut"> seit ${dd(x[2])}${x[3] ? '' : ' · Markt war im Abschwung'}</small></span><b class="${cls(-1)}">${String(x[1]).replace('.', ',')} %</b></div>`).join('')}
     <p class="note">Liegt 25 % oder mehr unter dem 52-Wochen-Hoch. Fiel das bei normalem Markt, ist das ein Grund genauer hinzusehen: schlechte Nachrichten zur Firma? Dann halten, verkleinern oder verkaufen – deine Entscheidung. ${(() => { try { const x = D.eck.ev['25'].norm['252']; return `Im Test liefen ${x.schlechter} % solcher Aktien in den 12 Monaten danach schlechter als der Markt, einige erholten sich aber stark.`; } catch (e) { return ''; } })()}</p></div>`; }
 function depotHtml(){ const ids = Object.keys(POSA).filter(k => POSA[k] && POSA[k].length && D.rows.find(r => r.id === k)), {undated, oldImp} = depotEvents();
   if (!ids.length) return avdCard() + soldHtml() + impCard() + `<h2>Depot</h2><div class="card"><p class="note" style="margin-top:0">Noch keine Positionen. Trag Käufe bei einem Wert unter „Meine Position“ ein oder lies unter „Mehr → Meine Daten“ deine Scalable-Datei ein.</p></div>`;
@@ -7526,7 +7877,7 @@ function depotHtml(){ const ids = Object.keys(POSA).filter(k => POSA[k] && POSA[
       ${cbarHtml(`<span class="seg" id="dpseg">${DPERS.map(([k, l]) => `<button data-dper="${k}" class="${DPER() === k ? 'on' : ''}">${l}</button>`).join('')}</span>`, `<span class="seg" id="dmseg"><button data-dm="eur" class="${DM() === 'eur' ? 'on' : ''}">€</button><button data-dm="pct" class="${DM() === 'pct' ? 'on' : ''}">%</button></span>`)}
       <div class="chart" id="dc" style="height:240px"></div><div class="tstrip" id="dcs">${HINT()}</div><div class="dleg" id="dleg"><span class="mut">Verlauf wird berechnet …</span></div><div id="dsum"></div>
       ${undated ? `<p class="note">${undated} Kauf/Käufe ohne Datum fehlen im Verlauf – Datum beim Wert nachtragen.</p>` : ''}
-      ${oldImp ? `<p class="note">Deine Scalable-Käufe sind noch ohne Verkäufe gespeichert. Für einen genauen Verlauf: unter „Mehr → Meine Daten“ auf „Einlesen zurücksetzen“ tippen und die Datei noch einmal einlesen.</p>` : ''}</div>
+      ${oldImp ? `<p class="note">Deine Scalable-Käufe sind noch ohne Verkäufe gespeichert. Für einen genauen Verlauf: unter „Mehr → Meine Daten“ auf „Einlesen zurücksetzen“ tippen und die Datei noch einmal einlesen.</p>` : ''}</div><div id="drisk"></div>
     <input class="search" id="dq" type="search" placeholder="In deinem Depot suchen: Name, ISIN oder Kürzel" autocomplete="off" style="margin:14px 0 0">
     ${order.map(p => { const g = P[p], rl = RA[p] || 0; return `<div class="card apv" style="padding:12px"><div class="aph"><b><span class="apl" style="background:${apvCol(p)}">${esc(p[0])}${pvIco(p)}</span>${esc(p)}</b><span class="dhv"><span><small class="mut">Depotwert</small><b>${eurP(g.v)}</b></span><span><small class="mut">Aktuell investiert</small><b>${eurP(g.c)}</b></span><span><small class="mut">Gewinn</small><b class="${cls(g.v - g.c + rl)}">${eurP(g.v - g.c + rl)} · ${pc1(g.c ? (g.v - g.c + rl) / g.c * 100 : null)}</b></span><span><small class="mut">Steuer ca.</small><b>${eurP(g.t || 0)}</b></span></span></div>
       ${depTab(g.L)}${closedHtml(p)}</div>`; }).join('')}
@@ -7549,6 +7900,38 @@ function ffill(j, start, N){ const o = new Float64Array(N).fill(NaN); if (!j) re
 const DPERS = [['1w', '1W', 8], ['1m', '1M', 31], ['6m', '6M', 183], ['1j', '1J', 366], ['5j', '5J', 1827], ['max', 'Max', 0]], DPER = () => store('dper') || 'max';
 function dperApply(ch){ if (!ch) return; const p = DPERS.find(x => x[0] === DPER()); if (!p || !p[2]) return; const end = Math.floor(Date.now() / 864e5); try { ch.timeScale().setVisibleRange({from: (end - p[2]) * 86400, to: end * 86400}); } catch (e) {} }
 document.addEventListener('click', e => { const b = e.target.closest('[data-dper]'); if (!b) return; store('dper', b.dataset.dper); render(); });
+// v88: Risiko-Check fürs Depot – nur auf diesem Gerät gerechnet (Positionen verlassen das Gerät nicht)
+async function riskCard(){ const el = $('drisk'); if (!el) return; const ids = Object.keys(POSA).filter(k => POSA[k] && POSA[k].length && D.rows.find(r => r.id === k)); if (!ids.length) { el.innerHTML = ''; return; }
+  const H = ids.map(id => { const r = D.rows.find(x => x.id === id); let v = 0; try { v = posCalc(r).S.v; } catch (e) {} return {id, r, v}; }).filter(h => h.v > 0); const V = H.reduce((a, h) => a + h.v, 0); if (!(V > 0)) { el.innerHTML = ''; return; }
+  H.forEach(h => h.w = h.v / V); H.sort((a, b) => b.w - a.w);
+  const etf = r => r.art !== 'A', grp = f => { const o = {}; H.forEach(h => { const k = f(h.r); o[k] = (o[k] || 0) + h.w; }); return Object.entries(o).sort((a, b) => b[1] - a[1]); };
+  const SN_ = D.sectn || {}, sec = grp(r => etf(r) ? 'ETFs / Fonds' : (SN_[r.sec] || (D.sectn && D.sectn[r.sec]) || 'unbekannt')), cty = grp(r => etf(r) ? 'ETFs / Fonds' : ({US: 'USA', DE: 'Deutschland', NL: 'Niederlande', FR: 'Frankreich', GB: 'Großbritannien', CH: 'Schweiz', JP: 'Japan', CN: 'China', KY: 'China/HK (Kaiman)', HK: 'Hongkong', DK: 'Dänemark', IE: 'Irland', CA: 'Kanada', TW: 'Taiwan', KR: 'Korea', SE: 'Schweden', ES: 'Spanien', IT: 'Italien', BE: 'Belgien', FI: 'Finnland', NO: 'Norwegen', AU: 'Australien'}[(r.isin || '').slice(0, 2)] || (r.isin || '??').slice(0, 2))), cur = grp(r => r.cur || '?');
+  const bar = (L, n = 6) => `<div class="rkb">${L.slice(0, n).map(([k, w]) => `<div><span>${esc(k)}</span><i style="width:${Math.max(2, w * 100)}%"></i><b>${(w * 100).toLocaleString('de-DE', {maximumFractionDigits: 0})} %</b></div>`).join('')}${L.length > n ? `<div><span class="mut">übrige ${L.length - n}</span><i style="width:${Math.max(2, L.slice(n).reduce((a, x) => a + x[1], 0) * 100)}%"></i><b>${(L.slice(n).reduce((a, x) => a + x[1], 0) * 100).toLocaleString('de-DE', {maximumFractionDigits: 0})} %</b></div>` : ''}</div>`;
+  el.innerHTML = `<h2>Risiko-Check</h2><div class="card"><p class="note" style="margin-top:0">Wird berechnet …</p></div>`;
+  const bid = BMID(), J = await Promise.all([bid ? pxOf(bid) : null, ...H.map(h => pxOf(h.id))]); if (tab !== 'dep' || !$('drisk')) return;
+  const end = Math.floor(Date.now() / 864e5), N = 260, st = end - 400, ret = j => { const a = ffill(j, st, 401), r = []; for (let d = 1; d < 401; d++) r.push(a[d] > 0 && a[d - 1] > 0 && a[d] !== a[d - 1] ? Math.log(a[d] / a[d - 1]) : NaN); return r; };
+  const RB = J[0] ? ret(J[0]) : null, RH = J.slice(1).map(j => j ? ret(j) : null), okd = RB ? RB.map((x, d) => isFinite(x) && H.every((h, i) => !RH[i] || isFinite(RH[i][d]))) : null;
+  const corr = (a, b) => { let n = 0, sa = 0, sb = 0, saa = 0, sbb = 0, sab = 0; for (let d = 0; d < a.length; d++) { if (!okd[d] || !isFinite(a[d]) || !isFinite(b[d])) continue; n++; sa += a[d]; sb += b[d]; saa += a[d] * a[d]; sbb += b[d] * b[d]; sab += a[d] * b[d]; } if (n < 60) return null; const ca = saa / n - (sa / n) ** 2, cb = sbb / n - (sb / n) ** 2; return ca > 0 && cb > 0 ? (sab / n - sa / n * sb / n) / Math.sqrt(ca * cb) : null; };
+  let beta = null, vol = null, mc = null, pairs = [];
+  if (RB && okd && okd.filter(Boolean).length > 100) { const pr = RB.map((_, d) => H.reduce((a, h, i) => a + h.w * (RH[i] && isFinite(RH[i][d]) ? RH[i][d] : 0), 0)); let n = 0, sp = 0, sb = 0, spp = 0, sbb = 0, spb = 0;
+    for (let d = 0; d < pr.length; d++) { if (!okd[d]) continue; n++; sp += pr[d]; sb += RB[d]; spp += pr[d] ** 2; sbb += RB[d] ** 2; spb += pr[d] * RB[d]; }
+    const vb = sbb / n - (sb / n) ** 2; beta = vb > 0 ? (spb / n - sp / n * sb / n) / vb : null; vol = Math.sqrt(Math.max(0, spp / n - (sp / n) ** 2) * 252) * 100;
+    let sw = 0, sc = 0; for (let i = 0; i < H.length; i++) for (let k = i + 1; k < H.length; k++) { if (!RH[i] || !RH[k]) continue; const c = corr(RH[i], RH[k]); if (c == null) continue; const w = H[i].w * H[k].w; sw += w; sc += w * c; pairs.push([c, H[i].r.n, H[k].r.n]); }
+    mc = sw > 0 ? sc / sw : null; pairs.sort((a, b) => b[0] - a[0]); }
+  // echte Krisen mit den heutigen Gewichten (soweit Kurse da sind)
+  const crisis = (a, b) => { let sw = 0, sr = 0; H.forEach((h, i) => { const j = J[i + 1]; if (!j || !j.t || j.t[0] > a) return; const x = ffill(j, a, b - a + 1); let pk = 0, dd = 0; for (const v of x) { if (!(v > 0)) continue; pk = Math.max(pk, v); dd = Math.min(dd, v / pk - 1); } sw += h.w; sr += h.w * dd; }); return sw > 0.5 ? {dd: sr / sw * 100, cov: sw * 100} : null; };
+  const dn = s_ => Math.floor(Date.parse(s_) / 864e5), C20 = crisis(dn('2020-02-19'), dn('2020-03-23')), C22 = crisis(dn('2022-01-03'), dn('2022-10-12'));
+  const L = D.lstr && D.lstr.s && D.lstr.s.allw, ddIn = (a, b) => { if (!L || !L.c) return null; let pk = 0, dd = 0; L.c.forEach(([y, m, v]) => { const k = y * 12 + m; if (k < a || k > b) return; pk = Math.max(pk, v); dd = Math.min(dd, v / pk - 1); }); return dd * 100; }, D08 = ddIn(2007 * 12 + 10, 2009 * 12 + 3), D00 = ddIn(2000 * 12 + 3, 2002 * 12 + 10);
+  const top = H[0], top3 = H.slice(0, 3).reduce((a, h) => a + h.w, 0), P1 = x => x == null ? '–' : (Math.round(x * 10) / 10).toLocaleString('de-DE');
+  const warn = []; if (top.w > 0.2) warn.push(`Größte Position <b>${esc(top.r.n)}</b> ist ${P1(top.w * 100)} % des Depots.`); if (sec[0] && sec[0][0] !== 'ETFs / Fonds' && sec[0][1] > 0.35) warn.push(`${P1(sec[0][1] * 100)} % in einer Branche (${esc(sec[0][0])}).`); if (mc != null && mc > 0.6) warn.push(`Die Positionen laufen stark gemeinsam (Ø Gleichlauf ${P1(mc)}) – sie streuen das Risiko wenig.`);
+  el.innerHTML = `<h2>Risiko-Check</h2><div class="card">
+    ${warn.length ? `<div class="note" style="margin-top:0;color:var(--warn,#f59e0b)">${warn.join('<br>')}</div>` : '<p class="note" style="margin-top:0">Keine auffällige Häufung.</p>'}
+    <div class="rkg"><div><small class="mut">Schwankung pro Jahr</small><b>${vol == null ? '–' : P1(vol) + ' %'}</b></div><div><small class="mut">Beta zum Welt-ETF</small><b>${P1(beta)}</b></div><div><small class="mut">Ø Gleichlauf der Positionen</small><b>${P1(mc)}</b></div><div><small class="mut">Top 3 Positionen</small><b>${P1(top3 * 100)} %</b></div></div>
+    <div class="rkc"><div><small class="mut">Branchen</small>${bar(sec)}</div><div><small class="mut">Länder (Firmensitz)</small>${bar(cty)}</div><div><small class="mut">Handelswährung</small>${bar(cur)}</div></div>
+    <p style="margin:10px 0 4px"><b>Stresstest</b> <small class="mut">– wie tief dein heutiges Depot gefallen wäre</small></p>
+    <div class="rkg">${C20 ? `<div><small class="mut">Corona-Crash 2020 (echt)</small><b class="${cls(-1)}">${P1(C20.dd)} %</b></div>` : ''}${C22 ? `<div><small class="mut">Zinsschock 2022 (echt)</small><b class="${cls(-1)}">${P1(C22.dd)} %</b></div>` : ''}${beta != null && D08 != null ? `<div><small class="mut">Finanzkrise 2008 (geschätzt)</small><b class="${cls(-1)}">${P1(Math.max(-100, beta * D08))} %</b></div>` : ''}${beta != null && D00 != null ? `<div><small class="mut">Dotcom 2000–02 (geschätzt)</small><b class="${cls(-1)}">${P1(Math.max(-100, beta * D00))} %</b></div>` : ''}</div>
+    ${pairs.length ? `<p class="note">Am stärksten gleichlaufend: ${pairs.slice(0, 3).map(p => `${esc(p[1])} & ${esc(p[2])} (${P1(p[0])})`).join(' · ')}</p>` : ''}
+    <p class="note">„Echt“ = Tiefstand je Position mit den heutigen Gewichten (nur Positionen, die damals schon Kurse hatten${C20 ? `, 2020: ${P1(C20.cov)} % des Depots` : ''}). „Geschätzt“ = Beta × Rückgang des S&P 500 (Monatswerte) – grob. Gleichlauf 1 = laufen immer gleich, 0 = unabhängig. Alles aus den Kursen der letzten 12 Monate, nur auf diesem Gerät gerechnet. Zinsempfindlichkeit zeigt am ehesten der Zinsschock 2022.</p></div>`; }
 async function depotChart(){ const el = $('dc'); if (!el) return; const {ev} = depotEvents(), ids = Object.keys(ev).filter(id => ev[id].length); if (!ids.length) { $('dleg').innerHTML = '<span class="mut">Für den Verlauf brauchen die Käufe ein Datum.</span>'; return; }
   const end = Math.floor(Date.now() / 864e5), start = Math.min(...ids.map(id => ev[id][0][0])), N = end - start + 1; if (N < 2) return;
   const bid = BMID(), [bj, ...J] = await Promise.all([pxOf(bid), ...ids.map(pxOf)]); if (tab !== 'dep' || !$('dc')) return;
