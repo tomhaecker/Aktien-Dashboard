@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 89 – 22.12.2026 00:53
-APP_VERSION = "89 (22.12.2026 00:53)"
+# Aktien-Dashboard – Version 90 – 27.12.2026 20:40
+APP_VERSION = "90 (27.12.2026 20:40)"
 
 # ------------------------------------------------------------------ Kursarchiv (Minutenkurse) – eigener kleiner Lauf, nur Python-Bordmittel (v62/v130, v63/v131: Alpaca + schlanker Abruf)
 #   Aufruf: python3 update.py --archiv <ordner>   (Steuerdatei .github/workflows/kurse.yml, einmal täglich)
@@ -4854,8 +4854,11 @@ def earn_dates(syms):
     return out
 
 
+EARN_ED = {}     # v90: Meldetage dieses Laufs – auch für das Papierdepot
+
+
 def earn_test(calD, P, F, syms):
-    ED = earn_dates(syms); a = np.asarray(P.get("ALLW"), float); n = len(calD); EV = []
+    ED = earn_dates(syms); EARN_ED.clear(); EARN_ED.update(ED); a = np.asarray(P.get("ALLW"), float); n = len(calD); EV = []
     cal = pd.to_datetime(np.asarray(calD, dtype="int64") * 86400, unit="s").normalize()
     for k in syms:
         if k not in YX or k not in ED: continue
@@ -4929,6 +4932,122 @@ def earn_test(calD, P, F, syms):
         if abs(t1) >= 2: keep += 1; same += int(np.sign(m1) == np.sign(m2))
     A.sort(key=lambda r: -abs(r["t1"])); out["je_aktie"] = A[:25]; out["muster"] = {"aktien": len(A), "auffaellig_h1": keep, "gleich_h2": same}
     return out
+
+
+# ------------------------------------------------------------------ v90: Papierdepot – Kurssprung nach Quartalszahlen (ohne Rückblick, nur Fälle ab dem Start-Tag)
+#   Regel wie im Rückblick v89: Kurslücke zur Eröffnung nach der Ergebnis-Meldung über 10 % → zum Eröffnungskurs in Sprungrichtung, raus zum Schluss des 5. Handelstags
+#   (Einstiegstag = Tag 1). 0,15 % Kosten je Seite, 1.000 € je Fall (ein Zehntel vom Start), Rest im Tagesgeld. Der Stand liegt in data/paper.json auf der Seite.
+PAPER = {}
+PAP_STR = {"gap10": "Kurssprung über 10 % – mitgehen (long und short)", "gap10l": "Kurssprung über 10 % – nur nach oben (nur long)"}
+PAP_MIN, PAP_DAYS, PAP_COST, PAP_STAKE, PAP_BUDGET = 0.10, 5, 0.0015, 1000.0, 10000.0
+
+
+def paper_load():
+    """Papierdepot-Stand aus dem letzten veröffentlichten Lauf. (Stand, neu): „neu“ nur, wenn die Datei sicher noch nicht existiert (404).
+    Ist die Seite nur gestört, wird abgebrochen statt still bei null anzufangen – der alte Stand bleibt dann veröffentlicht."""
+    repo = os.environ.get("GITHUB_REPOSITORY", "")
+    if OFFLINE or "/" not in repo: return {}, True
+    own, rp = repo.split("/", 1); err = ""
+    for i in range(6):
+        try:
+            r = requests.get(f"https://{own.lower()}.github.io/{rp}/data/paper.json", params={"t": int(time.time())}, timeout=20, headers=UA)
+            if r.status_code == 404: return {}, True
+            if r.status_code == 200:
+                j = r.json()
+                if j.get("start"): return j, False
+            err = f"HTTP {r.status_code}"
+        except Exception as e:
+            err = str(e)[:80]
+        time.sleep(5 * (i + 1))
+    raise SystemExit(f"Papierdepot: gespeicherter Stand nicht lesbar ({err}) – Lauf abgebrochen, damit er nicht verloren geht. Bitte später neu starten.")
+
+
+def paper_bars(k, ny):
+    """Tageskurse (Eröffnung, Schluss, um Splits und Dividenden bereinigt) – nur abgeschlossene Handelstage (New Yorker Zeit)."""
+    df = YX[k][0]; f_ = (df["adj"] / df["c"]).values
+    d = pd.DataFrame({"o": df["o"].values * f_, "c": df["adj"].values, "raw": df["o"].values}, index=df.index); d = d[~d.index.duplicated(keep="last")]
+    d.index = d.index.tz_localize(None).normalize() if getattr(d.index, "tz", None) is not None else d.index.normalize()
+    last = pd.Timestamp(ny.date()) - pd.Timedelta(days=0 if (ny.hour, ny.minute) >= (16, 15) else 1)
+    return d[d.index <= last]
+
+
+def paper_update(st, ED, syms, ny):
+    """Neue Fälle aufnehmen und offene fortschreiben. Fertige Fälle werden nie mehr verändert. Neue Aktien zählen erst ab dem Tag, nachdem sie in die Liste kamen."""
+    today = ny.date(); morgen = str(today + dt.timedelta(days=1)); neu = not st.get("start")
+    st.setdefault("start", morgen); st.setdefault("seen", {}); st.setdefault("cases", [])
+    for k in syms: st["seen"].setdefault(k, st["start"] if neu else morgen)
+    have = {(c["k"], c["t"]): c for c in st["cases"]}
+    for k in sorted(set(syms) | {c["k"] for c in st["cases"] if not c.get("x")}):
+        if k not in YX: continue
+        d = paper_bars(k, ny); idx = d.index; o, c = d["o"].values.astype(float), d["c"].values.astype(float); m = len(c)
+        ab = max(st["start"], st["seen"].get(k, st["start"]))
+        for ds, tm in (ED.get(k) or []):
+            if ds < str(dt.date.fromisoformat(ab) - dt.timedelta(days=10)): continue
+            dd = pd.Timestamp(ds); hh = int(tm[:2]) if tm[:2].isdigit() else 16
+            j = int(np.searchsorted(idx, dd))
+            if j < m and hh >= 16 and idx[j] == dd: j += 1          # Zuordnung genau wie im Rückblick (earn_test)
+            if j < 1 or j >= m or str(idx[j].date()) < ab or not (c[j - 1] > 0 and o[j] > 0 and c[j] > 0): continue
+            gap = o[j] / c[j - 1] - 1; t = str(idx[j].date())
+            if not PAP_MIN < abs(gap) < 0.6 or (k, t) in have: continue          # ab 60 % wie im Rückblick: Datenfehler
+            have[(k, t)] = x = {"k": k, "t": t, "gap": round(gap, 5), "s": 1 if gap > 0 else -1, "o": round(float(d["raw"].values[j]), 4), "p": []}; st["cases"].append(x)
+        for x in st["cases"]:          # offene Fälle: Kursverlauf seit der Eröffnung, jedes Mal frisch gerechnet (Splits, Dividenden)
+            if x["k"] != k or x.get("x"): continue
+            j = int(np.searchsorted(idx, pd.Timestamp(x["t"])))
+            if j < m and str(idx[j].date()) == x["t"] and o[j] > 0:
+                x["p"] = [[str(idx[i].date()), round(c[i] / o[j] - 1, 6)] for i in range(j, min(m, j + PAP_DAYS))]
+            if len(x["p"]) >= PAP_DAYS: x["x"] = x["p"][-1][0]
+    for x in st["cases"]:              # Aktie wird nicht mehr gehandelt oder geladen: nach 3 Wochen zum letzten Kurs abrechnen
+        if not x.get("x") and x["p"] and (today - dt.date.fromisoformat(x["p"][-1][0])).days > 21: x["x"] = max(str(today - dt.timedelta(days=1)), x["p"][-1][0]); x["alt"] = 1
+    st["cases"].sort(key=lambda x: (x["t"], -abs(x["gap"]), x["k"]))
+    return st
+
+
+def paper_pnl(x, r):     # Ergebnis eines Falls als Anteil vom Einsatz, nach Kosten für Kauf und Verkauf
+    return x["s"] * r - PAP_COST - PAP_COST * (1 + r)
+
+
+def paper_run(cases, start, calD, rfd, allw):
+    """Depot nachrechnen: 10.000 €, 1.000 € je Fall, Tagesgeld-Zins, Abgeltungsteuer wie bei den übrigen Strategien (Einzelaktien ohne Teilfreistellung)."""
+    j0 = max(0, int(np.searchsorted(calD, dnum(start))) - 1); cash = PAP_BUDGET; op = []; yG = carry = 0.0; yr = None; pk = PAP_BUDGET; mdd = 0.0; skip = 0
+    T, X = {}, {}
+    for x in cases: T.setdefault(dnum(x["t"]), []).append(x)
+    val = cash
+    for j in range(j0 + 1, len(calD)):
+        d = int(calD[j]); y = (DAY0 + dt.timedelta(days=d)).year
+        if yr is not None and y != yr:
+            g = yG + carry; carry = min(0.0, g); cash -= max(0.0, g - FREE) * RATE; yG = 0.0
+        yr = y; cash *= 1 + rfd[j] / 100 / 252
+        for x in T.get(d, []):
+            if cash >= PAP_STAKE: cash -= PAP_STAKE; op.append(x)
+            else: skip += 1
+        for x in [x for x in op if x.get("x") and dnum(x["x"]) <= d]:
+            g = PAP_STAKE * paper_pnl(x, x["p"][-1][1]); cash += PAP_STAKE + g; yG += g; op.remove(x)
+        val = cash
+        for x in op:
+            r = [v for t, v in x["p"] if dnum(t) <= d]; val += PAP_STAKE * (1 + paper_pnl(x, r[-1] if r else 0.0))
+        pk = max(pk, val); mdd = min(mdd, val / pk - 1)
+    offen = sum(PAP_STAKE * paper_pnl(x, x["p"][-1][1]) for x in op if x["p"])
+    net = val - max(0.0, yG + carry + offen - FREE) * RATE
+    done = [paper_pnl(x, x["p"][-1][1]) for x in cases if x.get("x")]
+    a0, a1 = float(allw[j0]), float(allw[-1]); aw = PAP_BUDGET * (1 - FEE) * a1 / a0 if j0 < len(calD) - 1 else PAP_BUDGET
+    return {"n": len(cases), "zu": len(done), "offen": len(cases) - len(done), "treffer": round(sum(v > 0 for v in done) / len(done) * 100) if done else None,
+            "avg": round(float(np.mean(done)) * 100, 2) if done else None, "skip": skip, "net": round(net, 2), "mdd": round(mdd * 100, 2),
+            "allw": round(aw - max(0.0, (aw - PAP_BUDGET) * 0.7 - FREE) * RATE, 2)}
+
+
+def paper_main(calD, P, rfd, syms):
+    from zoneinfo import ZoneInfo
+    st, neu = paper_load(); alt = json.dumps(st)
+    try:
+        ny = dt.datetime.now(ZoneInfo("America/New_York")); st = paper_update(st, EARN_ED, syms, ny); st["run"] = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+        C = st["cases"]; allw = np.asarray(P["ALLW"], float)
+        PAPER.update({"start": st["start"], "akt": len(syms), "melde": len(EARN_ED), "s": {k: {"n": nm, **paper_run([x for x in C if k == "gap10" or x["s"] > 0], st["start"], calD, rfd, allw)} for k, nm in PAP_STR.items()},
+                      "cases": [{"k": x["k"], "t": x["t"], "x": x.get("x"), "s": x["s"], "gap": round(x["gap"] * 100, 1), "o": x["o"], "r": round(paper_pnl(x, x["p"][-1][1]) * 100, 2) if x["p"] else None} for x in C[::-1][:200]]})
+        log(f"Papierdepot: Start {st['start']}{' (neu angelegt)' if neu else ''}, {len(C)} Fälle")
+    except Exception as e:      # Fehler beim Rechnen: alten Stand unverändert weitergeben
+        st = json.loads(alt); PAPER.clear(); PAPER["err"] = str(e)[:120]; log(f"Papierdepot: {e}")
+    if st.get("start"):
+        with open("site/data/paper.json", "w") as f: json.dump(st, f, separators=(",", ":"), default=jdef)
 
 
 def itest_load(base):
@@ -5489,6 +5608,7 @@ def main():
             X88["earn"] = {"err": str(e)[:120]}; log(f"Quartalszahlen kurzfristig: {e}")
     except Exception as e:
         X88["qual"] = {"err": str(e)[:120]}; log(f"Qualitäts-Test: {e}")
+    paper_main(calD, P, rfd, [k for k, _, c_ in stocks if c_ == "USD"])   # v90: Papierdepot Kurssprung
     with open("site/data/fund.json", "w") as f:
         json.dump({"day": str(dt.date.today()), "v": APP_VERSION, "fmt": FUND_FMT, "f": F, "log": FUNDLOG}, f, separators=(",", ":"), default=jdef)
     # Bewertungs-Schnappschuss je Lauf (wächst mit der Zeit, auch für Europa)
@@ -5989,7 +6109,7 @@ def main():
     names = {k: meta[k]["n"] for k in meta}
     payload = {"v": APP_VERSION, "updated": now.isoformat(timespec="seconds"), "rows": rows, "strats": STRATS, "pstrats": PSTRATS, "prules": PRULES, "names": names,
                "rf": rf, "rfsrc": rf_src, "infl": infl, "inflsrc": infl_src, "bmsrc": " → ".join(src), "repo": os.environ.get("GITHUB_REPOSITORY", ""),
-               "kq": KQ, "tt5": TT5, "pa": PA, "mom": MOMT, "bot": BOT, "stg": STG, "sav": SAV, "rob": ROB, "lev": LEV, "early": EARLY, "x88": X88, "bnf": BNF, "eck": ECK, "itest": itest_load("m1"), "avd": AVD, "avg": AVG, "lstr": LONGS, "tv": tv_out(), "zts": zt_surv(), "zt": {k: {"syms": v["syms"], "n1": len(v["x1"]), "n3": len(v["x3"]), "r1": round(float(np.mean(v["r1"])), 1) if v["r1"] else None, "r3": round(float(np.mean(v["r3"])), 1) if v["r3"] else None,
+               "kq": KQ, "tt5": TT5, "pa": PA, "mom": MOMT, "bot": BOT, "stg": STG, "sav": SAV, "rob": ROB, "lev": LEV, "early": EARLY, "x88": X88, "paper": PAPER, "bnf": BNF, "eck": ECK, "itest": itest_load("m1"), "avd": AVD, "avg": AVG, "lstr": LONGS, "tv": tv_out(), "zts": zt_surv(), "zt": {k: {"syms": v["syms"], "n1": len(v["x1"]), "n3": len(v["x3"]), "r1": round(float(np.mean(v["r1"])), 1) if v["r1"] else None, "r3": round(float(np.mean(v["r3"])), 1) if v["r3"] else None,
                           "x1": round(float(np.mean(v["x1"])), 1) if v["x1"] else None, "x3": round(float(np.mean(v["x3"])), 1) if v["x3"] else None,
                           "m1": round(float(np.median(v["x1"])), 1) if v["x1"] else None, "m3": round(float(np.median(v["x3"])), 1) if v["x3"] else None,
                           "w1": round(sum(1 for x in v["x1"] if (x > 0) == (k[1] == "b")) / len(v["x1"]) * 100) if v["x1"] else None,
@@ -6457,8 +6577,12 @@ html.shotwide *{overflow-x:visible!important}html.shotwide .wrap{max-width:none!
 .ops .ohd{font-size:12px;font-weight:750;letter-spacing:.04em;text-transform:uppercase;color:var(--mut,#8b919c);margin:14px 0 2px}.ops .note{font-size:12px;color:var(--mut,#8b919c);line-height:1.5;margin:8px 0 0}
 .ops .vrow{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:9px 0;font-size:13.5px;color:var(--txt,#e6e9ef);cursor:pointer}.ops .vrow+.vrow{border-top:1px solid rgba(255,255,255,.06)}.ops .vrow small{display:block;color:var(--mut,#8b919c);font-size:11.5px}.ops a{color:var(--acc,#60a5fa)}
 #opsPill{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(74px + env(safe-area-inset-bottom));z-index:60;background:#1c2230;border:1px solid rgba(255,255,255,.14);color:#e6e9ef;border-radius:999px;padding:7px 13px;font:700 12.5px/1.2 Inter,system-ui,sans-serif;box-shadow:0 6px 20px rgba(0,0,0,.45);display:none;white-space:nowrap}
-#opsPill.on{display:block}`;
+#opsPill.on{display:block}
+/* v90: Knöpfe sichtbar drücken – in allen drei Apps gleich */
+button, .obtn, .chip, [role="button"] { transition: filter .3s ease, transform .3s ease, background-color .3s ease; -webkit-tap-highlight-color: transparent; }
+button:active, .obtn:active, .chip:active, [role="button"]:active { filter: brightness(1.35); transform: scale(.97); transition: none; }`;
   document.head.appendChild(css);
+  document.addEventListener('touchstart', () => {}, {passive: true});   // damit :active auch bei Touch greift
 
   // ---------- GitHub
   async function gh(path, opt){ opt = opt || {};
@@ -7376,8 +7500,14 @@ function mktHtml(){ if (tileSel === 'etfcmp') return etfCmpHtml();
     if (tileSel === 'zone' && !L.length) return `<button class="back" data-tile="">‹ Übersicht</button><div class="card note">Gerade ist keine Aktie in ihrer Kaufzone.</div>`;
     return `<button class="back" data-tile="">‹ Übersicht</button><h2 style="margin-top:4px">${esc(t[2])}</h2>${tileSel === 'zone' ? '<p class="note">Kurs unter dem Preis, bei dem das KGV so niedrig ist wie in den günstigsten 20 % der eigenen Vergangenheit. Billig kann auch heißen, dass die Firma Probleme hat – darum den Qualitäts-Check auf der Detailseite beachten.</p>' : ''}${E.length ? `<div class="card" style="padding:4px 12px"><small class="mut" style="display:block;padding-top:10px">Indizes & ETFs</small>${E.map(rowHtml).join('')}</div>` : ''}${A.length ? `<div class="card" style="padding:4px 12px"><small class="mut" style="display:block;padding-top:10px">Aktien</small>${A.map(rowHtml).join('')}</div>` : ''}`; }
   return `<input class="search" id="q" type="search" placeholder="Suchen: Name, ISIN, WKN oder Kürzel" autocomplete="off"><div class="btnrow" style="margin:10px 0 0"><button class="chip" data-tab="fav">★ Favoriten (${favs.size})</button></div><div id="mlist">${mktList()}</div>`; }
-function paperHtml(){ return `<h2>Papierdepot</h2><div class="card"><p class="note" style="margin-top:0">Hier laufen später die Aktien-Strategien live mit, mit je 10.000 € auf dem Papier, ohne Rückblick, genau wie bei Krypto.</p>
-    <p class="note">Das Papierdepot startet, sobald die Strategien eingefroren sind. Vorher wäre der Vergleich nicht ehrlich, weil sich die Regeln noch ändern.</p></div>`; }
+function paperHtml(){ const X = D.paper || {}, sg = v => v == null ? '–' : (v > 0 ? '+' : '') + f1(v) + ' %', cl = v => v == null ? '' : v >= 0 ? 'up' : 'dn', dd = t => t.split('-').reverse().join('.');
+  let o = `<h2>Papierdepot</h2><div class="card"><p class="note" style="margin-top:0">Hier laufen Strategien live mit, mit je 10.000 € auf dem Papier und ohne Rückblick. Es zählt nur, was ab dem Start-Tag passiert.</p></div>`;
+  if (!X.s) return o + `<div class="card note">${X.err ? 'Der Stand konnte in diesem Lauf nicht berechnet werden. Beim nächsten Lauf geht es weiter.' : 'Startet mit dem nächsten Lauf.'}</div>`;
+  o += `<h2>Kurssprung nach Quartalszahlen</h2>` + Object.values(X.s).map(s => { const r = (s.net / 1e4 - 1) * 100, a = (s.allw / 1e4 - 1) * 100;
+    return `<div class="card"><b>${esc(s.n)}</b><div class="big" style="margin-top:6px">${eur(s.net)}</div><div class="sub"><span class="${cl(r)}">${sg(r)}</span> <span class="mut">seit Start · All-World ${sg(a)}</span></div>
+      <div class="grid" style="margin-top:12px"><div class="kv"><small>Fälle bisher</small><b>${s.zu + s.offen}</b><small>${s.offen} noch offen</small></div><div class="kv"><small>Treffer</small><b>${s.treffer == null ? '–' : s.treffer + ' %'}</b></div><div class="kv"><small>Ø Ergebnis je Fall</small><b>${sg(s.avg)}</b></div><div class="kv"><small>Größter Rückgang</small><b>${f1(s.mdd)} %</b></div></div>${s.skip ? `<p class="note">${s.skip} Fälle ohne Einsatz, weil kein Geld mehr frei war.</p>` : ''}</div>`; }).join('');
+  o += `<div class="card"><b>Fälle</b>${X.cases.length ? `<div class="tw"><table><tr><th>Aktie</th><th>Einstieg</th><th>Richtung</th><th class="v">Sprung</th><th class="v">Ergebnis</th></tr>${X.cases.map(c => `<tr><td>${esc(c.k)}</td><td>${dd(c.t)}</td><td>${c.s > 0 ? 'nach oben' : 'nach unten'}</td><td class="v">${sg(c.gap)}</td><td class="v ${cl(c.r)}">${sg(c.r)}${c.x ? '' : ' (offen)'}</td></tr>`).join('')}</table></div>` : `<p class="note">Noch kein Fall. Gezählt wird ab ${dd(X.start)}.</p>`}</div>`;
+  return o + `<div class="card note"><b>Regel:</b> Springt eine US-Aktie nach ihren Quartalszahlen zur Eröffnung um mehr als 10 %, wird zum Eröffnungskurs in Sprungrichtung eingestiegen und nach 5 Handelstagen zum Schlusskurs verkauft. Einsatz je Fall 1.000 €, Kosten 0,15 % je Kauf und Verkauf, der Rest liegt im Tagesgeld. Werte nach Steuer. Wechselkurs Dollar/Euro und Leihgebühren bei „nach unten“ sind nicht eingerechnet. Ein Fall erscheint erst nach Börsenschluss.</div>`; }
 function mktList(){ if (query) { const q = query.toLowerCase(), L = D.rows.filter(r => [r.n, r.isin, r.wkn, r.sym].some(x => String(x || '').toLowerCase().includes(q))); return `<div class="card" style="padding:4px 12px">${L.map(rowHtml).join('') || '<p class="note">Nichts gefunden – unter „Mehr“ steht, wie du einen Wert ergänzt.</p>'}</div>`; }
   const nE = D.rows.filter(r => r.art !== 'A').length;
   return `<div class="tiles">${TILES.map(([k, ic, nm, d]) => { const L = tileRows(k); if (!L.length) return ''; const avg = L.reduce((a, r) => a + r.ch, 0) / L.length;
@@ -7573,6 +7703,12 @@ function rep3(){ const A = D.rows.filter(r => r.art === 'A'), W = A.filter(r => 
       const M = Ea.muster; if (M) o += `Je Aktie: ${M.aktien} Aktien mit genug Meldungen. In der 1. Hälfte auffällig (5-Tage-Bewegung klar in eine Richtung): ${M.auffaellig_h1}, davon in der 2. Hälfte gleiche Richtung: ${M.gleich_h2} (reiner Zufall wäre etwa die Hälfte)\n`;
       (Ea.je_aktie || []).forEach(r => { o += `${r.k} (${r.n} Meldungen): Reaktionstag Ø ${sg(r.c0)} %, ${r.hoch} % im Plus, Ø Ausschlag ${f1(r.abs)} % (normal ${f1(r.norm)} %) · 5 Tage: 1. Hälfte ${sg(r.h1)} % | 2. Hälfte ${sg(r.h2)} % (Stärke ${f1(r.t1)})\n`; }); }
     else if (Ea && Ea.err) o += `Quartalszahlen kurzfristig: ${Ea.err}\n`; }
+  { const X = D.paper || {}, sg = v => v == null ? '–' : (v > 0 ? '+' : '') + (Math.round(v * 100) / 100).toLocaleString('de-DE') + ' %';   // v90
+    o += '\n== PAPIERDEPOT: KURSSPRUNG NACH QUARTALSZAHLEN (v90, live ohne Rückblick) ==\n';
+    if (X.s) { o += `Start ${X.start} · ${X.akt} US-Aktien, davon ${X.melde} mit Meldetagen · Kurslücke zur Eröffnung über 10 % (ab 60 % gilt wie im Rückblick als Datenfehler), Einstieg zum Eröffnungskurs, raus zum Schluss des 5. Handelstags · 10.000 € Start, 1.000 € je Fall, 0,15 % je Seite, Rest Tagesgeld · Stand nach Steuer, ohne Wechselkurs und Leihgebühr\n`;
+      Object.values(X.s).forEach(s => { const r = (s.net / 1e4 - 1) * 100, a = (s.allw / 1e4 - 1) * 100; o += `${s.n}: Fälle bisher ${s.zu + s.offen} (${s.zu} abgeschlossen, ${s.offen} offen${s.skip ? `, ${s.skip} ohne freies Geld` : ''}) · Treffer ${s.treffer == null ? '–' : s.treffer + ' %'} · Ø Ergebnis je Fall ${sg(s.avg)} · Stand ${sg(r)} gegen All-World ${sg(a)} seit Start (Unterschied ${(Math.round((r - a) * 100) / 100).toLocaleString('de-DE')} Punkte) · Rückgang ${f1(s.mdd)} %\n`; });
+      (X.cases || []).forEach(c => { o += `${c.t} ${c.k}: Sprung ${sg(c.gap)}, ${c.s > 0 ? 'long' : 'short'} ab ${c.o} USD → ${sg(c.r)}${c.x ? ` (raus ${c.x})` : ' (offen)'}\n`; }); if (!(X.cases || []).length) o += 'Noch kein Fall seit dem Start.\n'; }
+    else o += `${X.err ? 'Fehler: ' + X.err : 'noch nicht gestartet'}\n`; }
   { const R = D.rob || {}; if (R.v) { const e = x => Number(x).toLocaleString('de-DE') + ' €', g = x => x ? `${f1(x.cagr)} % (Rückg. ${f1(x.dd)} %)` : '–';
       const nm = k => k === 'hS' ? 'S&P 500 halten' : k[0] === 'L' ? `${k.slice(1)} Mon., Monatsende` : `10 Mon., am ${k.slice(1)}.`;
       o += `\n== GEGENPROBE DREI STUFEN (v72, ohne Steuer wie im Altersvorsorgedepot) ==\nLinienlänge 1–12 Monate (1 = über dem Vorschluss) und Stichtag statt Monatsende. Einmalanlage p.a.: gesamt ${(R.per.all||[]).join('–')} | 1. Hälfte | 2. Hälfte · Sparplan 150 €/Monat, 20 J., ${R.n} Zeiträume: Median / schlechtester Fall / wie oft besser als S&P\n`
