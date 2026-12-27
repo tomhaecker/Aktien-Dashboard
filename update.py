@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 90 – 27.12.2026 20:40
-APP_VERSION = "90 (27.12.2026 20:40)"
+# Aktien-Dashboard – Version 91 – 27.12.2026 22:52
+APP_VERSION = "91 (27.12.2026 22:52)"
 
 # ------------------------------------------------------------------ Kursarchiv (Minutenkurse) – eigener kleiner Lauf, nur Python-Bordmittel (v62/v130, v63/v131: Alpaca + schlanker Abruf)
 #   Aufruf: python3 update.py --archiv <ordner>   (Steuerdatei .github/workflows/kurse.yml, einmal täglich)
@@ -4827,9 +4827,17 @@ def earn_dates(syms):
             while d0 < dt.date(2026, 12, 1): L.append([str(d0), "16:05" if rng.random() < 0.7 else "07:30"]); d0 += dt.timedelta(days=91)
             out[k] = L
         return out
+    if not CIKMAP:     # v91: ab dem 2. Lauf des Tages kommen die Kennzahlen aus dem Speicher – die Firmenliste der SEC dann hier holen
+        try:
+            CIKMAP.update({v["ticker"].upper(): int(v["cik_str"]) for v in (sec_get("https://www.sec.gov/files/company_tickers.json") or {}).values()})
+        except Exception as e:
+            diag("sec", f"Firmenliste für Meldetage: {str(e)[:80]}")
+        log(f"Meldetage: SEC-Firmenliste nachgeladen ({len(CIKMAP)} Firmen)")
     for k in syms:
         cik = CIKMAP.get(k.upper()) or CIKMAP.get(k.upper().replace("-", "."))
-        if not cik: continue
+        if not cik:
+            if old.get(k): out[k] = old[k]     # v91: bekannte Meldetage nie verlieren
+            continue
         have = {tuple(x) for x in (old.get(k) or [])}
         try:
             j = sec_get(f"https://data.sec.gov/submissions/CIK{cik:010d}.json") or {}
@@ -4847,6 +4855,7 @@ def earn_dates(syms):
         except Exception as e:
             diag("sec", f"{k} Meldetage: {str(e)[:80]}")
         if have: out[k] = sorted([list(x) for x in have])
+    log(f"Meldetage: {len(out)} von {len(syms)} US-Aktien")
     try:
         with open("site/data/earn.json", "w") as f: json.dump(out, f, separators=(",", ":"))
     except Exception:
