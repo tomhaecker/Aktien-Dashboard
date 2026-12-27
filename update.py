@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 88 – 21.12.2026 23:50
-APP_VERSION = "88 (21.12.2026 23:50)"
+# Aktien-Dashboard – Version 89 – 22.12.2026 00:53
+APP_VERSION = "89 (22.12.2026 00:53)"
 
 # ------------------------------------------------------------------ Kursarchiv (Minutenkurse) – eigener kleiner Lauf, nur Python-Bordmittel (v62/v130, v63/v131: Alpaca + schlanker Abruf)
 #   Aufruf: python3 update.py --archiv <ordner>   (Steuerdatei .github/workflows/kurse.yml, einmal täglich)
@@ -330,7 +330,7 @@ if len(_sys.argv) > 2 and _sys.argv[1] == "--archiv":
     def _num(x):
         return ("%.6g" % x) if x is not None else ""
 
-    _BUDGET = float(_os.environ.get("ARCHIV_MIN", "300")) * 60          # Minuten je Lauf (Alpaca-Nachholen), danach geht es am nächsten Tag weiter
+    _BUDGET = float(_os.environ.get("ARCHIV_MIN", "240")) * 60          # Minuten je Lauf (Alpaca-Nachholen), danach geht es am nächsten Tag weiter
     if "Aktien" in _RN:
         base = "m1"
         try:
@@ -519,7 +519,8 @@ if len(_sys.argv) > 2 and _sys.argv[1] == "--archiv":
                 _old = _js.load(open(_itp)); _skip = str(_old.get("stand", ""))[:10] == _NOW.strftime("%Y-%m-%d")
             except Exception:
                 pass
-        if False and not _skip:   # v76/v138: Intraday-Test gestrichen (verliert in allen Varianten) – letztes Ergebnis bleibt im Archiv
+        _wk = _NOW.weekday() == 6 or not (_old and _old.get("syms") and any((v or {}).get("hc") for v in _old["syms"].values()))   # v89: sonntags neu – oder sofort, wenn noch keine Kurven da sind
+        if not _skip and _wk and _tm.time() - _T0 < _BUDGET + 30 * 60:   # v76/v138 gestrichen, v89: einmal pro Woche wieder (für die Kurven im Trading-Chart)
             _r = _sp.run([_sys.executable, _os.path.abspath(__file__), "--itest", _OUT], capture_output=True, text=True, timeout=45 * 60)
             if _r.returncode != 0: _err("Intraday-Test: " + ((_r.stderr or "")[-160:] or f"Abbruch (Code {_r.returncode})"))
             elif _GIT: _sp.run(["git", "-C", _OUT, "add", "--", f"{_b}/itest.json"])
@@ -1255,6 +1256,10 @@ PSTRATS = {"mom10": "Momentum: die 10 stärksten Aktien", "etfrot": "ETF-Rotatio
            "sp2": "S&P 500 2× nur im Aufwärtstrend", "nqeig": "Nasdaq 100 nach eigener 200-Tage-Linie", "nqbeide": "Nasdaq 100 nur, wenn S&P und Nasdaq im Aufwärtstrend",
            "zweik": "Nasdaq 100: raus nur, wenn Trend UND Kredit warnen", "spk": "S&P 500: raus nur, wenn Trend UND Kredit warnen",
            "zweiu": "Nasdaq 100: raus nur, wenn Trend UND Arbeitslosigkeit warnen", "spu": "S&P 500: raus nur, wenn Trend UND Arbeitslosigkeit warnen",
+           "nq2u": "Nasdaq 100 2×: raus nur, wenn Trend UND Arbeitslosigkeit warnen", "sp2u": "S&P 500 2×: raus nur, wenn Trend UND Arbeitslosigkeit warnen",
+           "nqeigu": "Nasdaq 100 nach eigener Linie, raus nur mit Arbeitslosigkeit", "nqbeideu": "Nasdaq 100 nach S&P- und Nasdaq-Linie, raus nur mit Arbeitslosigkeit",
+           "crashspu": "S&P 500 mit Crash-Schutz, raus nur mit Arbeitslosigkeit", "dreiu": "Drei Stufen, Geldmarkt nur mit Arbeitslosigkeit",
+           "sp23": "S&P 500: raus, wenn 2 von 3 warnen (Trend, Kredit, Arbeitslosigkeit)", "nq23": "Nasdaq 100: raus, wenn 2 von 3 warnen (Trend, Kredit, Arbeitslosigkeit)",
            "mixk": "Halb Nasdaq-Kredit-Regel, halb All-World",
            "drei": "Drei Stufen: Nasdaq, Welt oder Geldmarkt (Monatsende)",
            "allw": "All-World halten (Messlatte)", "holdsp": "S&P 500 halten (Messlatte)", "holdnq": "Nasdaq 100 halten (Messlatte)", "cash": "Tagesgeld"}
@@ -1295,6 +1300,16 @@ PRULES = {
     "spk": ["Wie „zweik“, aber mit dem S&P-500-ETF statt dem Nasdaq: raus nur, wenn Trend UND Kreditaufschlag warnen."],
     "spu": ["Täglich: S&P-500-ETF halten. Raus aufs Tagesgeld nur, wenn BEIDES warnt: der S&P 500 liegt mehr als 3 % unter seiner 200-Tage-Linie UND die US-Arbeitslosigkeit steigt (Sahm-Regel: 3-Monats-Schnitt 0,5 Punkte über seinem Tief der letzten 12 Monate).",
             "Die Arbeitslosenzahl zählt erst ab dem 8. des Folgemonats (so spät wird sie veröffentlicht). Ein Kurssturz ohne steigende Arbeitslosigkeit wird ausgesessen. Im Test seit 1948: mehr Rendite und kleinere Rückgänge als Halten, aber es gab nur rund elf Rezessionen."],
+    "nq2u": ["Wie „Nasdaq 100 2× nur im Aufwärtstrend“, aber raus aufs Tagesgeld nur, wenn ZUSÄTZLICH die Arbeitslosigkeit steigt (Sahm-Regel). Ein Kurssturz ohne Rezession wird mit Hebel ausgesessen.",
+             "Neue Variante (v89) – die alte Regel bleibt zum Vergleich. Hohes Risiko, nicht fürs Altersvorsorgedepot."],
+    "sp2u": ["Wie „S&P 500 2× nur im Aufwärtstrend“, aber raus nur, wenn ZUSÄTZLICH die Arbeitslosigkeit steigt (Sahm-Regel).", "Neue Variante (v89). Nicht fürs Altersvorsorgedepot."],
+    "nqeigu": ["Wie „Nasdaq 100 nach eigener 200-Tage-Linie“, aber raus nur, wenn zusätzlich die Arbeitslosigkeit steigt (Sahm-Regel).", "Neue Variante (v89)."],
+    "nqbeideu": ["Nasdaq-100-ETF; raus aufs Tagesgeld nur, wenn S&P ODER Nasdaq unter ihrer Linie liegen UND die Arbeitslosigkeit steigt (Sahm-Regel).", "Neue Variante (v89)."],
+    "crashspu": ["Wie „S&P 500 mit Crash-Schutz“ (10-Monats-Regel), aber verkauft wird nur, wenn zusätzlich die Arbeitslosigkeit steigt (Sahm-Regel).", "Neue Variante (v89)."],
+    "dreiu": ["Wie „Drei Stufen“, aber aufs Tagesgeld nur, wenn der S&P unter seiner 10-Monats-Linie liegt UND die Arbeitslosigkeit steigt (Sahm-Regel). Sonst Nasdaq oder Welt wie gewohnt.", "Neue Variante (v89)."],
+    "sp23": ["S&P-500-ETF halten. Raus aufs Tagesgeld, sobald mindestens 2 von 3 Warnzeichen anschlagen: S&P mehr als 3 % unter der 200-Tage-Linie, Kreditaufschlag im Stress, Arbeitslosigkeit steigt (Sahm-Regel).",
+             "Wieder rein, wenn höchstens noch eins warnt. Neue Variante (v89)."],
+    "nq23": ["Wie „S&P 500: raus, wenn 2 von 3 warnen“, aber investiert wird in den Nasdaq-100-ETF.", "Neue Variante (v89)."],
     "zweiu": ["Wie „S&P 500: raus nur, wenn Trend UND Arbeitslosigkeit warnen“, aber investiert wird in den Nasdaq-100-ETF.",
               "Gegenprobe zur Kredit-Regel: Im Dotcom-Crash blieb der Kreditaufschlag ruhig und die Nasdaq-Kredit-Regel fiel fast so tief wie der Nasdaq. Die Arbeitslosigkeit stieg 2001 – ob das rechtzeitig war, zeigt der Langzeit-Check."],
     "nq2": ["Wie „Zwei Stufen“, aber mit einem zweifach gehebelten Nasdaq-100-Fonds statt dem normalen ETF (hier nachgebildet: doppelte Tagesrendite, Finanzierung zum Tagesgeld-Zins, 1 % Kosten im Jahr).",
@@ -1528,6 +1543,28 @@ def portfolio(P, cal, meta, rfd, i0, key, budget=10000.0, log_trades=False):
             st[j] = cur
         ok = ((st == 1) | ~stress).astype(np.int8); sg = np.r_[0, ok[:-1]]
         return port_run(P, cal, keys, tf_of, rfd, i0, lambda j: ({u: 1.0} if sg[j] else {}), lambda j: j == i0 or sg[j] != sg[j - 1], budget, tol=0.05, log_trades=log_trades)
+    if key in ("nq2u", "sp2u", "nqeigu", "nqbeideu", "sp23", "nq23"):     # v89: neue Varianten mit Arbeitslosigkeit (alte bleiben unverändert)
+        u = {"nq2u": "NQ2X", "sp2u": "SP2X", "nqeigu": "SXRV.DE", "nqbeideu": "SXRV.DE", "sp23": "SXR8.DE", "nq23": "SXRV.DE"}[key]; s_ = "SXR8.DE"
+        if u not in P or s_ not in P or "SXRV.DE" not in P: return None
+        sah = warn_on(cal, "ur")
+        if sah is None: return None
+        def sw2(px):
+            ma = pd.Series(px).rolling(200, min_periods=200).mean().values; st = np.zeros(n, np.int8); cur = 0
+            for j in range(n):
+                if ma[j] == ma[j]:
+                    if cur == 0 and px[j] > ma[j] * 1.03: cur = 1
+                    elif cur == 1 and px[j] < ma[j] * 0.97: cur = 0
+                st[j] = cur
+            return st
+        st = sw2(P["SXRV.DE"]) if key == "nqeigu" else (sw2(P[s_]) & sw2(P["SXRV.DE"])) if key == "nqbeideu" else sw2(P[s_])
+        if key in ("sp23", "nq23"):
+            kr = warn_on(cal, "kred")
+            if kr is None: return None
+            ok = ((st == 0).astype(int) + kr.astype(int) + sah.astype(int) < 2).astype(np.int8)
+        else:
+            ok = ((st == 1) | ~sah).astype(np.int8)
+        sg = np.r_[0, ok[:-1]]
+        return port_run(P, cal, keys, tf_of, rfd, i0, lambda j: ({u: 1.0} if sg[j] else {}), lambda j: j == i0 or sg[j] != sg[j - 1], budget, tol=0.05, log_trades=log_trades)
     if key in ("zwei", "nq2", "sp2", "nqeig", "nqbeide"):     # v78/v83: Schalter = 200-Tage-Linie ±3 %, Handel am Folgetag
         u = {"zwei": "SXRV.DE", "nq2": "NQ2X", "sp2": "SP2X", "nqeig": "SXRV.DE", "nqbeide": "SXRV.DE"}[key]; s_ = "SXR8.DE"
         if u not in P or s_ not in P: return None
@@ -1542,27 +1579,31 @@ def portfolio(P, cal, meta, rfd, i0, key, budget=10000.0, log_trades=False):
         st = sw_(P["SXRV.DE"]) if key == "nqeig" else (sw_(P[s_]) & sw_(P["SXRV.DE"])) if key == "nqbeide" else sw_(P[s_])
         sg = np.r_[0, st[:-1]]
         return port_run(P, cal, keys, tf_of, rfd, i0, lambda j: ({u: 1.0} if sg[j] else {}), lambda j: j == i0 or sg[j] != sg[j - 1], budget, tol=0.05, log_trades=log_trades)
-    if key in ("crash", "crashs", "crashsp", "crashdax"):
-        u = {"crash": "ALLW", "crashs": "ALLW", "crashsp": "SXR8.DE", "crashdax": "EXS1.DE"}[key]
+    if key in ("crash", "crashs", "crashsp", "crashdax", "crashspu"):
+        u = {"crash": "ALLW", "crashs": "ALLW", "crashsp": "SXR8.DE", "crashdax": "EXS1.DE", "crashspu": "SXR8.DE"}[key]
         if u not in P: return None
         lo_w = 0.5 if key == "crashs" else 0.0
+        sah = warn_on(cal, "ur") if key == "crashspu" else None
+        if key == "crashspu" and sah is None: return None
         mstart = np.flatnonzero(first)
         def t(j):
             prev = mstart[mstart <= j][-11:-1]          # Monatsanfänge der letzten 10 Monate
             if len(prev) < 10: return {u: 1.0}
             px = P[u][j]; ma = np.nanmean(P[u][prev])
-            return {u: 1.0 if not (ma > 0) or px > ma else lo_w}
+            return {u: 1.0 if not (ma > 0) or px > ma or (sah is not None and not sah[j]) else lo_w}
         return port_run(P, cal, keys, tf_of, rfd, i0, t, monthly, budget, tol=0.05, log_trades=log_trades)
-    if key == "drei":     # v82: Drei Stufen (bisherige Altersvorsorge-Regel) mit ETFs
+    if key in ("drei", "dreiu"):     # v82: Drei Stufen (bisherige Altersvorsorge-Regel) mit ETFs · v89 dreiu: Geldmarkt nur mit Arbeitslosigkeit
         s_, q_ = "SXR8.DE", "SXRV.DE"
         if s_ not in P or q_ not in P or "ALLW" not in P: return None
+        sah = warn_on(cal, "ur") if key == "dreiu" else None
+        if key == "dreiu" and sah is None: return None
         mends = [j for j in range(n - 1) if first[j + 1]]; pos = {j: i for i, j in enumerate(mends)}
         def t(j):
             if j == 0 or (j - 1) not in pos: return None
             k = pos[j - 1]
             if k < 9: return {"ALLW": 1.0}
             ix = mends[k - 9:k + 1]; ls = float(np.mean(P[s_][ix])); lq = float(np.mean(P[q_][ix]))
-            if not P[s_][j - 1] > ls: return {}
+            if not P[s_][j - 1] > ls and (sah is None or sah[j - 1]): return {}
             return {q_: 1.0} if P[q_][j - 1] > lq else {"ALLW": 1.0}
         return port_run(P, cal, keys, tf_of, rfd, i0, t, monthly, budget, tol=0.05, log_trades=log_trades)
     if key == "mixk":     # v81: halb Nasdaq-Kredit-Regel, halb All-World, getrennt, ohne Nachgleichen
@@ -1934,7 +1975,7 @@ def load_fund(stocks):
     log(f"SEC-Absender: {'eigene Mail …@' + _mail.split('@')[-1] if os.environ.get('SEC_EMAIL', '').strip() else 'keine Mail (Secret SEC_EMAIL fehlt)'}")
     try:
         j = sec_get("https://www.sec.gov/files/company_tickers.json") or {}
-        cikmap = {v["ticker"].upper(): int(v["cik_str"]) for v in j.values()}
+        cikmap = {v["ticker"].upper(): int(v["cik_str"]) for v in j.values()}; CIKMAP.update(cikmap)
     except Exception as e:
         log(f"SEC-Liste: {e}")
     log(f"SEC-Liste: {len(cikmap)} Firmen")
@@ -3974,6 +4015,8 @@ def lev_sim(R, rfd, plan, years, a, b, tax=True, tfs=None, mtm=False, start=1000
 
 AVG = {}     # v83: wählbare Altersvorsorge-Strategien (Haltung, Wechsel, Monatsstand)
 LONGS = {}   # v83: echte Strategien so weit zurück wie möglich (Langzeit-Check)
+KRISEN = [("1929–32", "1929-09-03", "1932-06-01"), ("1937–38", "1937-03-06", "1938-03-31"), ("1973–74", "1973-01-11", "1974-10-03"), ("1987", "1987-08-25", "1987-12-04"),
+          ("Dotcom 2000–02", "2000-03-24", "2002-10-09"), ("Finanzkrise 2007–09", "2007-10-09", "2009-03-09"), ("Corona 2020", "2020-02-19", "2020-03-23"), ("Zinsschock 2022", "2022-01-03", "2022-10-12")]
 
 
 def long_strats():
@@ -4024,6 +4067,14 @@ def long_strats():
         if F_ is not None and "UNRATE" in F_.columns:
             shu = sahm_of(ur_month(F_)[0], 0.5)[0].reindex(idx, method="ffill").fillna(False).values.astype(bool)
             oku = late((sg == 1) | ~shu); W["zweiu"] = np.where(oku, rq, r_f); W["spu"] = np.where(oku, rs, r_f); has_u = True
+            # v89: weitere Varianten mit Arbeitslosigkeit (alte Regeln bleiben unverändert)
+            W["nq2u"] = np.where(oku, lev2(rq), r_f); W["sp2u"] = np.where(oku, lev2(rs), r_f)
+            qg, _ = lev_buf(qpx); oke = late((qg == 1) | ~shu); W["nqeigu"] = np.where(oke, rq, r_f)
+            okb = late(((sg == 1) & (qg == 1)) | ~shu); W["nqbeideu"] = np.where(okb, rq, r_f)
+            okc = late((mS == 1) | ~shu); W["crashspu"] = np.where(okc, rs, r_f)
+            dru = late(np.where((mS == 0) & shu, 0, np.where(mQ == 1, 2, 1))); W["dreiu"] = np.where(dru == 2, rq, np.where(dru == 1, rs, r_f))
+            if has_k:
+                ok23 = late(((sg == 0).astype(int) + stress.astype(int) + shu.astype(int)) < 2); W["sp23"] = np.where(ok23, rs, r_f); W["nq23"] = np.where(ok23, rq, r_f)
     except Exception as e:
         log(f"Langzeit-Strategien Arbeitslosigkeit: {str(e)[:100]}")
     W["holdnq"] = rq                                                # v84: Nasdaq halten (vor 1985 S&P als Ersatz)
@@ -4031,6 +4082,10 @@ def long_strats():
           "crashsp": np.where(late(mS == 1), "SXR8.DE", "cash"), "drei": np.where(dr == 2, "SXRV.DE", np.where(dr == 1, "ALLW", "cash"))}
     if has_k: LB["zweik"] = np.where(okk, "SXRV.DE", "cash"); LB["spk"] = np.where(okk, "SXR8.DE", "cash")
     if has_u: LB["zweiu"] = np.where(oku, "SXRV.DE", "cash"); LB["spu"] = np.where(oku, "SXR8.DE", "cash")
+    if "nq2u" in W:
+        LB["nq2u"] = np.where(oku, "NQ2X", "cash"); LB["sp2u"] = np.where(oku, "SP2X", "cash"); LB["nqeigu"] = np.where(oke, "SXRV.DE", "cash"); LB["nqbeideu"] = np.where(okb, "SXRV.DE", "cash")
+        LB["crashspu"] = np.where(okc, "SXR8.DE", "cash"); LB["dreiu"] = np.where(dru == 2, "SXRV.DE", np.where(dru == 1, "ALLW", "cash"))
+        if "sp23" in W: LB["sp23"] = np.where(ok23, "SXR8.DE", "cash"); LB["nq23"] = np.where(ok23, "SXRV.DE", "cash")
     out = {"from": str(idx[260].date()), "nq_from": str(idx[q0].date()) if q0 is not None else None, "s": {}}
     a0 = 260; yrs = (n - 1 - a0) / 252
     eqs = {k: np.cumprod(1 + np.nan_to_num(r[a0:], nan=0.0)) for k, r in W.items()}
@@ -4042,6 +4097,12 @@ def long_strats():
         for i in range(0, len(mo) - 120, 1):
             j1, j2 = mo[i], mo[i + 120]; d += 1; w += (e[j2] / e[j1]) > (b[j2] / b[j1])
         out["s"][k] = {"cagr": round(cagr, 1), "mdd": round(mdd, 1), "w10": [w, d], "c": [[idx[j + a0].year, idx[j + a0].month, round(float(e[j]) * 100, 2)] for j in mo]}
+        kr = {}   # v89: jede große Krise einzeln – Ergebnis vom Hoch bis zum Tief des Marktes und tiefster Stand in der Zeit
+        for nm, d1, d2 in KRISEN:
+            j1 = int(np.searchsorted(idx, pd.Timestamp(d1))) - a0; j2 = int(np.searchsorted(idx, pd.Timestamp(d2))) - a0
+            if j1 < 1 or j2 >= len(e) or j2 <= j1: continue
+            seg = e[j1:j2 + 1]; kr[nm] = [round(float(e[j2] / e[j1] - 1) * 100, 1), round(float((seg / np.maximum.accumulate(seg) - 1).min()) * 100, 1)]
+        out["s"][k]["kr"] = kr
         if k in LB:      # v84: wo lag das Geld (Wechselpunkte je Monat)
             hb = []; lastl = None
             for j in mo:
@@ -4300,6 +4361,18 @@ def ur_month(F):
     return um[~um.index.duplicated(keep="last")], (str(first.date()) if u is not None and len(u) else None)
 
 
+def warn_on(cal, kind):
+    """v89: Warnsignal je Kalendertag (bool): 'ur' = Sahm-Regel, 'kred' = Kreditaufschlag deutlich über 12-Monats-Schnitt (2 Monate verzögert)."""
+    F_ = BOT_IN.get("fredm"); ix = pd.DatetimeIndex(cal)
+    if F_ is None: return None
+    if kind == "ur":
+        if "UNRATE" not in F_.columns: return None
+        return sahm_of(ur_month(F_)[0], 0.5)[0].reindex(ix, method="ffill").fillna(False).values.astype(bool)
+    if not {"BAA", "AAA"} <= set(F_.columns): return None
+    m_ = F_[["BAA", "AAA"]].dropna(); cs = m_["BAA"] - m_["AAA"]; cs.index = cs.index + pd.offsets.MonthBegin(2)
+    return (cs > cs.rolling(12, min_periods=12).mean() + 0.10).reindex(ix, method="ffill").fillna(False).values.astype(bool)
+
+
 def sahm_of(um, thr=0.5):
     """Sahm-Regel: 3-Monats-Schnitt der Arbeitslosenquote liegt thr Punkte über seinem Tief der vorherigen 12 Monate."""
     a3 = um.rolling(3, min_periods=3).mean(); rise = a3 - a3.rolling(12, min_periods=12).min().shift(1)
@@ -4330,7 +4403,8 @@ def early_test():
     sg, ma = lev_buf(s); out = {"von": str(idx[260].date()), "bis": str(idx[-1].date())}
     def ev(p, a=260, b=None):
         b = n - 1 if b is None else b; p = late(p)
-        return {"1": lev_sim(R, r_f, p, yrs, a, b, tax=False), "2": lev_sim(R, r_f, (p * 2).astype(np.int8), yrs, a, b, tax=False, tfs={2: 1.0})}
+        return {"1": lev_sim(R, r_f, p, yrs, a, b, tax=False), "2": lev_sim(R, r_f, (p * 2).astype(np.int8), yrs, a, b, tax=False, tfs={2: 1.0}),
+                "s": lev_sim(R, r_f, p, yrs, a, b, tax=True)}     # v89: auch nach Steuer (Abgeltung inkl. Soli, 30 % Teilfreistellung, 1.000 € Freibetrag, Zinsen voll)
     PL = {"sp": sg.copy()}
     # ---- v84/v88: Arbeitslosigkeit (USA): ab 1948 echte Monatswerte, erst ab dem 8. des Folgemonats genutzt; davor grobe Jahreswerte (Lebergott), erst im Folgejahr bekannt
     urd = sahm = urrise = None; SH = {}
@@ -4491,13 +4565,13 @@ def early_test():
     a0 = 260; mid = (a0 + n - 1) // 2; per = {"all": (a0, n - 1), "h1": (a0, mid), "h2": (mid, n - 1)}
     out["per"] = {}
     for pk_, (a, b) in per.items():
-        x = {"from": str(idx[a].year), "to": str(idx[b].year), "hold": {"1": lev_sim(R, r_f, np.ones(n, np.int8), yrs, a, b, tax=False)}}
+        x = {"from": str(idx[a].year), "to": str(idx[b].year), "hold": {"1": lev_sim(R, r_f, np.ones(n, np.int8), yrs, a, b, tax=False), "s": lev_sim(R, r_f, np.ones(n, np.int8), yrs, a, b, tax=True)}}
         for k, p in PL.items(): x[k] = ev(p, a, b)
         out["per"][pk_] = x
     try:   # v84: dieselben Regeln nur ab 1948 (echte Arbeitslosenzahlen) – Hauptergebnis für die Arbeitslosigkeits-Regeln
         a48 = int(np.searchsorted(idx, pd.Timestamp("1948-03-01")))
         if a48 > 260:
-            x = {"from": str(idx[a48].year), "to": str(idx[n - 1].year), "hold": {"1": lev_sim(R, r_f, np.ones(n, np.int8), yrs, a48, n - 1, tax=False)}}
+            x = {"from": str(idx[a48].year), "to": str(idx[n - 1].year), "hold": {"1": lev_sim(R, r_f, np.ones(n, np.int8), yrs, a48, n - 1, tax=False), "s": lev_sim(R, r_f, np.ones(n, np.int8), yrs, a48, n - 1, tax=True)}}
             for k, p in PL.items(): x[k] = ev(p, a48, n - 1)
             out["per"]["p48"] = x
     except Exception as e:
@@ -4505,7 +4579,7 @@ def early_test():
     try:   # v88: ab 1967 (Erstanträge vorhanden)
         a67 = int(np.searchsorted(idx, pd.Timestamp("1968-01-02")))
         if clw is not None and a67 > 260:
-            x = {"from": str(idx[a67].year), "to": str(idx[n - 1].year), "hold": {"1": lev_sim(R, r_f, np.ones(n, np.int8), yrs, a67, n - 1, tax=False)}}
+            x = {"from": str(idx[a67].year), "to": str(idx[n - 1].year), "hold": {"1": lev_sim(R, r_f, np.ones(n, np.int8), yrs, a67, n - 1, tax=False), "s": lev_sim(R, r_f, np.ones(n, np.int8), yrs, a67, n - 1, tax=True)}}
             for k, p in PL.items(): x[k] = ev(p, a67, n - 1)
             out["per"]["p67"] = x
     except Exception as e:
@@ -4735,6 +4809,125 @@ def pead_test(cal, calD, P, F, syms):
             B.append({"n": int(m.sum()), "nach60": round(float(E[m, 2].mean()) * 100, 2), "pos": round(float((E[m, 2] > 0).mean()) * 100), "reak": round(float(E[m, 1].mean()) * 100, 2)})
         return B
     out["sue"] = buckets(0); out["reak"] = buckets(1)
+    return out
+
+
+# ------------------------------------------------------------------ v89: Quartalszahlen kurzfristig – Kurssprung, je Aktie, gute gegen schlechte Zahlen
+CIKMAP = {}
+
+
+def earn_dates(syms):
+    """Echte Meldetage der Quartalszahlen: SEC-Pflichtmeldung 8-K mit Punkt 2.02 („Results of Operations“), samt Uhrzeit.
+    Nach 16 Uhr New York → Reaktion am nächsten Handelstag (Kurslücke zur Eröffnung), vor 9:30 Uhr → am selben Tag. Zwischenspeicher: data/earn.json."""
+    old = prev_site("earn.json") or {}; out = {}
+    if OFFLINE:
+        rng = np.random.default_rng(89)
+        for k in syms:
+            d0 = dt.date(2010, 2, 1) + dt.timedelta(days=int(rng.integers(0, 30))); L = []
+            while d0 < dt.date(2026, 12, 1): L.append([str(d0), "16:05" if rng.random() < 0.7 else "07:30"]); d0 += dt.timedelta(days=91)
+            out[k] = L
+        return out
+    for k in syms:
+        cik = CIKMAP.get(k.upper()) or CIKMAP.get(k.upper().replace("-", "."))
+        if not cik: continue
+        have = {tuple(x) for x in (old.get(k) or [])}
+        try:
+            j = sec_get(f"https://data.sec.gov/submissions/CIK{cik:010d}.json") or {}
+            pages = [j.get("filings", {}).get("recent", {})]
+            if not have:     # erster Lauf: auch ältere Seiten holen
+                for fl in (j.get("filings", {}).get("files") or [])[:6]:
+                    x = sec_get(f"https://data.sec.gov/submissions/{fl['name']}")
+                    if x: pages.append(x)
+            for R in pages:
+                F_, D_, I_, A_ = R.get("form", []), R.get("filingDate", []), R.get("items", []), R.get("acceptanceDateTime", [])
+                for i in range(len(F_)):
+                    if str(F_[i]).startswith("8-K") and "2.02" in str(I_[i] if i < len(I_) else ""):
+                        tm = str(A_[i])[11:16] if i < len(A_) else ""
+                        have.add((str(D_[i]), tm))
+        except Exception as e:
+            diag("sec", f"{k} Meldetage: {str(e)[:80]}")
+        if have: out[k] = sorted([list(x) for x in have])
+    try:
+        with open("site/data/earn.json", "w") as f: json.dump(out, f, separators=(",", ":"))
+    except Exception:
+        pass
+    return out
+
+
+def earn_test(calD, P, F, syms):
+    ED = earn_dates(syms); a = np.asarray(P.get("ALLW"), float); n = len(calD); EV = []
+    cal = pd.to_datetime(np.asarray(calD, dtype="int64") * 86400, unit="s").normalize()
+    for k in syms:
+        if k not in YX or k not in ED: continue
+        df = YX[k][0]
+        try:
+            f_ = (df["adj"] / df["c"]).values
+            d = pd.DataFrame({"o": df["o"].values * f_, "c": df["adj"].values}, index=df.index); d = d[~d.index.duplicated(keep="last")]
+        except Exception:
+            continue
+        idx = d.index.tz_localize(None).normalize() if getattr(d.index, "tz", None) is not None else d.index.normalize()
+        o, c = d["o"].values.astype(float), d["c"].values.astype(float); m = len(c)
+        if m < 300: continue
+        lr = np.r_[np.nan, np.abs(np.log(c[1:] / c[:-1]))]
+        eps = sorted((F.get(k) or {}).get("eps") or [], key=lambda x: x[2]); rev = sorted((F.get(k) or {}).get("rev") or [], key=lambda x: x[2])
+        def chg(rows, day):     # Gewinn bzw. Umsatz der zuletzt gemeldeten 12 Monate gegenüber dem Quartal davor = Quartal gegen Vorjahresquartal
+            L = [r for r in rows if r[2] <= day - 5 and day - r[2] <= 75]
+            if not L: return None
+            e = L[-1]; p = [r for r in rows if 70 <= e[2] - r[2] <= 110]
+            return None if not p else (e[1] - p[-1][1])
+        for ds, tm in ED[k]:
+            try:
+                dd = pd.Timestamp(ds); hh = int(tm[:2]) if tm[:2].isdigit() else 16
+            except Exception:
+                continue
+            j = int(np.searchsorted(idx, dd))
+            if j >= m: continue
+            if hh >= 16 and j < m and idx[j] == dd: j += 1          # nach Börsenschluss gemeldet → Reaktion am nächsten Tag
+            if j < 25 or j + 21 >= m or not (c[j - 1] > 0 and o[j] > 0 and c[j] > 0): continue
+            day = int(dd.timestamp() // 86400); ge, gr = chg(eps, day), chg(rev, day)
+            EV.append({"k": k, "t": str(idx[j].date()), "gap": o[j] / c[j - 1] - 1, "oc": c[j] / o[j] - 1, "c0": c[j] / c[j - 1] - 1,
+                       "o1": c[j + 1] / o[j] - 1, "o5": c[j + 4] / o[j] - 1, "c5": c[j + 4] / c[j - 1] - 1, "c20": c[j + 19] / c[j - 1] - 1,
+                       "norm": float(np.nanmean(lr[max(1, j - 260):j - 5])), "ge": ge, "gr": gr, "pre": hh < 16 and hh >= 0 and tm != ""})
+    if len(EV) < 200: return {"err": f"zu wenige Meldetage mit Kursen ({len(EV)})"}
+    E = pd.DataFrame(EV); E = E[np.isfinite(E["gap"]) & (E["gap"].abs() < 0.6)]; mid = E["t"].sort_values().iloc[len(E) // 2]
+    out = {"n": int(len(E)), "aktien": int(E["k"].nunique()), "von": str(E["t"].min()), "bis": str(E["t"].max()), "mitte": str(mid)}
+    # 1) wie groß ist die Bewegung? (gegenüber normalen Tagen derselben Aktie)
+    out["bewegung"] = {"abs_c0": round(float(E["c0"].abs().mean()) * 100, 2), "normal": round(float(E["norm"].mean()) * 100, 2), "abs_gap": round(float(E["gap"].abs().mean()) * 100, 2)}
+    # 2) Kurssprung handeln: mitgehen bzw. dagegen, Einstieg zur Eröffnung, Kosten 0,15 % je Seite (Spread an solchen Tagen)
+    cost = 0.003; R = {}
+    for lo, hi, nm in ((0.02, 0.05, "2–5 %"), (0.05, 0.10, "5–10 %"), (0.10, 1.0, "über 10 %")):
+        S = E[(E["gap"].abs() >= lo) & (E["gap"].abs() < hi)]
+        if len(S) < 20: continue
+        sg = np.sign(S["gap"].values); x = {"n": int(len(S)), "auf": int((sg > 0).sum())}
+        for col, lab in (("oc", "bis Schluss"), ("o1", "1 Tag"), ("o5", "5 Tage")):
+            r = sg * S[col].values; e1 = S["t"].values < mid
+            x[lab] = {"mit": round(float(np.mean(r - cost)) * 100, 2), "gegen": round(float(np.mean(-r - cost)) * 100, 2), "treffer": round(float((r > cost).mean()) * 100),
+                      "h1": round(float(np.mean(r[e1] - cost)) * 100, 2), "h2": round(float(np.mean(r[~e1] - cost)) * 100, 2)}
+        R[nm] = x
+    out["sprung"] = R
+    # 3) gute gegen schlechte Zahlen (gegen Vorjahresquartal – Analystenschätzungen sind nicht kostenlos)
+    G = {}
+    for nm, msk in (("gut (Gewinn und Umsatz höher)", (E["ge"] > 0) & (E["gr"] > 0)), ("schlecht (Gewinn und Umsatz niedriger)", (E["ge"] < 0) & (E["gr"] < 0)),
+                    ("gemischt", ((E["ge"] > 0) & (E["gr"] < 0)) | ((E["ge"] < 0) & (E["gr"] > 0))), ("unbekannt", E["ge"].isna() | E["gr"].isna())):
+        S = E[msk.fillna(False)] if nm != "unbekannt" else E[msk]
+        if len(S) < 20: continue
+        G[nm] = {"n": int(len(S)), "hoch0": round(float((S["c0"] > 0).mean()) * 100), "c0": round(float(S["c0"].mean()) * 100, 2), "hoch5": round(float((S["c5"] > 0).mean()) * 100),
+                 "c5": round(float(S["c5"].mean()) * 100, 2), "hoch20": round(float((S["c20"] > 0).mean()) * 100), "c20": round(float(S["c20"].mean()) * 100, 2)}
+    out["gut_schlecht"] = G
+    # 4) je Aktie: Muster in der 1. Hälfte → hält es in der 2. Hälfte?
+    A = []; keep = same = 0
+    for k, S in E.groupby("k"):
+        if len(S) < 16: continue
+        h1 = S[S["t"] < mid]; h2 = S[S["t"] >= mid]
+        if len(h1) < 8 or len(h2) < 8: continue
+        def tt(v):
+            v = np.asarray(v, float); sd = v.std(ddof=1); return v.mean() / (sd / np.sqrt(len(v))) if sd > 0 else 0.0
+        t1 = tt(h1["c5"]); m1 = float(h1["c5"].mean()); m2 = float(h2["c5"].mean())
+        row = {"k": k, "n": int(len(S)), "c0": round(float(S["c0"].mean()) * 100, 2), "hoch": round(float((S["c0"] > 0).mean()) * 100), "abs": round(float(S["c0"].abs().mean()) * 100, 1),
+               "norm": round(float(S["norm"].mean()) * 100, 2), "h1": round(m1 * 100, 2), "h2": round(m2 * 100, 2), "t1": round(t1, 1)}
+        A.append(row)
+        if abs(t1) >= 2: keep += 1; same += int(np.sign(m1) == np.sign(m2))
+    A.sort(key=lambda r: -abs(r["t1"])); out["je_aktie"] = A[:25]; out["muster"] = {"aktien": len(A), "auffaellig_h1": keep, "gleich_h2": same}
     return out
 
 
@@ -5290,6 +5483,10 @@ def main():
     try:   # v88: Qualitäts-/Bewertungs-Filter und Quartalszahlen-Test
         t8_ = time.time(); us_ = [k for k, _, c_ in stocks if c_ == "USD"]
         X88["qual"] = qual_test(cal, calD, P, VS, F, us_); X88["pead"] = pead_test(cal, calD, P, F, us_); log(f"Qualitäts-/Quartalszahlen-Test: {round(time.time() - t8_)} s")
+        try:
+            t9_ = time.time(); X88["earn"] = earn_test(calD, P, F, us_); log(f"Quartalszahlen kurzfristig: {round(time.time() - t9_)} s, {X88['earn'].get('n', X88['earn'].get('err'))}")
+        except Exception as e:
+            X88["earn"] = {"err": str(e)[:120]}; log(f"Quartalszahlen kurzfristig: {e}")
     except Exception as e:
         X88["qual"] = {"err": str(e)[:120]}; log(f"Qualitäts-Test: {e}")
     with open("site/data/fund.json", "w") as f:
@@ -5358,7 +5555,7 @@ def main():
                 d5 += 1; gs, gb = e[j + 1260] / e[j], b[j + 1260] / b[j]; w5 += gs > gb; ex.append((gs ** 0.2 - gb ** 0.2) * 100)
         res["max"]["roll5"] = [w5, d5, round(float(np.mean(ex)), 2) if ex else None, round(float(np.min(ex)), 2) if ex else None]
     # v82: Rangliste fürs Altersvorsorgedepot – ohne Abgeltungsteuer (dort steuerfrei), nur ETF-Strategien ohne Hebel
-    AVDK = [k for k in ("allw", "holdsp", "holdnq", "drei", "zwei", "zweik", "zweiu", "mixk", "spk", "spu", "nqeig", "nqbeide", "crash", "crashs", "crashsp", "crashdax", "reserve", "etfrot", "secrot", "multi", "revetf", "revcty") if k in PSTRATS]
+    AVDK = [k for k in ("allw", "holdsp", "holdnq", "drei", "dreiu", "zwei", "zweik", "zweiu", "nqeigu", "nqbeideu", "crashspu", "sp23", "nq23", "mixk", "spk", "spu", "nqeig", "nqbeide", "crash", "crashs", "crashsp", "crashdax", "reserve", "etfrot", "secrot", "multi", "revetf", "revcty") if k in PSTRATS]
     AVR = {}; AVTL = {}
     try:
         NOTAX[0] = True; t0_ = time.time()
@@ -6284,7 +6481,7 @@ html.shotwide *{overflow-x:visible!important}html.shotwide .wrap{max-width:none!
 
   // ---------- Aufträge (bleiben gespeichert, damit jede App den Stand zeigt)
   const JK = 'ops_jobs';
-  const jobs = () => { try { return JSON.parse(LG(JK) || '[]'); } catch (e) { return []; } };
+  const jobs = () => { try { return JSON.parse(LG(JK) || '[]').filter(j => !(['up', 'pushed', 'run', 'wait'].includes(j.st) && Date.now() - (j.t || 0) > 60 * 60e3)); } catch (e) { return []; } };   // v55: über 1 Stunde „läuft“ = nicht mehr verfolgt → weg
   const saveJobs = J => { LP(JK, JSON.stringify(J.slice(-12))); paint(); };
   const ST = {wait: ['erkannt', ''], up: ['wird hochgeladen …', 'run'], pushed: ['hochgeladen · Lauf startet …', 'run'], run: ['GitHub-Lauf läuft …', 'run'], ok: ['fertig ✓', 'ok'], bad: ['Fehler ✗', 'bad'], skip: ['schon drauf', ''], old: ['älter – nicht hochgeladen', 'bad']};
   let pick = [];   // ausgewählte Dateien, noch nicht hochgeladen
@@ -6434,7 +6631,7 @@ html.shotwide *{overflow-x:visible!important}html.shotwide .wrap{max-width:none!
   const etaTxt = j => { if (j.st !== 'run' || !j.dur || !j.rs) return ''; const left = (j.rs + j.dur * 1000 - Date.now()) / 60000;
     return left > 1.5 ? `noch ca. ${Math.round(left)} Min.` : left > -Math.max(3, j.dur / 60 * 0.25) ? 'gleich fertig' : 'dauert länger als üblich'; };
   // v62/130/45: Kursarchiv – eigene Steuerdatei kurse.yml in beiden Repos, sammelt täglich Minutenkurse in den Zweig „kurse“
-  const KURSE_YML = "# Kursarchiv – Minutenkurse sammeln (eigener kleiner Lauf, getrennt vom großen) – Stand v63/v131 · Finanzen 46: macht von selbst weiter, bis die Historie komplett ist\nname: Kursarchiv\n\non:\n  schedule:\n    - cron: \"41 6 * * *\"   # täglich früh (UTC), nach US-Börsenschluss\n  workflow_dispatch:\n\npermissions:\n  contents: write\n  actions: write      # nur um sich selbst noch einmal zu starten, solange Historie fehlt\n\nconcurrency:\n  group: kurse\n  cancel-in-progress: false\n\njobs:\n  archiv:\n    runs-on: ubuntu-latest\n    timeout-minutes: 340\n    steps:\n      - name: Code holen\n        uses: actions/checkout@v4\n        with:\n          path: code\n      - name: Archiv-Zweig vorbereiten (nur die Liste, ohne die Dateien herunterzuladen)\n        env:\n          TOKEN: ${{ github.token }}\n        run: |\n          URL=\"https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}\"\n          if git ls-remote --exit-code --heads \"$URL\" kurse >/dev/null 2>&1; then\n            git clone -q --depth 1 --filter=blob:none --no-checkout --branch kurse \"$URL\" data\n            cd data && git reset -q\n            git ls-tree -r -l HEAD > ../vorhanden.txt\n            git checkout HEAD -- m1/status.json 2>/dev/null || true\n            git checkout HEAD -- k1m/status.json 2>/dev/null || true\n          else\n            mkdir data && cd data && git init -q -b kurse && git remote add origin \"$URL\" && : > ../vorhanden.txt\n          fi\n          git config user.name \"Kursarchiv\"\n          git config user.email \"kursarchiv@users.noreply.github.com\"\n      - name: Minutenkurse holen und speichern\n        env:\n          ALPACA_KEY: ${{ secrets.ALPACA_KEY }}\n          ALPACA_SECRET: ${{ secrets.ALPACA_SECRET }}\n          ARCHIV_MIN: \"300\"\n        run: python3 code/update.py --archiv data\n      - name: Weitermachen, falls noch Historie fehlt\n        env:\n          GH_TOKEN: ${{ github.token }}\n        run: |\n          python3 -c \"import json,os,sys;L=[json.load(open(p)) for p in ('data/m1/status.json','data/k1m/status.json') if os.path.exists(p)];s=L[0] if L else {};m=s.get('more') or (s.get('alpaca') or {}).get('more');sys.exit(0 if m and s.get('new',0)>0 else 1)\" && gh workflow run kurse.yml --ref main -R \"$GITHUB_REPOSITORY\" && echo \"nächster Lauf gestartet\" || echo \"fertig – kein weiterer Lauf nötig\"\n";
+  const KURSE_YML = "# Kursarchiv – Minutenkurse sammeln (eigener kleiner Lauf, getrennt vom großen) – Stand v63/v131 · Finanzen 46: macht von selbst weiter, bis die Historie komplett ist · Finanzen 55: 240 Min statt 300, damit GitHub den Lauf nicht abbricht\nname: Kursarchiv\n\non:\n  schedule:\n    - cron: \"41 6 * * *\"   # täglich früh (UTC), nach US-Börsenschluss\n  workflow_dispatch:\n\npermissions:\n  contents: write\n  actions: write      # nur um sich selbst noch einmal zu starten, solange Historie fehlt\n\nconcurrency:\n  group: kurse\n  cancel-in-progress: false\n\njobs:\n  archiv:\n    runs-on: ubuntu-latest\n    timeout-minutes: 340\n    steps:\n      - name: Code holen\n        uses: actions/checkout@v4\n        with:\n          path: code\n      - name: Archiv-Zweig vorbereiten (nur die Liste, ohne die Dateien herunterzuladen)\n        env:\n          TOKEN: ${{ github.token }}\n        run: |\n          URL=\"https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}\"\n          if git ls-remote --exit-code --heads \"$URL\" kurse >/dev/null 2>&1; then\n            git clone -q --depth 1 --filter=blob:none --no-checkout --branch kurse \"$URL\" data\n            cd data && git reset -q\n            git ls-tree -r -l HEAD > ../vorhanden.txt\n            git checkout HEAD -- m1/status.json 2>/dev/null || true\n            git checkout HEAD -- k1m/status.json 2>/dev/null || true\n          else\n            mkdir data && cd data && git init -q -b kurse && git remote add origin \"$URL\" && : > ../vorhanden.txt\n          fi\n          git config user.name \"Kursarchiv\"\n          git config user.email \"kursarchiv@users.noreply.github.com\"\n      - name: Minutenkurse holen und speichern\n        env:\n          ALPACA_KEY: ${{ secrets.ALPACA_KEY }}\n          ALPACA_SECRET: ${{ secrets.ALPACA_SECRET }}\n          ARCHIV_MIN: \"240\"\n        run: python3 code/update.py --archiv data\n      - name: Weitermachen, falls noch Historie fehlt\n        env:\n          GH_TOKEN: ${{ github.token }}\n        run: |\n          python3 -c \"import json,os,sys;L=[json.load(open(p)) for p in ('data/m1/status.json','data/k1m/status.json') if os.path.exists(p)];s=L[0] if L else {};m=s.get('more') or (s.get('alpaca') or {}).get('more');sys.exit(0 if m and s.get('new',0)>0 else 1)\" && gh workflow run kurse.yml --ref main -R \"$GITHUB_REPOSITORY\" && echo \"nächster Lauf gestartet\" || echo \"fertig – kein weiterer Lauf nötig\"\n";
   let arcMsg = '', arcSt = {};
   async function arcSetup(){ arcMsg = 'richte ein …'; paint(); const out = [];
     for (const app of ['Aktien', 'Krypto']) { const repo = REPOS[app], path = '.github/workflows/kurse.yml';
@@ -6453,7 +6650,8 @@ html.shotwide *{overflow-x:visible!important}html.shotwide .wrap{max-width:none!
     paint(); }
   const arcLine = app => { const s = arcSt[app]; if (!s) return 'lädt …'; if (s.none) return 'noch nichts gesammelt'; if (s.e) return s.e;
     const a = s.alpaca, al = !a ? '' : a.info ? ' · Alpaca: ' + a.info : ` · Alpaca-Historie: ${a.done} von ${a.syms} Werten${a.more ? ' (läuft weiter)' : ' ✓'}, ${String(a.mb || 0).replace('.', ',')} MB`;
-    return `zuletzt ${s.run} · ${s.files} Dateien, ${String(s.mb).replace('.', ',')} MB${s.more ? ' · holt noch Historie nach' : ''}${al}${s.err && s.err.length ? ' · ' + s.err.length + ' Hinweis(e): ' + s.err.slice(0, 2).join(' / ') : ''}`; };
+    const ageD = s.run ? (Date.now() - Date.parse(String(s.run).replace(' UTC', 'Z').replace(' ', 'T'))) / 864e5 : 0, stale = ageD > 2 ? `⚠ seit ${Math.floor(ageD)} Tagen kein Lauf mehr fertig geworden – bei GitHub unter Actions → Kursarchiv nachsehen (grau = abgebrochen) · ` : '';
+    return `${stale}zuletzt ${s.run} · ${s.files} Dateien, ${String(s.mb).replace('.', ',')} MB${s.more ? ' · holt noch Historie nach' : ''}${al}${s.err && s.err.length ? ' · ' + s.err.length + ' Hinweis(e): ' + s.err.slice(0, 2).join(' / ') : ''}`; };
   window.OPS_ETA = etaTxt;
   function jobRow(j){ const s0 = ST[j.st] || ['', ''], et = etaTxt(j), s = et ? [s0[0] + ' · ' + et, s0[1]] : s0; const age = Math.round((Date.now() - (j.te || j.t)) / 60000);
     return `<div class="orow"><div class="grow"><b>${E(j.app)}</b> · ${E(j.what)}<small>${new Date(j.t).toLocaleString('de-DE', {day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'})}${j.msg ? ' · ' + E(j.msg) : ''}${j.url ? ` · <a href="${E(j.url)}" target="_blank" rel="noopener">Lauf ansehen</a>` : ''}</small></div><span class="ost ${s[1]}">${s[0]}</span></div>`; }
@@ -6523,7 +6721,7 @@ html.shotwide *{overflow-x:visible!important}html.shotwide .wrap{max-width:none!
     const d = t.dataset;
     if (d.opsgo != null) upload();
     else if (d.opsclr != null) { pick = []; paint(); }
-    else if (d.opsjc != null) { saveJobs(jobs().filter(j => (j.st === 'up' && Date.now() - j.t < 5 * 60e3) || j.st === 'pushed' || j.st === 'run')); }   // v62/130/45: hängengebliebene Uploads mit wegräumen
+    else if (d.opsjc != null) { saveJobs(jobs().filter(j => j.st === 'up' && Date.now() - j.t < 5 * 60e3)); }   // v55: alles weg außer einem Upload, der gerade wirklich läuft   // v62/130/45: hängengebliebene Uploads mit wegräumen
     else if (d.opssave != null) { const v = (document.querySelector('[data-opstok]') || {}).value || ''; if (!/^(github_pat_|ghp_)/.test(v.trim())) { tokMsg = 'Das sieht nicht wie ein GitHub-Schlüssel aus (beginnt mit „github_pat_“).'; paint(); return; }
       LP('gh_tok', v.trim()); tokMsg = 'gespeichert – prüfe …'; paint(); check(); }
     else if (d.opsdel != null) { if (sure('GitHub-Schlüssel aus diesem Browser löschen? Danach musst du ihn neu eingeben.')) { LP('gh_tok', null); tokMsg = 'gelöscht'; paint(); } }
@@ -6595,7 +6793,7 @@ html.shotwide *{overflow-x:visible!important}html.shotwide .wrap{max-width:none!
   // Wer „Mehr“ über die Leiste verlässt, landet beim nächsten Mal wieder auf der Liste
   window.MORE_LEAVE = key => { SS('more_' + key, null); };
 })();
-</script><!--/GLOSS--><style>.rkg{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px 14px;margin:8px 0}.rkg>div{display:flex;flex-direction:column}.rkg b{font-size:17px}.rkc{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:6px 18px;margin-top:6px}.rkb>div{display:grid;grid-template-columns:minmax(80px,1.2fr) 2fr 44px;align-items:center;gap:6px;font-size:12.5px;margin:3px 0}.rkb span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.rkb i{display:block;height:8px;border-radius:4px;background:var(--acc,#3b82f6);opacity:.75}.rkb b{text-align:right;font-weight:600}.stab tr.mlast td{border-bottom:2px solid var(--mut)!important}.sr.mlast{border-bottom:2px solid var(--mut)!important}
+</script><!--/GLOSS--><style>.vsd{margin-top:8px;border-top:1px solid var(--line)}.vsd>summary{cursor:pointer;padding:8px 0 4px;font-size:13px;color:var(--mut)}.rkg{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px 14px;margin:8px 0}.rkg>div{display:flex;flex-direction:column}.rkg b{font-size:17px}.rkc{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:6px 18px;margin-top:6px}.rkb>div{display:grid;grid-template-columns:minmax(110px,1.6fr) 1.2fr 44px;align-items:center;gap:8px;font-size:12.5px;margin:4px 0}.rkb span{overflow-wrap:anywhere;line-height:1.25}.rkb i{display:block;height:8px;border-radius:4px;background:var(--acc,#3b82f6);opacity:.75}.rkb b{text-align:right;font-weight:600}.stab tr.mlast td{border-bottom:2px solid var(--mut)!important}.sr.mlast{border-bottom:2px solid var(--mut)!important}
 html.locked body>*:not(#lockov){visibility:hidden!important}
 .dctl{margin:12px 0 0;gap:10px;flex-wrap:wrap}.dfl{display:inline-flex;align-items:center;gap:8px;font-size:13px;font-weight:700;color:var(--mut)}.dfl input{background:var(--card);color:var(--txt);border:1px solid var(--line2);border-radius:10px;padding:7px 10px;font:inherit;font-weight:600;color-scheme:dark}
 .ybars{display:flex;align-items:flex-end;gap:3px;height:66px;margin-top:12px;overflow-x:auto}.yb{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;min-width:18px;flex:1}.yb span{width:70%;border-radius:3px 3px 0 0}.yb span.p{background:var(--up)}.yb span.n{background:var(--dn);opacity:.85}.yb small{font-size:9px;color:var(--mut);margin-top:2px}
@@ -6968,7 +7166,8 @@ function stratListHtml(){ if (!STR) { strLoad().then(() => { if (tab === 'strat'
   const LT = rowsX('lt'); if (!LT.R.length) return '<div class="card">Noch keine Daten.</div>'; const best = LT.R[0], AVX = rowsX('av'), TRX = tradeX();
   shownOf('lt', [...LT.R.slice(0, 3).map(r => r.k), 'allw', 'holdnq']); shownOf('av', [...AVX.R.slice(0, 3).map(r => r.k), 'allw', 'holdnq']); shownOf('tr', ['tt:L', 'tt:N', 'tt:H']);
   const inp = 'background:var(--card2,#1f2430);color:var(--fg,#e5e7eb);border:1px solid var(--line);border-radius:10px;padding:6px 10px;color-scheme:dark;width:110px';
-  const chartCard = id => `<div class="card"><div class="chart" id="ch_${id}" style="height:300px;position:relative"></div><div class="tstrip" id="cs_${id}">${HINT()}</div><div class="legend" id="lg_${id}"></div></div>`;
+  const chartCard = id => `<div class="card"><div class="chart" id="ch_${id}" style="height:300px;position:relative"></div><div class="tstrip" id="cs_${id}">${HINT()}</div><div class="legend" id="lg_${id}"></div>
+    <details class="vsd" data-vsd="${id}"${store('vs_' + id) === '1' ? ' open' : ''}><summary>Vorsprung gegenüber der Messlatte</summary><div class="chart" id="vs_${id}" style="height:160px;position:relative"></div><div class="legend" id="vl_${id}"></div></details></div>`;
   const trCols = [{k: 'sw', l: '', s: false, f: r => TRC(r.k) ? swBtn('tr', r.k) : ''}, {k: 'i', l: 'Platz', v: 1, f: r => r.mess ? '<span class="tag l">Messlatte</span>' : r.i + 1}, {k: 'nm', l: 'Regel', f: r => `<b>${esc(r.nm)}</b>`}, {k: 'src', l: 'Werte / Daten', f: r => `<small style="white-space:normal;display:block;max-width:300px">${esc(r.src || '')}${r.txt ? ' · ' + esc(r.txt) : ''}</small>`},
     {k: 'ret', l: '<span title="Durchschnitt pro Jahr mit Zinseszins">Ø pro Jahr</span>', v: 1, f: r => r.ret == null ? '–' : pp(r.ret), c: r => cls(r.ret)}, {k: 'dd', l: '<span title="tiefster Fall vom vorherigen Hoch">größter Rückgang</span>', v: 1, f: r => (r.dd == null ? '–' : '−' + f1n(r.dd) + ' %') + (r.mhi ? `<br><small class="mut">${ddTxt(r)}</small>` : ''), c: () => 'dn'}, {k: 'py', l: 'Trades/J.', v: 1, f: r => f1n(r.py)}, {k: 'ok', l: 'Ergebnis', f: r => r.mess ? '' : `<span class="tag${r.ok ? '' : ' l'}">${r.ok ? 'bestanden' : 'durchgefallen'}</span>`}];
   if (TRX.M.length) TRX.M[TRX.M.length - 1].mlast = 1;
@@ -6990,13 +7189,30 @@ function stratListHtml(){ if (!STR) { strLoad().then(() => { if (tab === 'strat'
     ${(() => { const A = rowsA(true); return A.length ? `<details class="card"><summary>Archiv: Einzelaktien-Strategien (geschönt, ${A.length})</summary><p class="note">Diese Strategien wählen aus den heute größten Firmen. Firmen, die früher groß waren und abgestürzt sind, fehlen – dadurch sehen sie besser aus, als sie damals gewesen wären.</p>${A.map(r => `<div class="card" data-st="${r.k}" style="cursor:pointer"><div class="ctl"><b>${esc(PS[r.k])}</b><span class="tag l">geschönt</span></div><div class="ctl" style="margin-top:8px;align-items:baseline"><span class="big ${cls(r.ret)}" style="font-size:26px">${pp(r.ret)}</span><span style="text-align:right;font-size:13px">All-World ${pp(r.bret)}<br><b class="${cls(r.diff)}">Vorsprung ${ppk(r.diff)}</b></span></div><p class="note" style="margin:6px 0 0">${esc(D.prules[r.k][0])}</p></div>`).join('')}</details>` : ''; })()}`; }
 document.addEventListener('change', e => { const t = e.target; if (!t || (t.id !== 'scap' && t.id !== 'sspar')) return; store(t.id === 'scap' ? 'cap' : 'spar', String(Math.max(0, +t.value || 0))); render(); });
 // Ausblick: 30 Jahre aus allen historischen 30-Jahres-Zeiträumen (Monatswerte ab 1929), mit Startkapital + Sparplan; Steuer grob (Abgeltung auf den Gewinn, 30 % Teilfreistellung) außer im Altersvorsorgedepot
-const LMAP = {allw: 'allw', holdsp: 'allw', holdnq: 'holdnq', zwei: 'zwei', zweik: 'zweik', spk: 'spk', zweiu: 'zweiu', spu: 'spu', drei: 'drei', crashsp: 'crashsp', nq2: 'nq2', mixk: 'mixk'};
+const LMAP = {allw: 'allw', holdsp: 'allw', holdnq: 'holdnq', zwei: 'zwei', zweik: 'zweik', spk: 'spk', zweiu: 'zweiu', spu: 'spu', nq2u: 'nq2u', sp2u: 'sp2u', nqeigu: 'nqeigu', nqbeideu: 'nqbeideu', crashspu: 'crashspu', dreiu: 'dreiu', sp23: 'sp23', nq23: 'nq23', drei: 'drei', crashsp: 'crashsp', nq2: 'nq2', mixk: 'mixk'};
 function outlook(k, lastV, lastT, tax){ const L = D.lstr && D.lstr.s && D.lstr.s[LMAP[k]]; if (!L || !L.c || L.c.length < 400 || !(lastV > 0)) return null; const E = L.c.map(x => x[2]), H = 360, S = SPR(), N = E.length;
   const inv = [0]; for (let i = 0; i < N; i++) inv.push(inv[i] + 1 / E[i]); const Y = [];
   for (let y = 1; y <= 360; y++) { const h = y, v = []; for (let t = 0; t + H < N; t++) { const g = E[t + h] / E[t]; let x = lastV * g + (S ? S * E[t + h] * (inv[t + h] - inv[t]) : 0); if (tax) { const pd = lastV + S * h; x -= Math.max(0, x - pd) * 0.7 * 0.26375; } v.push(x); }
     v.sort((a, b) => a - b); Y.push([lastT + Math.round(y * 30.44), v[Math.floor(v.length * 0.1)], v[Math.floor(v.length * 0.5)], v[Math.floor(v.length * 0.9)]]); }
   return Y; }
 // Chart mit Schaltern, Ausblick, Heute-Linie und Band „wo lag das Geld“
+// v89: Vorsprung-Chart (zugeklappt): wie viel % die Strategie vor oder hinter der Messlatte liegt – steigt die Linie, baut sie Vorsprung auf
+const VSD = {}; let vsCharts = {};
+function drawVs(id){ const el = $('vs_' + id), V = VSD[id]; if (!el || !V) return; try { vsCharts[id] && vsCharts[id].remove(); } catch (e) {} el.innerHTML = ''; const L = window.LightweightCharts; if (!L) return;
+  const on = V.on, ms = on.filter(x => x.mess); let base = null, lines = [];
+  if (on.length === 2) { const A = ms.length === 1 ? on.find(x => !x.mess) : on[0]; base = on.find(x => x !== A); lines = [A]; }
+  else { base = ms.find(x => x.k === 'allw') || ms[0] || (V.items || []).find(x => x.mess); lines = on.filter(x => x !== base && !x.mess); }
+  if (!base || !lines.length) { el.innerHTML = '<p class="note" style="padding:14px">Schalte oben eine Strategie ein (verglichen wird mit der ersten Messlatte, bei genau zwei Linien die beiden miteinander).</p>'; $('vl_' + id).innerHTML = ''; return; }
+  const Bd = base.d, bAt = t => { let lo = 0, hi = Bd.length - 1; if (t < Bd[0][0]) return null; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (Bd[m][0] <= t) lo = m; else hi = m - 1; } return Bd[lo][1]; };
+  const ch = L.createChart(el, Object.assign(chartOpts(), {localization: {locale: 'de-DE', priceFormatter: v => (v > 0 ? '+' : '') + v.toLocaleString('de-DE', {maximumFractionDigits: 1}) + ' %'}})); vsCharts[id] = ch;
+  lines.forEach((A, i) => { const d = A.d.map(([t, v]) => { const w = bAt(t); return w > 0 ? {time: t * 86400, value: Math.round((v / w - 1) * 1000) / 10} : null; }).filter(Boolean);
+    const sr = lines.length === 1 ? ch.addBaselineSeries({baseValue: {type: 'price', price: 0}, topLineColor: '#22c55e', topFillColor1: 'rgba(34,197,94,.28)', topFillColor2: 'rgba(34,197,94,.04)', bottomLineColor: '#ef4444', bottomFillColor1: 'rgba(239,68,68,.04)', bottomFillColor2: 'rgba(239,68,68,.28)', lineWidth: 2, priceLineVisible: false})
+      : ch.addLineSeries({color: KCOL(A.k), lineWidth: 2, priceLineVisible: false, lastValueVisible: false});
+    sr.setData(d); if (i === 0) sr.createPriceLine({price: 0, color: 'rgba(148,163,184,.7)', lineWidth: 1, lineStyle: 2, axisLabelVisible: false}); });
+  const cv = CHV[id]; try { if (cv) ch.timeScale().setVisibleRange({from: cv.from * 86400, to: Math.min(cv.to, ...lines.map(x => x.d[x.d.length - 1][0])) * 86400}); else ch.timeScale().fitContent(); } catch (e) { ch.timeScale().fitContent(); }
+  try { V.ch.timeScale().subscribeVisibleTimeRangeChange(r => { if (r && vsCharts[id] === ch) try { ch.timeScale().setVisibleRange(r); } catch (e) {} }); } catch (e) {}
+  $('vl_' + id).innerHTML = (lines.length === 1 ? `<span><i style="background:#22c55e"></i>über 0 = ${esc(lines[0].nm)} vorn</span><span><i style="background:#ef4444"></i>unter 0 = dahinter</span>` : lines.map(x => `<span><i style="background:${KCOL(x.k)}"></i>${esc(x.nm)}</span>`).join('')) + `<span class="mut">gegenüber ${esc(base.nm)} · steigt die Linie, wächst der Vorsprung</span>`; }
+document.addEventListener('toggle', e => { const t = e.target; if (!t || !t.dataset || t.dataset.vsd == null) return; const id = t.dataset.vsd; store('vs_' + id, t.open ? '1' : '0'); if (t.open) drawVs(id); }, true);
 function drawStratChart(id, items){ const el = $('ch_' + id); if (!el) return; const S = SHOWN[id] || new Set(); const on = items.filter(x => S.has(x.k) && x.d && x.d.length > 1); if (!on.length) { el.innerHTML = '<p class="note" style="padding:20px">Schalte in der Tabelle eine Linie ein.</p>'; $('lg_' + id).innerHTML = ''; return; }
   const ser = on.map((x, i) => ({col: KCOL(x.k), nm: x.nm, d: x.d, w: x.mess ? 1.6 : 2, area: false}));
   let lastT = 0; on.forEach(x => lastT = Math.max(lastT, x.d[x.d.length - 1][0])); const fut = [];
@@ -7018,21 +7234,14 @@ function drawStratChart(id, items){ const el = $('ch_' + id); if (!el) return; c
     try { ch.timeScale().subscribeVisibleTimeRangeChange(v => { if (!v || CHV[id].lock) return; const f = v.from / 86400, t = v.to / 86400; if (Math.abs(f - CHV[id].from) > 1 || Math.abs(t - CHV[id].to) > 1) { CHV[id].from = f; CHV[id].to = t; CHV[id].rng = dR(ser, f, t); } }); } catch (e) {}
     const st = $('cs_' + id); if (st) st.addEventListener('dblclick', () => { delete CHV[id]; const y = window.scrollY; render(); window.scrollTo(0, y); }); }
   const used = new Set(); bands.forEach(x => x.hb.forEach(h => used.add(h[1])));
-  $('lg_' + id).innerHTML = on.map(x => `<span><i style="background:${KCOL(x.k)}"></i>${esc(x.nm)}</span>`).join('') + (on.length === 2 ? `<span><i style="background:rgba(34,197,94,.5)"></i>grün = obere Linie steigt stärker (Abstand wächst)</span><span><i style="background:rgba(239,68,68,.5)"></i>rot = obere Linie steigt schwächer (Abstand schrumpft)</span>` : on.length > 2 ? '<span class="mut">Grün/Rot-Fläche erscheint bei genau zwei Linien</span>' : '') + (fut.length ? '<span class="mut">Ausblick 30 Jahre: Chart nach links wischen bzw. ziehen →</span>' : '') + (fut.length ? `<span><i style="background:transparent;border-top:2px dashed var(--mut);height:0"></i>Ausblick 30 Jahre (Mitte${on.filter(z => !z.noOut).length <= 2 ? ', schlechteste/beste 10 %' : ''}) – aus der Geschichte seit 1929, keine Vorhersage</span>` : '') + (used.size ? `<br><small class="mut">Band unten = wo lag das Geld: </small>${[...used].map(a => `<span><i style="background:${ACOL[a] || '#888'}"></i>${esc(ANM[a] || a)}</span>`).join('')}` : '');
+  $('lg_' + id).innerHTML = on.map(x => `<span><i style="background:${KCOL(x.k)}"></i>${esc(x.nm)}</span>`).join('') + (fut.length ? '<span class="mut">Ausblick 30 Jahre: Chart nach links wischen bzw. ziehen →</span>' : '') + (fut.length ? `<span><i style="background:transparent;border-top:2px dashed var(--mut);height:0"></i>Ausblick 30 Jahre (Mitte${on.filter(z => !z.noOut).length <= 2 ? ', schlechteste/beste 10 %' : ''}) – aus der Geschichte seit 1929, keine Vorhersage</span>` : '') + (used.size ? `<br><small class="mut">Band unten = wo lag das Geld: </small>${[...used].map(a => `<span><i style="background:${ACOL[a] || '#888'}"></i>${esc(ANM[a] || a)}</span>`).join('')}` : '');
+  VSD[id] = {on, ch, items}; if (document.querySelector(`details[data-vsd="${id}"]`)?.open) drawVs(id);
   // Überlagerung: Heute-Linie, abgetönte Zukunft, Bänder
   const TT = [...new Set(ser.flatMap(x => x.d.map(p => p[0])))].sort((a, b) => a - b);
   const ov = document.createElement('canvas'); ov.style.cssText = 'position:absolute;left:0;top:0;pointer-events:none;z-index:3'; el.appendChild(ov);
   const paint = () => { try { const W = el.clientWidth, Hh = el.clientHeight, dpr = window.devicePixelRatio || 1; ov.width = W * dpr; ov.height = Hh * dpr; ov.style.width = W + 'px'; ov.style.height = Hh + 'px'; const g = ov.getContext('2d'); g.scale(dpr, dpr); g.clearRect(0, 0, W, Hh);
       const ts = ch.timeScale(), X = t => { let lo = 0, hi = TT.length - 1; if (!TT.length) return null; if (t <= TT[0]) t = TT[0]; else { while (lo < hi) { const m = (lo + hi + 1) >> 1; if (TT[m] <= t) lo = m; else hi = m - 1; } t = TT[lo]; } return ts.timeToCoordinate(t * 86400); }, axH = 28, pw = W - (ch.priceScale('right').width ? ch.priceScale('right').width() : 60);
       if (fut.length) { const x0 = X(lastT); if (x0 != null && isFinite(x0)) { g.fillStyle = 'rgba(148,163,184,.08)'; g.fillRect(x0, 0, Math.max(0, pw - x0), Hh - axH); g.strokeStyle = 'rgba(148,163,184,.9)'; g.setLineDash([4, 3]); g.beginPath(); g.moveTo(x0 + .5, 0); g.lineTo(x0 + .5, Hh - axH); g.stroke(); g.setLineDash([]); g.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--mut') || '#999'; g.font = '11px Inter, sans-serif'; g.fillText('heute · ab hier Ausblick', Math.min(x0 + 4, pw - 130), 12); } }
-      if (on.length === 2) { const ms = on.filter(x => x.mess), A = ms.length === 1 ? on.find(x => !x.mess) : on[0], B = on.find(x => x !== A), sA = ser[on.indexOf(A)]._s;
-        if (sA) { const Bd = B.d, bAt = t => { let lo = 0, hi = Bd.length - 1; if (t < Bd[0][0]) return null; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (Bd[m][0] <= t) lo = m; else hi = m - 1; } return Bd[lo][1]; };
-          const Ad = A.d, aAt = t => { let lo = 0, hi = Ad.length - 1; if (t < Ad[0][0]) return null; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (Ad[m][0] <= t) lo = m; else hi = m - 1; } return Ad[lo][1]; };
-          // v88: Farbe nach Steigung (gleitend über einen Monat): grün, wo die obere Linie stärker steigt als die untere (Abstand wächst), rot, wo sie schwächer steigt (Abstand schrumpft)
-          let prev = null; for (const [t, v] of A.d) { const w = bAt(t), x = X(t); if (w == null || x == null) { prev = null; continue; } const ya = sA.priceToCoordinate(v), yb = sA.priceToCoordinate(w); if (ya == null || yb == null) { prev = null; continue; }
-            const v0 = aAt(t - 30), w0 = bAt(t - 30), gA = v0 > 0 ? v / v0 : 1, gB = w0 > 0 ? w / w0 : 1, wid = v >= w ? gA >= gB : gB >= gA;
-            if (prev && x > prev[0]) { g.fillStyle = wid ? 'rgba(34,197,94,.22)' : 'rgba(239,68,68,.22)'; g.beginPath(); g.moveTo(prev[0], prev[1]); g.lineTo(x, ya); g.lineTo(x, yb); g.lineTo(prev[0], prev[2]); g.closePath(); g.fill(); }
-            prev = [x, ya, yb, v, w]; } } }
       bands.forEach((x, bi) => { const y = Hh - axH - (bands.length - bi) * 8; g.fillStyle = KCOL(x.k); g.beginPath(); g.arc(4, y + 3, 3, 0, 7); g.fill();
         x.hb.forEach((h, j) => { const a = X(h[0]), nx = j + 1 < x.hb.length ? X(x.hb[j + 1][0]) : X(x.d[x.d.length - 1][0]); if (a == null || nx == null) return; const l = Math.max(10, a), r = Math.min(pw, nx); if (r > l) { g.fillStyle = ACOL[h[1]] || '#888'; g.fillRect(l, y, r - l, 6); } }); }); } catch (e) {} };
   setTimeout(paint, 30); try { ch.timeScale().subscribeVisibleLogicalRangeChange(() => requestAnimationFrame(paint)); } catch (e) {} }
@@ -7319,6 +7528,9 @@ function rep3(){ const A = D.rows.filter(r => r.art === 'A'), W = A.filter(r => 
   { const E = D.early || {}; if (E.per) { const N = {sp: 'S&P über 200-Tage-Linie ±3 % (wie bisher)', re85: 'dazu früher wieder rein, wenn 85 % der Branchen unter beiden Linien', re88: 'dazu früher wieder rein bei 88 %', re90: 'dazu früher wieder rein bei 90 %', re85k: 'früher rein bei 85 %, aber nur wenn der Kreditaufschlag nicht mehr steigt (v80)', re85d: 'früher rein erst, wenn die Breite deutlich dreht (v80)', re85kd: 'früher rein nur mit beiden Filtern (v80)', kred: 'nur Kreditaufschlag (raus bei Stress)', sp_kred: 'raus, wenn Linie ODER Kreditaufschlag warnt', sp_o_kred: 'raus nur, wenn Linie UND Kreditaufschlag warnen', kurve_eng: 'Zinskurve als Vorwarnung: dann ohne Puffer raus', kurve_kred: 'raus bei Linie oder (Zinskurven-Vorwarnung und Kreditstress)', sp_o_ur: 'raus nur, wenn Linie UND Arbeitslosigkeit (Sahm-Regel) warnen (v84)', sp_o_kur: 'raus nur, wenn Linie UND (Kredit ODER Arbeitslosigkeit) warnen (v84)', re85u: 'früher rein bei 85 %, aber nur wenn die Arbeitslosigkeit nicht mehr steigt (v84)', ur_kombi: 'KOMBI: raus nur bei Linie UND Sahm, früher rein bei 85 % wenn die Arbeitslosigkeit nicht mehr steigt (v88)', sp_o_ur3: 'Gegenprobe Sahm-Schwelle 0,3 Punkte (v88)', sp_o_ur4: 'Gegenprobe Sahm-Schwelle 0,4 Punkte (v88)', sp_o_ur6: 'Gegenprobe Sahm-Schwelle 0,6 Punkte (v88)', sp_o_ur7: 'Gegenprobe Sahm-Schwelle 0,7 Punkte (v88)', sp_o_cl: 'raus nur, wenn Linie UND Erstanträge (4-Wochen-Schnitt 20 % über Jahrestief) warnen (v88, ab 1967)', sp_o_ucl: 'raus nur, wenn Linie UND (Sahm ODER Erstanträge) warnen (v88, ab 1967)'}, P = {all: 'gesamt', h1: '1. Hälfte', h2: '2. Hälfte', p48: 'ab 1948 (echte Arbeitslosenzahlen; davor nur grobe Ersatzreihe aus Jahreswerten)', p67: 'ab 1968 (Erstanträge vorhanden – Hauptvergleich für die Erstanträge)'};
       o += `\n== BREITEN- UND FRÜHWARN-TEST (v79, nur Auswertung): S&P 500 mit Dividenden, 1 Tag später gehandelt, sonst Tagesgeld, ohne Steuer. Je Regel: 1× | 2× ==\n`;
       Object.keys(P).forEach(pk => { const X = E.per[pk]; if (!X) return; o += `-- ${P[pk]} (${X.from}–${X.to}) · halten ${f1(X.hold['1'].cagr)} % p.a., Rückg. ${f1(X.hold['1'].dd)} % --\n` + Object.keys(N).filter(k => X[k]).map(k => `${N[k]}: ${f1(X[k]['1'].cagr)} % (Rückg. ${f1(X[k]['1'].dd)} %, ${f1(X[k]['1'].swy)} Wechsel/J.) | ${f1(X[k]['2'].cagr)} % (Rückg. ${f1(X[k]['2'].dd)} %)`).join('\n') + '\n'; });
+      { const KS = ['sp', 'sp_o_ur', 'sp_o_ur3', 'sp_o_ur7', 'ur_kombi', 're85u', 'sp_o_kur', 'sp_o_cl', 'sp_o_ucl', 'sp_o_kred'];
+        o += `-- v89: NACH STEUER (Abgeltung 26,375 %, 30 % Teilfreistellung, 1.000 € Freibetrag/Jahr, Zinsen voll, Gewinn bei jedem Ausstieg versteuert; Halten zahlt erst am Ende) – 1× --\n`;
+        ['all', 'p48', 'p67'].forEach(pk => { const X = E.per[pk]; if (!X || !X.hold.s) return; o += `${P[pk]} (${X.from}–${X.to}): Halten ${f1(X.hold.s.cagr)} % nach Steuer (vor Steuer ${f1(X.hold['1'].cagr)} %) · ` + KS.filter(k => X[k] && X[k].s).map(k => `${N[k] || k}: ${f1(X[k].s.cagr)} % (vor Steuer ${f1(X[k]['1'].cagr)} %)`).join(' · ') + '\n'; }); }
       const B = E.breite; if (B) { o += `-- Kaufsignal Breite (49 US-Branchen, Kenneth French): S&P danach nach 1 | 3 | 6 Monaten (Ø / Median / Anteil im Plus / schlechtester) · alle Tage im Schnitt: ${f1(B.alle['21'])} | ${f1(B.alle['63'])} | ${f1(B.alle['126'])} % --\n`;
         const z = x => x ? `${f1(x.avg)} / ${f1(x.med)} % / ${x.pos} % / ${f1(x.worst)} %` : '–';
         Object.keys(B.sig).forEach(th => { const x = B.sig[th]; o += `ab ${th} % unter beiden Linien (${x.n} Signale): ${z(x['21'])} | ${z(x['63'])} | ${z(x['126'])} · schlechteste Fälle nach 6 Monaten: ${(x.schlecht || []).map(t => `${t[0]} ${f1(t[1])} %`).join(', ')} · letzte Signale: ${(x.fall || []).map(t => `${t[0]} ${f1(t[1])} %`).join(', ')}\n`; });
@@ -7351,7 +7563,16 @@ function rep3(){ const A = D.rows.filter(r => r.art === 'A'), W = A.filter(r => 
     else if (Q && Q.err) o += `Qualitäts-Filter: ${Q.err}\n`;
     const Pe = X.pead; if (Pe && !Pe.err) { const bl = (B, lbl) => B.map((b, i) => `${lbl} ${i + 1}: ${b.n} Berichte, Reaktion ${f1(b.reak)} %, danach 60 Tage ${b.nach60 > 0 ? '+' : ''}${f1(b.nach60)} % gegenüber All-World (${b.pos} % besser)`).join(' · ');
       o += `-- Quartalszahlen (${Pe.n} Berichte; Überraschung = Gewinn je Aktie gegenüber Vorjahresquartal ÷ übliche Schwankung, ohne Analystenschätzungen; Stichtag SEC-Einreichung) --\nnach Überraschung (1 = schlechteste, 5 = beste): ${bl(Pe.sue, 'Gruppe')}\nnach Kursreaktion (−2 bis +1 Tag): ${bl(Pe.reak, 'Gruppe')}\n`; }
-    else if (Pe && Pe.err) o += `Quartalszahlen: ${Pe.err}\n`; }
+    else if (Pe && Pe.err) o += `Quartalszahlen: ${Pe.err}\n`;
+    const Ea = X.earn; if (Ea && !Ea.err) { const sg = v => (v > 0 ? '+' : '') + f1(v);
+      o += `-- v89: QUARTALSZAHLEN KURZFRISTIG (echte Meldetage aus der SEC-Pflichtmeldung 8-K „Ergebnisse“, ${Ea.n} Meldungen, ${Ea.aktien} US-Aktien, ${Ea.von} bis ${Ea.bis}; Teilung ${Ea.mitte}) --\n`;
+      o += `Bewegung am Tag der Reaktion: Ø ${f1(Ea.bewegung.abs_c0)} % (Kurslücke zur Eröffnung Ø ${f1(Ea.bewegung.abs_gap)} %) – an normalen Tagen Ø ${f1(Ea.bewegung.normal)} %\n`;
+      o += `Kurssprung handeln (Einstieg zur Eröffnung, 0,15 % Kosten je Seite; „mit“ = in Richtung des Sprungs, „gegen“ = auf Schließen der Lücke). Je Größe: Ø Ergebnis je Trade · Treffer · 1. | 2. Hälfte\n`;
+      Object.keys(Ea.sprung || {}).forEach(nm => { const x = Ea.sprung[nm]; o += `Lücke ${nm} (${x.n}, davon ${x.auf} nach oben): ` + ['bis Schluss', '1 Tag', '5 Tage'].filter(l => x[l]).map(l => `${l}: mit ${sg(x[l].mit)} % / gegen ${sg(x[l].gegen)} %, Treffer mit ${x[l].treffer} %, Hälften mit ${sg(x[l].h1)} | ${sg(x[l].h2)} %`).join(' · ') + '\n'; });
+      o += `Gute gegen schlechte Zahlen (gegen Vorjahresquartal): Anteil im Plus und Ø Kurs am Reaktionstag · nach 5 · nach 20 Tagen\n` + Object.keys(Ea.gut_schlecht || {}).map(nm => { const g = Ea.gut_schlecht[nm]; return `${nm} (${g.n}): ${g.hoch0} % / ${sg(g.c0)} % · ${g.hoch5} % / ${sg(g.c5)} % · ${g.hoch20} % / ${sg(g.c20)} %`; }).join('\n') + '\n';
+      const M = Ea.muster; if (M) o += `Je Aktie: ${M.aktien} Aktien mit genug Meldungen. In der 1. Hälfte auffällig (5-Tage-Bewegung klar in eine Richtung): ${M.auffaellig_h1}, davon in der 2. Hälfte gleiche Richtung: ${M.gleich_h2} (reiner Zufall wäre etwa die Hälfte)\n`;
+      (Ea.je_aktie || []).forEach(r => { o += `${r.k} (${r.n} Meldungen): Reaktionstag Ø ${sg(r.c0)} %, ${r.hoch} % im Plus, Ø Ausschlag ${f1(r.abs)} % (normal ${f1(r.norm)} %) · 5 Tage: 1. Hälfte ${sg(r.h1)} % | 2. Hälfte ${sg(r.h2)} % (Stärke ${f1(r.t1)})\n`; }); }
+    else if (Ea && Ea.err) o += `Quartalszahlen kurzfristig: ${Ea.err}\n`; }
   { const R = D.rob || {}; if (R.v) { const e = x => Number(x).toLocaleString('de-DE') + ' €', g = x => x ? `${f1(x.cagr)} % (Rückg. ${f1(x.dd)} %)` : '–';
       const nm = k => k === 'hS' ? 'S&P 500 halten' : k[0] === 'L' ? `${k.slice(1)} Mon., Monatsende` : `10 Mon., am ${k.slice(1)}.`;
       o += `\n== GEGENPROBE DREI STUFEN (v72, ohne Steuer wie im Altersvorsorgedepot) ==\nLinienlänge 1–12 Monate (1 = über dem Vorschluss) und Stichtag statt Monatsende. Einmalanlage p.a.: gesamt ${(R.per.all||[]).join('–')} | 1. Hälfte | 2. Hälfte · Sparplan 150 €/Monat, 20 J., ${R.n} Zeiträume: Median / schlechtester Fall / wie oft besser als S&P\n`
@@ -7425,6 +7646,8 @@ function tabText(){ const f = v => v == null || !isFinite(v) ? '–' : (Math.rou
   try { const T = tradeX(); o += `-- Trading (ohne Steuern) --\nRegel | Ø pro Jahr | größter Rückgang (Hoch → Tief) | Trades/J. | Ergebnis | Kurve\n`; [...T.M, ...T.R].forEach(r => o += `${r.mess ? 'Messlatte: ' : ''}${r.nm} | ${f(r.ret)} % | ${r.dd == null ? '–' : '−' + f(r.dd) + ' %'} (${ddTxt(r)}) | ${f(r.py)} | ${r.mess ? '–' : r.ok ? 'bestanden' : 'durchgefallen'} | ${TRC(r.k) ? 'ja' : 'nein'}\n`); } catch (e) { o += `Trading: ${e}\n`; }
   try { const X = D.lstr; if (X && X.s) { o += `-- Langzeit-Check (vor Steuern, USA ab ${String(X.from).slice(0, 4)}, Nasdaq echt ab ${String(X.nq_from || '').slice(0, 4)}) --\nStrategie | Ø pro Jahr | größter Rückgang (Hoch → Tief) | 10-J.-Fenster vorn\n`;
       Object.keys(X.s).forEach(k => { const L = X.s[k], c = L.c.map(([y, m, v]) => [Math.round(Date.UTC(y, m - 1, 1) / 864e5), v]), mi = mddInfo(c); o += `${k === 'allw' ? 'S&P 500 halten' : k === 'holdnq' ? 'Nasdaq 100 halten' : PS[k] || k} | ${f(L.cagr)} % | ${f(mi.mdd)} % (${mY(mi.hi)} → ${mY(mi.lo)}) | ${L.w10 && L.w10[1] ? Math.round(L.w10[0] / L.w10[1] * 100) + ' %' : '–'}\n`; }); } } catch (e) { o += `Langzeit-Check: ${e}\n`; }
+  try { const X = D.lstr; if (X && X.s) { const KN = [...new Set(Object.values(X.s).flatMap(L => Object.keys(L.kr || {})))]; if (KN.length) { o += `-- v89: Krisen einzeln (Langzeit-Check, vor Steuern): Ergebnis vom Markthoch bis zum Markttief / tiefster Stand in der Zeit · S&P-Daten, Nasdaq echt ab 1985 --\nStrategie | ${KN.join(' | ')}\n`;
+      Object.keys(X.s).forEach(k => { const L = X.s[k]; o += `${k === 'allw' ? 'S&P 500 halten' : k === 'holdnq' ? 'Nasdaq 100 halten' : PS[k] || k} | ${KN.map(c => L.kr && L.kr[c] ? `${f(L.kr[c][0])} % / ${f(L.kr[c][1])} %` : '–').join(' | ')}\n`; }); } } } catch (e) { o += `Krisen: ${e}\n`; }
   return o; }
 async function report(n){ let o = repHead(n);
   if (n === 1 || n === 5) o += rep1(); if (n === 2 || n === 5) o += await rep2(); if (n === 3 || n === 5) { try { await strLoad(); o += tabText(); } catch (e) { o += `\n(Tabellenwerte: ${e})\n`; } o += rep3(); } if (n === 4 || n === 5) o += rep4(); if (n === 5) o += ltText(true);
@@ -7863,7 +8086,7 @@ function eckCard(ids){ const J = (D.eck && D.eck.jetzt) || []; if (!J.length) re
   return `<h2>Eckert-Alarm</h2><div class="card">${L.map(x => `<div class="mrow"><span>🔔 <b>${esc(by[x[0]].n)}</b><small class="mut"> seit ${dd(x[2])}${x[3] ? '' : ' · Markt war im Abschwung'}</small></span><b class="${cls(-1)}">${String(x[1]).replace('.', ',')} %</b></div>`).join('')}
     <p class="note">Liegt 25 % oder mehr unter dem 52-Wochen-Hoch. Fiel das bei normalem Markt, ist das ein Grund genauer hinzusehen: schlechte Nachrichten zur Firma? Dann halten, verkleinern oder verkaufen – deine Entscheidung. ${(() => { try { const x = D.eck.ev['25'].norm['252']; return `Im Test liefen ${x.schlechter} % solcher Aktien in den 12 Monaten danach schlechter als der Markt, einige erholten sich aber stark.`; } catch (e) { return ''; } })()}</p></div>`; }
 function depotHtml(){ const ids = Object.keys(POSA).filter(k => POSA[k] && POSA[k].length && D.rows.find(r => r.id === k)), {undated, oldImp} = depotEvents();
-  if (!ids.length) return avdCard() + soldHtml() + impCard() + `<h2>Depot</h2><div class="card"><p class="note" style="margin-top:0">Noch keine Positionen. Trag Käufe bei einem Wert unter „Meine Position“ ein oder lies unter „Mehr → Meine Daten“ deine Scalable-Datei ein.</p></div>`;
+  if (!ids.length) return `<h2>Depot</h2><div class="card"><p class="note" style="margin-top:0">Noch keine Positionen. Trag Käufe bei einem Wert unter „Meine Position“ ein oder lies unter „Mehr → Meine Daten“ deine Scalable-Datei ein.</p></div>` + soldHtml() + avdCard() + impCard();
   let C = 0, V = 0; const P = {}, RA = realAll();
   ids.forEach(id => { const r = D.rows.find(x => x.id === id), all = POSA[id], pvs = [...new Set(all.map(APV))];
     pvs.forEach(pv => { POSA[id] = all.filter(t => APV(t) === pv); let o; try { o = posCalc(r); } finally { POSA[id] = all; } const {S, T} = o, tx = S.t;
@@ -7871,17 +8094,17 @@ function depotHtml(){ const ids = Object.keys(POSA).filter(k => POSA[k] && POSA[
   DEPNOW = {V, C}; const RT = Object.values(RA).reduce((a, x) => a + x, 0), GT = V - C + RT, order = ['Scalable', 'Trade Republic'].filter(p => P[p]).concat(Object.keys(P).filter(p => !['Scalable', 'Trade Republic'].includes(p)));
   const multi = order.length > 1, VIS = advis();
   const TT = Object.values(P).reduce((a, g) => a + (g.t || 0), 0), head = (lbl, v, g, base, sz) => `<div class="dvl"><div><small class="mut">${lbl}</small><div class="${sz}">${eurP(v)}</div></div><div><small class="mut">${RT ? 'Gesamtgewinn inkl. Verkäufe' : 'Gewinn'}</small><div class="${sz} ${cls(g)}">${eurP(g)} · ${pc1(base ? g / base * 100 : null)}</div></div>${TT > 0.5 ? `<div><small class="mut">Steuer bei Verkauf ca.</small><div class="${sz}" style="font-size:18px">${eurP(TT)}</div></div>` : ''}</div>`;
-  return avdCard() + `<h2>Depot</h2><div class="card">${head('Gesamtdepotwert', V, GT, C, 'big')}
+  return `<h2>Depot</h2><div class="card">${head('Gesamtdepotwert', V, GT, C, 'big')}
       ${RT ? `<p class="note" style="margin:4px 0 0">Gewinn inkl. ${eurP(RT)} realisiert aus Verkäufen.</p>` : ''}
       ${multi ? `<div class="dleg" style="margin-top:8px">${order.map(p => `<span><button class="vdot${VIS['p:' + p] !== 0 ? ' on' : ''}" data-advis="p:${esc(p)}" style="--c:${apvCol(p)}"></button>${esc(p)}</span>`).join('')}</div>` : ''}
       ${cbarHtml(`<span class="seg" id="dpseg">${DPERS.map(([k, l]) => `<button data-dper="${k}" class="${DPER() === k ? 'on' : ''}">${l}</button>`).join('')}</span>`, `<span class="seg" id="dmseg"><button data-dm="eur" class="${DM() === 'eur' ? 'on' : ''}">€</button><button data-dm="pct" class="${DM() === 'pct' ? 'on' : ''}">%</button></span>`)}
       <div class="chart" id="dc" style="height:240px"></div><div class="tstrip" id="dcs">${HINT()}</div><div class="dleg" id="dleg"><span class="mut">Verlauf wird berechnet …</span></div><div id="dsum"></div>
       ${undated ? `<p class="note">${undated} Kauf/Käufe ohne Datum fehlen im Verlauf – Datum beim Wert nachtragen.</p>` : ''}
-      ${oldImp ? `<p class="note">Deine Scalable-Käufe sind noch ohne Verkäufe gespeichert. Für einen genauen Verlauf: unter „Mehr → Meine Daten“ auf „Einlesen zurücksetzen“ tippen und die Datei noch einmal einlesen.</p>` : ''}</div><div id="drisk"></div>
+      ${oldImp ? `<p class="note">Deine Scalable-Käufe sind noch ohne Verkäufe gespeichert. Für einen genauen Verlauf: unter „Mehr → Meine Daten“ auf „Einlesen zurücksetzen“ tippen und die Datei noch einmal einlesen.</p>` : ''}</div>
     <input class="search" id="dq" type="search" placeholder="In deinem Depot suchen: Name, ISIN oder Kürzel" autocomplete="off" style="margin:14px 0 0">
     ${order.map(p => { const g = P[p], rl = RA[p] || 0; return `<div class="card apv" style="padding:12px"><div class="aph"><b><span class="apl" style="background:${apvCol(p)}">${esc(p[0])}${pvIco(p)}</span>${esc(p)}</b><span class="dhv"><span><small class="mut">Depotwert</small><b>${eurP(g.v)}</b></span><span><small class="mut">Aktuell investiert</small><b>${eurP(g.c)}</b></span><span><small class="mut">Gewinn</small><b class="${cls(g.v - g.c + rl)}">${eurP(g.v - g.c + rl)} · ${pc1(g.c ? (g.v - g.c + rl) / g.c * 100 : null)}</b></span><span><small class="mut">Steuer ca.</small><b>${eurP(g.t || 0)}</b></span></span></div>
       ${depTab(g.L)}${closedHtml(p)}</div>`; }).join('')}
-    ${Object.keys(RA).filter(p => !P[p]).map(p => `<div class="card apv" style="padding:12px"><div class="aph"><b><span class="apl" style="background:${apvCol(p)}">${esc(p[0])}${pvIco(p)}</span>${esc(p)}</b><span class="dhv"><span><small class="mut">Gewinn aus Verkäufen</small><b class="${cls(RA[p])}">${eurP(RA[p])}</b></span></span></div>${closedHtml(p)}</div>`).join('')}<p class="note">Ein Tipp auf eine Zeile öffnet den Wert mit „Meine Transaktionen“. Gewinn oben inkl. Verkäufe; in der Tabelle der Gewinn der noch gehaltenen Stücke. Ohne Dividenden. Kurse in Euro, Stand ${new Date(D.updated).toLocaleString('de-DE', {dateStyle: 'short', timeStyle: 'short'})}.</p>${impCard()}`; }
+    ${Object.keys(RA).filter(p => !P[p]).map(p => `<div class="card apv" style="padding:12px"><div class="aph"><b><span class="apl" style="background:${apvCol(p)}">${esc(p[0])}${pvIco(p)}</span>${esc(p)}</b><span class="dhv"><span><small class="mut">Gewinn aus Verkäufen</small><b class="${cls(RA[p])}">${eurP(RA[p])}</b></span></span></div>${closedHtml(p)}</div>`).join('')}<p class="note">Ein Tipp auf eine Zeile öffnet den Wert mit „Meine Transaktionen“. Gewinn oben inkl. Verkäufe; in der Tabelle der Gewinn der noch gehaltenen Stücke. Ohne Dividenden. Kurse in Euro, Stand ${new Date(D.updated).toLocaleString('de-DE', {dateStyle: 'short', timeStyle: 'short'})}.</p>${avdCard()}<div id="drisk"></div>${impCard()}`; }
 // v27: „Datei einlesen“ – in allen drei Apps ganz unten (hier: Depot). Die App erkennt Scalable oder Trade Republic selbst.
 function impCard(){ return `<h2>Datei einlesen</h2><div class="card"><p class="note" style="margin-top:0">Export von <b>Scalable</b> (Transaktionen als CSV) oder <b>Trade Republic</b> (Profil → Kontoauszüge → Transaktionsexport). Die App erkennt den Anbieter selbst, schon übernommene Buchungen werden übersprungen. Die Datei bleibt auf deinem Gerät – danach aus Downloads und Mails löschen.</p>
     <div class="btnrow"><button class="chip on" data-bk="csv">Datei einlesen</button>${store('imp') && store('imp') !== '[]' ? '<button class="chip" data-imp="reset">Einlesen zurücksetzen</button>' : ''}</div><input type="file" id="fCsv" accept=".csv,text/csv,text/plain" hidden><div id="impBox"></div></div>`; }
