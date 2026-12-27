@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 91 – 27.12.2026 22:52
-APP_VERSION = "91 (27.12.2026 22:52)"
+# Aktien-Dashboard – Version 92 – 27.12.2026 23:51
+APP_VERSION = "92 (27.12.2026 23:51)"
 
 # ------------------------------------------------------------------ Kursarchiv (Minutenkurse) – eigener kleiner Lauf, nur Python-Bordmittel (v62/v130, v63/v131: Alpaca + schlanker Abruf)
 #   Aufruf: python3 update.py --archiv <ordner>   (Steuerdatei .github/workflows/kurse.yml, einmal täglich)
@@ -214,6 +214,9 @@ if len(_sys.argv) > 2 and _sys.argv[1] == "--itest":
             K = sorted(U); st = max(1, len(K) // 400); S = K[::st]
             if S[-1] != K[-1]: S.append(K[-1])
             return [[t, U[t]] for t in S]
+        def _cl(C, bis):   # v92: Tageswerte ab Mitte Dezember 2026 für die Live-Mitschrift (letzter Stand davor als Anker, bis zum letzten Handelstag fortgeschrieben)
+            U = dict(C); K = sorted(U); cut = (_dt.date(2026, 12, 15) - _dt.date(1970, 1, 1)).days; i = max(0, len([t for t in K if t < cut]) - 1)
+            return [[t, U[t]] for t in K[i:]] + ([[bis, U[K[-1]]]] if bis > K[-1] else [])
         def evaluate(L, cost, d0, d1, risk=0.005, lev=4.0, curve=False):
             L = [x for x in L if d0 <= x[0] <= d1]
             if not L: return None
@@ -226,7 +229,7 @@ if len(_sys.argv) > 2 and _sys.argv[1] == "--itest":
             yrs = max(0.25, (d1 - d0).days / 365.25); g = sum(x for x in Rn if x > 0); l_ = -sum(x for x in Rn if x < 0)
             return {"n": len(L), "py": round(len(L) / yrs, 1), "hit": round(100 * sum(1 for x in Rn if x > 0) / len(Rn)), "avgR": round(sum(Rn) / len(Rn), 3),
                     "pf": round(g / l_, 2) if l_ > 0 else None, "cagr": round((max(eq, 1e-9) ** (1 / yrs) - 1) * 100, 2), "dd": round(dd * 100, 1),
-                    **({"c": _cv(C)} if curve and C else {})}   # v87: Kurve für den Trading-Chart
+                    **({"c": _cv(C), "cl": _cl(C, (d1 - _dt.date(1970, 1, 1)).days)} if curve and C else {})}   # v87: Kurve für den Trading-Chart
 
         for sym in syms:
             try:
@@ -241,6 +244,7 @@ if len(_sys.argv) > 2 and _sys.argv[1] == "--itest":
                 o = {"von": str(d0), "bis": str(d1), "tage": len(days), "halten": {"all": hold(d0, d1), "h1": hold(d0, mid), "h2": hold(mid, d1)}, "s": {}}
                 try:   # v87: Halten-Kurve (Tagesschluss, jeder 5. Tag)
                     c0 = days[0][2][-1][5]; o["hc"] = [[(x[0] - _dt.date(1970, 1, 1)).days, round(x[2][-1][5] / c0 * 10000, 2)] for x in days[::5]]
+                    o["hcl"] = _cl([((x[0] - _dt.date(1970, 1, 1)).days, round(x[2][-1][5] / c0 * 10000, 2)) for x in days], (d1 - _dt.date(1970, 1, 1)).days)   # v92
                 except Exception:
                     pass
                 for k, L in T.items():
@@ -2956,8 +2960,11 @@ def kq_backtest(calD, mkt, syms):
 TURTLE = [("^GSPC", "S&P 500"), ("^NDX", "Nasdaq 100"), ("GC=F", "Gold"), ("SI=F", "Silber"), ("BTC-USD", "Bitcoin")]
 
 
+TT_LIVE = {}     # v92: volle Tageskurven für die Live-Mitschrift
+
+
 def turtle_test():
-    out = {}; D_ = {}
+    out = {}; D_ = {}; TT_LIVE.clear()
     for sym, nm in TURTLE:
         try:
             if sym not in YX: prices(sym)
@@ -3014,7 +3021,7 @@ def turtle_test():
         dd = float((1 - v / np.maximum.accumulate(v)).max()); T = [x for j, x in trades if a0 <= j <= a1]; t = np.array(T) if T else np.array([0.0])
         pf = float(t[t > 0].sum() / -t[t < 0].sum()) if (t < 0).any() else None
         return {"cagr": round(cagr * 100, 2), "dd": round(dd * 100, 1), "n": len(T), "win": round(float((t > 0).mean() * 100)) if T else None, "pf": round(pf, 2) if pf else None}
-    def hold(keys, a0, a1):
+    def hold(keys, a0, a1, nm=None):
         a0 = max(a0, 25); ks = [k for k in keys if k in A]
         # gleich gewichtet, monatlich neu aufgeteilt; ein Wert zählt erst ab seinem ersten Kurs
         v = np.full(n, np.nan); val = 1.0; w = {}
@@ -3023,6 +3030,7 @@ def turtle_test():
                 live = [k for k in ks if np.isfinite(A[k]["c"][j]) and A[k]["have"][:j + 1].any()]
                 w = {k: val / len(live) / A[k]["c"][j] for k in live} if live else {}
             val = sum(q * A[k]["c"][j] for k, q in w.items()) if w else val; v[j] = val
+        if nm: TT_LIVE[nm] = (days, v)
         x = v[a0:a1 + 1]; x = x[np.isfinite(x)]; yrs = (days[a1] - days[a0]) / 365.25
         return {"cagr": round(((x[-1] / x[0]) ** (1 / yrs) - 1) * 100, 2), "dd": round(float((1 - x / np.maximum.accumulate(x)).max()) * 100, 1),
                 "c": [[int(days[j]), round(float(v[j] / x[0] * 10000), 2)] for j in range(a0, a1 + 1, 5) if np.isfinite(v[j])] if a0 <= 25 and a1 == n - 1 else None}   # v84: Kurve für den Trading-Chart
@@ -3030,9 +3038,9 @@ def turtle_test():
     all5 = [k for k, _ in TURTLE if k in A]; no_btc = [k for k in all5 if k != "BTC-USD"]
     out = {"from": int(days[25]), "mid": int(days[mid]), "to": int(days[-1]), "assets": [nm for k, nm in TURTLE if k in A]}
     for key, ks, lev in (("L", all5, True), ("N", all5, False), ("Nx", no_btc, False)):
-        cv, trs, tx = sim(ks, lev); out[key] = {k: stats(cv, trs, *v) for k, v in per.items()}; out[key]["tax"] = round(tx)
+        cv, trs, tx = sim(ks, lev); TT_LIVE["tt:" + key] = (days, cv); out[key] = {k: stats(cv, trs, *v) for k, v in per.items()}; out[key]["tax"] = round(tx)
         out[key]["c"] = [[int(days[j]), round(float(cv[j]), 2)] for j in range(25, n, 5) if np.isfinite(cv[j])]   # v84: Kurve für den Trading-Chart
-    out["H"] = {k: hold(all5, *v) for k, v in per.items()}; out["Hx"] = {k: hold(no_btc, *v) for k, v in per.items()}
+    out["H"] = {k: hold(all5, *v, "tt:H" if k == "all" else None) for k, v in per.items()}; out["Hx"] = {k: hold(no_btc, *v, "tt:Hx" if k == "all" else None) for k, v in per.items()}
     return out
 
 
@@ -4951,15 +4959,15 @@ PAP_STR = {"gap10": "Kurssprung über 10 % – mitgehen (long und short)", "gap1
 PAP_MIN, PAP_DAYS, PAP_COST, PAP_STAKE, PAP_BUDGET = 0.10, 5, 0.0015, 1000.0, 10000.0
 
 
-def paper_load():
-    """Papierdepot-Stand aus dem letzten veröffentlichten Lauf. (Stand, neu): „neu“ nur, wenn die Datei sicher noch nicht existiert (404).
+def state_load(name, what):
+    """Gespeicherter Stand (Papierdepot, Live-Mitschrift) aus dem letzten veröffentlichten Lauf. (Stand, neu): „neu“ nur, wenn die Datei sicher noch nicht existiert (404).
     Ist die Seite nur gestört, wird abgebrochen statt still bei null anzufangen – der alte Stand bleibt dann veröffentlicht."""
     repo = os.environ.get("GITHUB_REPOSITORY", "")
     if OFFLINE or "/" not in repo: return {}, True
     own, rp = repo.split("/", 1); err = ""
     for i in range(6):
         try:
-            r = requests.get(f"https://{own.lower()}.github.io/{rp}/data/paper.json", params={"t": int(time.time())}, timeout=20, headers=UA)
+            r = requests.get(f"https://{own.lower()}.github.io/{rp}/data/{name}", params={"t": int(time.time())}, timeout=20, headers=UA)
             if r.status_code == 404: return {}, True
             if r.status_code == 200:
                 j = r.json()
@@ -4968,7 +4976,7 @@ def paper_load():
         except Exception as e:
             err = str(e)[:80]
         time.sleep(5 * (i + 1))
-    raise SystemExit(f"Papierdepot: gespeicherter Stand nicht lesbar ({err}) – Lauf abgebrochen, damit er nicht verloren geht. Bitte später neu starten.")
+    raise SystemExit(f"{what}: gespeicherter Stand nicht lesbar ({err}) – Lauf abgebrochen, damit er nicht verloren geht. Bitte später neu starten.")
 
 
 def paper_bars(k, ny):
@@ -5046,7 +5054,7 @@ def paper_run(cases, start, calD, rfd, allw):
 
 def paper_main(calD, P, rfd, syms):
     from zoneinfo import ZoneInfo
-    st, neu = paper_load(); alt = json.dumps(st)
+    st, neu = state_load("paper.json", "Papierdepot"); alt = json.dumps(st)
     try:
         ny = dt.datetime.now(ZoneInfo("America/New_York")); st = paper_update(st, EARN_ED, syms, ny); st["run"] = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
         C = st["cases"]; allw = np.asarray(P["ALLW"], float)
@@ -5057,6 +5065,83 @@ def paper_main(calD, P, rfd, syms):
         st = json.loads(alt); PAPER.clear(); PAPER["err"] = str(e)[:120]; log(f"Papierdepot: {e}")
     if st.get("start"):
         with open("site/data/paper.json", "w") as f: json.dump(st, f, separators=(",", ":"), default=jdef)
+
+
+# ------------------------------------------------------------------ v92: Live-Mitschrift – wie sich jede Strategie ab dem Stichtag wirklich schlägt
+#   Jede Strategie startet am Stichtag neu mit 10.000 € nach ihren unveränderten Regeln (Kosten und Steuern wie in der Rangliste). Gespeichert wird der Stand je Tag.
+#   Abgeschlossene Tage werden nie mehr geändert: neue Tage werden nur mit ihrer Tagesveränderung an den letzten festen Stand angehängt – ändern sich später
+#   Kurse oder Kennzahlen im Rückblick, bleibt die Mitschrift davon unberührt. Verlauf: data/live.json. Trading-Tests laufen als bestehendes Depot weiter.
+LIVE = {}
+LIVE0 = "2026-12-28"
+LIVE_ST = {}
+
+
+def live_reg(st, key, today):
+    """Start je Strategie: beim ersten Anlegen der Stichtag, bei später dazugekommenen Strategien ihr erster Tag."""
+    if key not in st["keys"]: st["keys"][key] = LIVE0 if st.get("neu") else max(LIVE0, str(DAY0 + dt.timedelta(days=today)))
+    return dnum(st["keys"][key])
+
+
+def live_add(st, key, days, vals, today, i0=None):
+    """Tage anhängen. i0 = Startindex eines frisch gestarteten Depots; None = laufende Kurve, die am Start auf 10.000 gesetzt wird."""
+    s0 = dnum(st["keys"][key]); old = st["v"].get(key) or {}; L = [x for x in old.get("v", []) if x[0] < old.get("r", 0)]     # Stand vom Tag des letzten Laufs war noch vorläufig
+    days = np.asarray(days); ok = lambda i: 0 <= i < len(vals) and vals[i] == vals[i] and vals[i] > 0
+    if L:
+        i = int(np.searchsorted(days, L[-1][0], side="right")) - 1
+        if not ok(i): return
+        f = L[-1][1] / vals[i]
+    elif i0 is not None: i, f = i0 - 1, 1.0
+    else:
+        i = int(np.searchsorted(days, s0, side="right")) - 1
+        if not ok(i) or days[-1] < s0: return
+        L = [[s0, 10000.0]]; f = 10000.0 / vals[i]
+    a = L[-1][0] if L else -1
+    L = L + [[int(days[j]), round(float(vals[j] * f), 2)] for j in range(i + 1, len(vals)) if ok(j) and days[j] > a]
+    if L: st["v"][key] = {"v": L, "r": today}
+
+
+def live_ports(st, grp, keys, P, cal, calD, meta, rfd, today):
+    for k in keys:
+        try:
+            key = f"{grp}:{k}"; i0 = int(np.searchsorted(calD, live_reg(st, key, today)))
+            if i0 >= len(cal): continue
+            r = portfolio(P, cal, meta, rfd, i0, k)
+            if r is not None: live_add(st, key, calD, r["eq"], today, i0)
+        except Exception as e:
+            log(f"Live-Mitschrift {k}: {str(e)[:100]}")
+
+
+def live_curves(st, C, today):
+    for k, (d, v) in C.items():
+        try:
+            live_reg(st, "tr:" + k, today); live_add(st, "tr:" + k, d, v, today)
+        except Exception as e:
+            log(f"Live-Mitschrift {k}: {str(e)[:100]}")
+
+
+def live_sum(st):
+    """Kurzfassung für Rangliste und Bericht: Ergebnis seit Start und die Messlatten im selben Zeitraum."""
+    V = st["v"]; g = {}
+    def at(key, d):
+        r = [v for t, v in (V.get(key) or {}).get("v", []) if t <= d]; return r[-1] if r else None
+    for key, x in V.items():
+        grp, k = key.split(":", 1); d0, d1 = x["v"][0][0], x["v"][-1][0]; h = {}
+        for m in (["allw", "holdsp", "holdnq"] if grp != "tr" else [k.rsplit(":", 1)[0] + ":H"] if k.startswith("it:") else ["tt:Hx" if k == "tt:Nx" else "tt:H"]):
+            a = 10000.0 if (V.get(f"{grp}:{m}") or {"v": [[None]]})["v"][0][0] == d0 else at(f"{grp}:{m}", d0); b = at(f"{grp}:{m}", d1)
+            if m != k and a and b: h[m] = round((b / a - 1) * 100, 2)
+        g.setdefault(grp, {})[k] = {"s": d0, "d": d1, "r": round((x["v"][-1][1] / 10000 - 1) * 100, 2), "h": h}
+    return {"s0": dnum(LIVE0), "g": g}
+
+
+def live_begin():
+    st, neu = state_load("live.json", "Live-Mitschrift"); st.setdefault("start", LIVE0); st.setdefault("keys", {}); st.setdefault("v", {}); st["neu"] = neu
+    LIVE_ST.clear(); LIVE_ST.update(st)
+
+
+def live_end():
+    st = LIVE_ST; st.pop("neu", None); st["run"] = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+    with open("site/data/live.json", "w") as f: json.dump(st, f, separators=(",", ":"), default=jdef)
+    LIVE.clear(); LIVE.update(live_sum(st)); log(f"Live-Mitschrift: {len(st['v'])} von {len(st['keys'])} Strategien mit Verlauf seit {LIVE0}")
 
 
 def itest_load(base):
@@ -6114,11 +6199,28 @@ def main():
         t0_ = time.time(); MOMT.clear(); MOMT.update(mom_test()); log(f"Momentum-Test: {round(time.time() - t0_)} s")
     except Exception as e:
         log(f"Momentum-Test: {e}")
+    ITEST = itest_load("m1")
+    live_begin(); t0_ = time.time(); today_ = (dt.datetime.now(dt.timezone.utc).date() - DAY0).days          # v92: Live-Mitschrift aller Strategien
+    try:
+        live_ports(LIVE_ST, "lt", list(PSTRATS), P, cal, calD, meta, rfd, today_)
+        try:
+            NOTAX[0] = True; live_ports(LIVE_ST, "av", AVDK, P, cal, calD, meta, rfd, today_)
+        finally:
+            NOTAX[0] = False
+        C_ = dict(TT_LIVE)
+        for sy_, q_ in ((ITEST or {}).get("syms") or {}).items():
+            for k_, x_ in [("H", {"cl": q_.get("hcl")})] + [(a_, (b_ or {}).get("all") or {}) for a_, b_ in (q_.get("s") or {}).items()]:
+                live_reg(LIVE_ST, f"tr:it:{sy_}:{k_}", today_)          # auch ohne Kurve schon anmelden (kommt mit dem wöchentlichen Kursarchiv-Lauf)
+                if x_.get("cl"): C_[f"it:{sy_}:{k_}"] = tuple(np.array(z_) for z_ in zip(*x_["cl"]))
+        live_curves(LIVE_ST, C_, today_)
+    except Exception as e:
+        log(f"Live-Mitschrift: {e}")
+    live_end(); log(f"Live-Mitschrift: {round(time.time() - t0_)} s")
     now = dt.datetime.now(dt.timezone.utc)
     names = {k: meta[k]["n"] for k in meta}
     payload = {"v": APP_VERSION, "updated": now.isoformat(timespec="seconds"), "rows": rows, "strats": STRATS, "pstrats": PSTRATS, "prules": PRULES, "names": names,
                "rf": rf, "rfsrc": rf_src, "infl": infl, "inflsrc": infl_src, "bmsrc": " → ".join(src), "repo": os.environ.get("GITHUB_REPOSITORY", ""),
-               "kq": KQ, "tt5": TT5, "pa": PA, "mom": MOMT, "bot": BOT, "stg": STG, "sav": SAV, "rob": ROB, "lev": LEV, "early": EARLY, "x88": X88, "paper": PAPER, "bnf": BNF, "eck": ECK, "itest": itest_load("m1"), "avd": AVD, "avg": AVG, "lstr": LONGS, "tv": tv_out(), "zts": zt_surv(), "zt": {k: {"syms": v["syms"], "n1": len(v["x1"]), "n3": len(v["x3"]), "r1": round(float(np.mean(v["r1"])), 1) if v["r1"] else None, "r3": round(float(np.mean(v["r3"])), 1) if v["r3"] else None,
+               "kq": KQ, "tt5": TT5, "pa": PA, "mom": MOMT, "bot": BOT, "stg": STG, "sav": SAV, "rob": ROB, "lev": LEV, "early": EARLY, "x88": X88, "paper": PAPER, "bnf": BNF, "eck": ECK, "itest": ITEST, "live": LIVE, "avd": AVD, "avg": AVG, "lstr": LONGS, "tv": tv_out(), "zts": zt_surv(), "zt": {k: {"syms": v["syms"], "n1": len(v["x1"]), "n3": len(v["x3"]), "r1": round(float(np.mean(v["r1"])), 1) if v["r1"] else None, "r3": round(float(np.mean(v["r3"])), 1) if v["r3"] else None,
                           "x1": round(float(np.mean(v["x1"])), 1) if v["x1"] else None, "x3": round(float(np.mean(v["x3"])), 1) if v["x3"] else None,
                           "m1": round(float(np.median(v["x1"])), 1) if v["x1"] else None, "m3": round(float(np.median(v["x3"])), 1) if v["x3"] else None,
                           "w1": round(sum(1 for x in v["x1"] if (x > 0) == (k[1] == "b")) / len(v["x1"]) * 100) if v["x1"] else None,
@@ -6616,7 +6718,7 @@ button:active, .obtn:active, .chip:active, [role="button"]:active { filter: brig
   const JK = 'ops_jobs';
   const jobs = () => { try { return JSON.parse(LG(JK) || '[]').filter(j => !(['up', 'pushed', 'run', 'wait'].includes(j.st) && Date.now() - (j.t || 0) > 60 * 60e3)); } catch (e) { return []; } };   // v55: über 1 Stunde „läuft“ = nicht mehr verfolgt → weg
   const saveJobs = J => { LP(JK, JSON.stringify(J.slice(-12))); paint(); };
-  const ST = {wait: ['erkannt', ''], up: ['wird hochgeladen …', 'run'], pushed: ['hochgeladen · Lauf startet …', 'run'], run: ['GitHub-Lauf läuft …', 'run'], ok: ['fertig ✓', 'ok'], bad: ['Fehler ✗', 'bad'], skip: ['schon drauf', ''], old: ['älter – nicht hochgeladen', 'bad']};
+  const ST = {wait: ['erkannt', ''], up: ['wird hochgeladen …', 'run'], pushed: ['hochgeladen · Lauf startet …', 'run'], run: ['läuft …', 'run'], ok: ['fertig ✓', 'ok'], bad: ['Fehler ✗', 'bad'], rwait: ['Lauf wartet …', 'run'], skip: ['schon drauf', ''], old: ['älter – nicht hochgeladen', 'bad']};
   let pick = [];   // ausgewählte Dateien, noch nicht hochgeladen
 
   async function onFiles(list){ pick = []; paint();
@@ -6657,6 +6759,38 @@ button:active, .obtn:active, .chip:active, [role="button"]:active { filter: brig
     poll(); }
   function setJob(id, o){ const J = jobs(), j = J.find(x => x.id === id); if (j) Object.assign(j, o); saveJobs(J); }
 
+  // übliche Dauer in Sekunden: Median der letzten 10 erfolgreichen Läufe derselben Art (6 Stunden gemerkt)
+  async function durOf(repo, wid){ try { const k = repo + '|' + wid, C = JSON.parse(LG('ops_dur') || '{}'); let d = C[k];
+      if (!d || d.n !== 10 || Date.now() - d.at > 6 * 3600e3) { const q = await gh(`/repos/${OW}/${repo}/actions/workflows/${wid}/runs?status=success&per_page=10`);
+        const L = (q.workflow_runs || []).map(x => (Date.parse(x.updated_at) - Date.parse(x.run_started_at || x.created_at)) / 1000).filter(x => x > 5 && x < 6 * 3600).sort((a, b) => a - b), m = L.length >> 1;
+        d = {s: L.length ? (L.length % 2 ? L[m] : (L[m - 1] + L[m]) / 2) : null, at: Date.now(), n: 10}; C[k] = d; localStorage.setItem('ops_dur', JSON.stringify(C)); }
+      return d.s; } catch (e) { return null; } }
+
+  // ---------- Läufe, die durch Zusammenführen/Hochladen oder per Hand gestartet wurden (v92/Aktien) – direkt von GitHub, regelmäßige Läufe zählen nicht
+  let GR = [], grT = null, grBusy = false, grSig = '';
+  async function verAt(repo, app, sha){ const k = repo + '|' + sha; let C = {}; try { C = JSON.parse(LG('ops_ver') || '{}'); } catch (e) {} if (C[k]) return C[k];
+    try { const c = ident(await gh(`/repos/${OW}/${repo}/contents/${app === 'Finanzen' ? 'index.html' : 'update.py'}?ref=${sha}`, {raw: true})); if (!c || !c.v) return null;
+      C[k] = c.v; const K = Object.keys(C); K.slice(0, Math.max(0, K.length - 30)).forEach(x => { delete C[x]; }); LP('ops_ver', JSON.stringify(C)); return c.v; } catch (e) { return null; } }
+  async function runsLoad(){ clearTimeout(grT); if (grBusy) return; if (!tok()) { GR = []; return; } grBusy = true; const out = [];
+    for (const [app, repo] of Object.entries(REPOS)) { const fin = app === 'Finanzen';
+      try { let L = []; for (const ev of fin ? [''] : ['event=push&', 'event=workflow_dispatch&']) L = L.concat((await gh(`/repos/${OW}/${repo}/actions/runs?${ev}per_page=10`)).workflow_runs || []);
+        const seen = {};
+        L = L.filter(x => (fin ? /pages/i.test((x.name || '') + (x.path || '')) && x.event !== 'schedule' : true) && /^(main|master)$/.test(x.head_branch || '') && (x.triggering_actor || x.actor || {}).login !== 'github-actions[bot]' || (fin && x.event === 'dynamic' && /pages/i.test(x.name || '')))
+          .filter(x => { const old = seen[x.workflow_id]; seen[x.workflow_id] = 1; return !(old && x.conclusion === 'cancelled'); })          // von einem neueren Lauf abgelöst
+          .filter(x => x.status !== 'completed' ? Date.now() - Date.parse(x.created_at) < 6 * 3600e3 : Date.now() - Date.parse(x.updated_at) < 60 * 60e3);
+        for (const x of L) { const v = await verAt(repo, app, x.head_sha), done = x.status === 'completed', ok = x.conclusion === 'success';
+          const o = {id: 'r' + x.id, gh: 1, app, repo, sha: x.head_sha, t: Date.parse(x.created_at), url: x.html_url, rs: Date.parse(x.run_started_at || x.created_at),
+            what: (v ? 'Version ' + v : 'Version ?') + (/kurse\.ya?ml$/.test(x.path || '') ? ' · Kursarchiv' : ''),
+            st: done ? (ok ? 'ok' : 'bad') : x.status === 'in_progress' ? 'run' : 'rwait',
+            msg: done ? (ok ? '' : x.conclusion === 'cancelled' ? 'von GitHub abgebrochen' : 'Lauf: ' + (x.conclusion || '?')) : fin ? 'neue Version im Repo, Seite wird veröffentlicht' : x.event === 'workflow_dispatch' ? 'per Hand gestartet' : ''};
+          if (!done) o.dur = await durOf(repo, x.workflow_id);
+          out.push(o); } }
+      catch (e) { GR.filter(x => x.app === app).forEach(x => out.push(x)); } }          // GitHub gerade nicht erreichbar: letzten Stand behalten
+    GR = out; grBusy = false; const act = GR.some(x => x.st === 'run' || x.st === 'rwait'), sig = JSON.stringify(GR.map(x => [x.id, x.st, x.what, etaTxt(x)]));
+    if (sig !== grSig) { grSig = sig; paint(); }
+    if (document.getElementById('opsbox')) grT = setTimeout(runsLoad, act ? 20000 : 60000); }
+  const runRows = J => { const cl = +(LG('ops_rclr') || 0), sh = new Set(J.filter(j => j.sha).map(j => j.repo + j.sha)); return GR.filter(x => x.t > cl && !sh.has(x.repo + x.sha)); };          // eigene Uploads stehen schon in der Liste
+
   let pt = null;
   async function poll(){ clearTimeout(pt); const J = jobs(), act = J.filter(j => j.sha && (j.st === 'pushed' || j.st === 'run'));
     if (!act.length || !tok()) return;
@@ -6668,11 +6802,7 @@ button:active, .obtn:active, .chip:active, [role="button"]:active { filter: brig
         if (!run) { if (Date.now() - (j.tp || j.t) > 6 * 60e3) setJob(j.id, {st: 'ok', msg: 'kein Lauf nötig'}); continue; }
         if (run.status !== 'completed') { const o = {st: 'run', url: run.html_url, rs: Date.parse(run.run_started_at || run.created_at) || null};
           // v47/120/38: geschätzte Restzeit aus der Dauer der letzten erfolgreichen Läufe desselben Ablaufs (Median)
-          try { const k = j.repo + '|' + run.workflow_id, C = JSON.parse(LG('ops_dur') || '{}'); let d = C[k];
-            if (!d || Date.now() - d.at > 6 * 3600e3) { const q = await gh(`/repos/${OW}/${j.repo}/actions/workflows/${run.workflow_id}/runs?status=success&per_page=8`);
-              const L = (q.workflow_runs || []).map(x => (Date.parse(x.updated_at) - Date.parse(x.run_started_at || x.created_at)) / 1000).filter(x => x > 20 && x < 4 * 3600).sort((a, b) => a - b);
-              d = {s: L.length ? L[Math.floor(L.length / 2)] : null, at: Date.now()}; C[k] = d; localStorage.setItem('ops_dur', JSON.stringify(C)); }
-            if (d && d.s) o.dur = d.s; } catch (e) {}
+          const d_ = await durOf(j.repo, run.workflow_id); if (d_) o.dur = d_;
           setJob(j.id, o); }
         else setJob(j.id, {st: run.conclusion === 'success' ? 'ok' : 'bad', url: run.html_url, msg: run.conclusion === 'success' ? '' : 'Lauf: ' + run.conclusion, te: Date.now()});
       } catch (e) {} }
@@ -6761,8 +6891,8 @@ button:active, .obtn:active, .chip:active, [role="button"]:active { filter: brig
 
   // ---------- Darstellung
   let showKey = false, tokMsg = '';
-  const etaTxt = j => { if (j.st !== 'run' || !j.dur || !j.rs) return ''; const left = (j.rs + j.dur * 1000 - Date.now()) / 60000;
-    return left > 1.5 ? `noch ca. ${Math.round(left)} Min.` : left > -Math.max(3, j.dur / 60 * 0.25) ? 'gleich fertig' : 'dauert länger als üblich'; };
+  const etaTxt = j => { if (!['run', 'rwait'].includes(j.st) || !j.dur || !j.rs) return ''; const left = (j.dur * 1000 - (j.st === 'run' ? Date.now() - j.rs : 0)) / 60000;
+    return left > 0 ? `noch ca. ${Math.max(1, Math.round(left))} Min.` : 'dauert länger als sonst'; };
   // v62/130/45: Kursarchiv – eigene Steuerdatei kurse.yml in beiden Repos, sammelt täglich Minutenkurse in den Zweig „kurse“
   const KURSE_YML = "# Kursarchiv – Minutenkurse sammeln (eigener kleiner Lauf, getrennt vom großen) – Stand v63/v131 · Finanzen 46: macht von selbst weiter, bis die Historie komplett ist · Finanzen 55: 240 Min statt 300, damit GitHub den Lauf nicht abbricht\nname: Kursarchiv\n\non:\n  schedule:\n    - cron: \"41 6 * * *\"   # täglich früh (UTC), nach US-Börsenschluss\n  workflow_dispatch:\n\npermissions:\n  contents: write\n  actions: write      # nur um sich selbst noch einmal zu starten, solange Historie fehlt\n\nconcurrency:\n  group: kurse\n  cancel-in-progress: false\n\njobs:\n  archiv:\n    runs-on: ubuntu-latest\n    timeout-minutes: 340\n    steps:\n      - name: Code holen\n        uses: actions/checkout@v4\n        with:\n          path: code\n      - name: Archiv-Zweig vorbereiten (nur die Liste, ohne die Dateien herunterzuladen)\n        env:\n          TOKEN: ${{ github.token }}\n        run: |\n          URL=\"https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}\"\n          if git ls-remote --exit-code --heads \"$URL\" kurse >/dev/null 2>&1; then\n            git clone -q --depth 1 --filter=blob:none --no-checkout --branch kurse \"$URL\" data\n            cd data && git reset -q\n            git ls-tree -r -l HEAD > ../vorhanden.txt\n            git checkout HEAD -- m1/status.json 2>/dev/null || true\n            git checkout HEAD -- k1m/status.json 2>/dev/null || true\n          else\n            mkdir data && cd data && git init -q -b kurse && git remote add origin \"$URL\" && : > ../vorhanden.txt\n          fi\n          git config user.name \"Kursarchiv\"\n          git config user.email \"kursarchiv@users.noreply.github.com\"\n      - name: Minutenkurse holen und speichern\n        env:\n          ALPACA_KEY: ${{ secrets.ALPACA_KEY }}\n          ALPACA_SECRET: ${{ secrets.ALPACA_SECRET }}\n          ARCHIV_MIN: \"240\"\n        run: python3 code/update.py --archiv data\n      - name: Weitermachen, falls noch Historie fehlt\n        env:\n          GH_TOKEN: ${{ github.token }}\n        run: |\n          python3 -c \"import json,os,sys;L=[json.load(open(p)) for p in ('data/m1/status.json','data/k1m/status.json') if os.path.exists(p)];s=L[0] if L else {};m=s.get('more') or (s.get('alpaca') or {}).get('more');sys.exit(0 if m and s.get('new',0)>0 else 1)\" && gh workflow run kurse.yml --ref main -R \"$GITHUB_REPOSITORY\" && echo \"nächster Lauf gestartet\" || echo \"fertig – kein weiterer Lauf nötig\"\n";
   let arcMsg = '', arcSt = {};
@@ -6786,8 +6916,8 @@ button:active, .obtn:active, .chip:active, [role="button"]:active { filter: brig
     const ageD = s.run ? (Date.now() - Date.parse(String(s.run).replace(' UTC', 'Z').replace(' ', 'T'))) / 864e5 : 0, stale = ageD > 2 ? `⚠ seit ${Math.floor(ageD)} Tagen kein Lauf mehr fertig geworden – bei GitHub unter Actions → Kursarchiv nachsehen (grau = abgebrochen) · ` : '';
     return `${stale}zuletzt ${s.run} · ${s.files} Dateien, ${String(s.mb).replace('.', ',')} MB${s.more ? ' · holt noch Historie nach' : ''}${al}${s.err && s.err.length ? ' · ' + s.err.length + ' Hinweis(e): ' + s.err.slice(0, 2).join(' / ') : ''}`; };
   window.OPS_ETA = etaTxt;
-  function jobRow(j){ const s0 = ST[j.st] || ['', ''], et = etaTxt(j), s = et ? [s0[0] + ' · ' + et, s0[1]] : s0; const age = Math.round((Date.now() - (j.te || j.t)) / 60000);
-    return `<div class="orow"><div class="grow"><b>${E(j.app)}</b> · ${E(j.what)}<small>${new Date(j.t).toLocaleString('de-DE', {day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'})}${j.msg ? ' · ' + E(j.msg) : ''}${j.url ? ` · <a href="${E(j.url)}" target="_blank" rel="noopener">Lauf ansehen</a>` : ''}</small></div><span class="ost ${s[1]}">${s[0]}</span></div>`; }
+  function jobRow(j){ const s0 = ST[j.st] || ['', ''], et = etaTxt(j), s = s0; const age = Math.round((Date.now() - (j.te || j.t)) / 60000);
+    return `<div class="orow"><div class="grow"><b>${E(j.app)}</b> · ${E(j.what)}<small>${new Date(j.t).toLocaleString('de-DE', {day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'})}${et ? ` · <b>${et}</b>` : ''}${j.msg ? ' · ' + E(j.msg) : ''}${j.url ? ` · <a href="${E(j.url)}" target="_blank" rel="noopener">Lauf ansehen</a>` : ''}</small></div><span class="ost ${s[1]}">${s[0]}</span></div>`; }
   // v87 (Hub 53): Stand im Repo – Version und letzter Lauf je App direkt von GitHub (auch auf Geräten ohne eigene Upload-Liste)
   let RS = null, RSt = 0, RSbusy = false;
   async function repoStat(){ if (RSbusy || !tok() || (RS && Date.now() - RSt < 5 * 60e3)) return; RSbusy = true; const o = {};
@@ -6798,14 +6928,14 @@ button:active, .obtn:active, .chip:active, [role="button"]:active { filter: brig
     RS = o; RSt = Date.now(); RSbusy = false; paint(); }
   const rsRow = a => { const x = (RS || {})[a]; if (!x) return `<div class="orow"><div class="grow"><b>${a}</b><small>lädt …</small></div></div>`; const R = x.run, when = R && R.t ? new Date(R.t).toLocaleString('de-DE', {day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'}) : '';
     return `<div class="orow"><div class="grow"><b>${a}</b> · ${x.v ? 'Version ' + x.v : E(x.err || '–')}<small>${R ? (R.st !== 'completed' ? 'Lauf läuft gerade' : R.c === 'success' ? 'letzter Lauf erfolgreich' : 'letzter Lauf: ' + E(R.c || '?')) + ' · ' + when + ' · ' + E(R.nm || '') : a === 'Finanzen' ? 'Seite ohne eigenen Lauf · online' : ''}</small></div>${R ? `<span class="ost ${R.st === 'completed' && R.c !== 'success' ? 'bad' : 'ok'}">${R.st === 'completed' && R.c === 'success' ? '✓' : R.st !== 'completed' ? '…' : '✗'}</span>` : x.v ? '<span class="ost ok">✓</span>' : ''}</div>`; };
-  function html(){ const has = !!tok(), J = jobs().slice().reverse(), K = JSON.parse(LG('ops_vapid') || 'null'); if (has) setTimeout(repoStat, 0);
+  function html(){ const has = !!tok(), J0 = jobs(), J = J0.concat(has ? runRows(J0) : []).sort((a, b) => b.t - a.t), K = JSON.parse(LG('ops_vapid') || 'null'); if (has) setTimeout(repoStat, 0);
     const up = `<h2>Update einspielen</h2><div class="card ops">
       ${has ? `<p class="note" style="margin-top:0">Neue Dateien von Claude hier auswählen – auch mehrere auf einmal. Die App erkennt an der ersten Zeile, wohin jede Datei gehört, und lädt nur neuere Versionen hoch.</p>
         <div class="obar"><button class="obtn pri" data-opspick>Dateien auswählen</button></div>
         ${pick.length ? pick.map(p => `<div class="orow"><div class="grow"><b>${E(p.app || p.name)}</b>${p.what ? ' · ' + E(p.what) : ''}<small>${E(p.name)}</small></div><span class="ost ${p.bad || p.err || (p.cur && p.v <= p.cur) ? 'bad' : p.go ? 'ok' : ''}">${E(p.bad || p.chk || '')}</span></div>`).join('')
           + `<div class="obar"><button class="obtn pri" data-opsgo ${pick.some(p => p.go) ? '' : 'disabled'}>Hochladen (${pick.filter(p => p.go).length})</button><button class="obtn" data-opsclr>Abbrechen</button></div>` : ''}
         <div class="ohd">Stand im Repo</div>${['Finanzen', 'Aktien', 'Krypto'].map(rsRow).join('')}
-        ${J.length ? `<div class="ohd">Uploads von diesem Gerät</div>${J.slice(0, 6).map(jobRow).join('')}<div class="obar"><button class="obtn" data-opsjc>Liste leeren</button></div>` : ''}`
+        ${J.length ? `<div class="ohd">Uploads und Läufe</div>${J.slice(0, 8).map(jobRow).join('')}<div class="obar"><button class="obtn" data-opsjc>Liste leeren</button></div>` : ''}`
       : `<p class="note" style="margin-top:0">Dafür braucht die App einmal einen eigenen GitHub-Schlüssel („Fine-grained token“). Er bleibt nur in diesem Browser.</p>`}
       <div class="ohd">GitHub-Schlüssel</div>
       ${has ? `<div class="orow"><div class="grow">Schlüssel gespeichert<small>gilt in allen drei Apps · ${E(tokMsg)}</small></div><button class="obtn" data-opschk>Prüfen</button><button class="obtn" data-opsdel>Löschen</button></div>`
@@ -6842,7 +6972,7 @@ button:active, .obtn:active, .chip:active, [role="button"]:active { filter: brig
     else if (rec.length) { p.textContent = rec.map(j => `${j.st === 'ok' ? '✅' : '❌'} ${j.app} ${j.st === 'ok' ? 'fertig' : 'Fehler'}`).join(' · '); p.className = 'on'; }
     else p.className = ''; }
   window.OPS_AVDSYNC = async () => { if (!tok()) return false; if (!NC.Aktien) await nLoad('Aktien'); if (!NC.Aktien) return false; await nSave('Aktien'); return /gespeichert/.test(NS.Aktien || ''); };
-  window.OPS_HTML = () => { setTimeout(() => { if (tok()) { ['Aktien', 'Krypto'].forEach(a => { if (!NC[a] && !NS[a]) nLoad(a); }); poll(); } }, 0); return html(); };
+  window.OPS_HTML = () => { setTimeout(() => { if (tok()) { ['Aktien', 'Krypto'].forEach(a => { if (!NC[a] && !NS[a]) nLoad(a); }); poll(); runsLoad(); } }, 0); return html(); };
 
   // v46/119/37: das Auswahlfeld liegt fest außerhalb des Bereichs, der alle 10 s neu gezeichnet wird – sonst geht die Auswahl verloren, während ein Upload läuft
   const fin = () => { let i = document.getElementById('opsFileG'); if (!i) { i = document.createElement('input'); i.type = 'file'; i.multiple = true; i.id = 'opsFileG'; i.setAttribute('data-opsfile', '');
@@ -6854,7 +6984,7 @@ button:active, .obtn:active, .chip:active, [role="button"]:active { filter: brig
     const d = t.dataset;
     if (d.opsgo != null) upload();
     else if (d.opsclr != null) { pick = []; paint(); }
-    else if (d.opsjc != null) { saveJobs(jobs().filter(j => j.st === 'up' && Date.now() - j.t < 5 * 60e3)); }   // v55: alles weg außer einem Upload, der gerade wirklich läuft   // v62/130/45: hängengebliebene Uploads mit wegräumen
+    else if (d.opsjc != null) { LP('ops_rclr', String(Date.now())); saveJobs(jobs().filter(j => j.st === 'up' && Date.now() - j.t < 5 * 60e3)); }   // v55: alles weg außer einem Upload, der gerade wirklich läuft   // v62/130/45: hängengebliebene Uploads mit wegräumen
     else if (d.opssave != null) { const v = (document.querySelector('[data-opstok]') || {}).value || ''; if (!/^(github_pat_|ghp_)/.test(v.trim())) { tokMsg = 'Das sieht nicht wie ein GitHub-Schlüssel aus (beginnt mit „github_pat_“).'; paint(); return; }
       LP('gh_tok', v.trim()); tokMsg = 'gespeichert – prüfe …'; paint(); check(); }
     else if (d.opsdel != null) { if (sure('GitHub-Schlüssel aus diesem Browser löschen? Danach musst du ihn neu eingeben.')) { LP('gh_tok', null); tokMsg = 'gelöscht'; paint(); } }
@@ -7263,15 +7393,25 @@ function paOf(d){ if (!d || d.length < 2) return null; const C = CAP(), S = SPR(
   if (!S) return (Math.pow(end / C, 1 / yrs) - 1) * 100;
   const F = C > 0 ? [[t0, C]] : []; let lastM = new Date(t0 * 864e5).getUTCMonth(); for (const [t] of d) { const m = new Date(t * 864e5).getUTCMonth(); if (m !== lastM) { F.push([t, S]); lastM = m; } }
   const fv = r => F.reduce((a, [t, x]) => a + x * Math.pow(1 + r, (T - t) / 365.25), 0) - end; let lo = -0.99, hi = 3; for (let i = 0; i < 80; i++) { const mid = (lo + hi) / 2; if (fv(mid) > 0) hi = mid; else lo = mid; } return (lo + hi) / 2 * 100; }
+// v92: Live-Mitschrift – Ergebnis seit dem Stichtag, getrennt vom Rückblick
+const LVM = {allw: 'Welt', holdsp: 'S&P', holdnq: 'Nasdaq', 'tt:H': 'Halten', 'tt:Hx': 'Halten'};
+const dkurz = d => new Date(d * 864e5).toLocaleDateString('de-DE', {day: '2-digit', month: '2-digit'});
+const lvOf = (g, k) => (((D.live || {}).g || {})[g] || {})[k] || null, LV0 = () => (D.live || {}).s0 || 20815;
+const lvDiff = x => Object.keys(x.h || {}).map(m => `${LVM[m] || 'Halten'} <span class="${cls(x.r - x.h[m])}">${ppk(x.r - x.h[m]).replace(' %-Pkt.', '')}</span>`).join(' · ');
+const lvSince = x => x.s !== LV0() ? `seit ${dkurz(x.s)} · ` : '';
+const lvCell = (r, g) => { const x = lvOf(g, r.k); return x ? `<span title="Stand ${dstr(x.d)}">${pp(x.r)}</span>${r.mess ? '' : `<br><small class="mut" title="Unterschied zu Halten im selben Zeitraum, in Prozentpunkten">${lvSince(x)}${lvDiff(x)}</small>`}` : '–'; };
+const lvCol = g => ({k: 'live', l: `<span title="Ab diesem Tag ohne Rückblick mitgeschrieben. Darunter der Unterschied zu Halten im selben Zeitraum (Prozentpunkte).">live seit ${dkurz(LV0())}</span>`, v: 1, f: r => lvCell(r, g), c: r => r.live == null ? '' : cls(r.live)});
+const lvLine = (g, k, mess) => { const x = lvOf(g, k); return `<span class="mut" style="display:block;grid-column:1/-1;font-size:12px;line-height:1.4">live seit ${dkurz(x ? x.s : LV0())}: ${x ? `<b class="${cls(x.r)}" style="display:inline;font-size:inherit">${pp(x.r)}</b>${mess ? '' : ` · gegen ${lvDiff(x)} %-Pkt.`}` : 'noch kein Stand'}</span>`; };
+const lvG = id => id === 'tr' ? 'tr' : id === 'av' ? 'av' : 'lt', lvNote = ' „Live“ = ab dem Stichtag jeden Tag mitgeschrieben, ohne Rückblick, vor Inflation. In den ersten Monaten sagt das noch wenig aus.';
 function rowsX(src){ const cv = k => src === 'av' ? curveAV(k) : curveA(k), B = scaleC(cv('allw')); if (!B.d.length) return {M: [], R: []}; const bret = (B.end / B.paid - 1) * 100;
   const mk = (k, i, mess) => { const c = cv(k); if (c.length < 2) return null; const X = scaleC(c), o = src === 'av' ? ((STR._avd || {})[k] || {}) : (sumOf(k, 'max') || {}), r5 = o.roll5 || [0, 0, null, null], ret = (X.end / X.paid - 1) * 100;
-    return {k, i, mess, nm: (PS[k] || k).replace(' (Messlatte)', ''), ret, end: X.end, paid: X.paid, bret, diff: ret - bret, mdd: mddOf(X.d.map(([t, v], j) => [t, c[j][1]])), ro5: r5, ...(i0 => ({mhi: i0.hi, mlo: i0.lo}))(mddInfo(c)), pa: paOf(X.d), p5: mess ? null : r5[1] ? r5[0] / r5[1] * 100 : null, a5: mess ? null : r5[2], tpy: src === 'av' ? (o.trades && c.length ? o.trades / ((c[c.length - 1][0] - c[0][0]) / 365.25 || 1) : null) : tpy(k), s: c[0][0],
+    return {k, i, mess, live: (lvOf(src === 'av' ? 'av' : 'lt', k) || {}).r, nm: (PS[k] || k).replace(' (Messlatte)', ''), ret, end: X.end, paid: X.paid, bret, diff: ret - bret, mdd: mddOf(X.d.map(([t, v], j) => [t, c[j][1]])), ro5: r5, ...(i0 => ({mhi: i0.hi, mlo: i0.lo}))(mddInfo(c)), pa: paOf(X.d), p5: mess ? null : r5[1] ? r5[0] / r5[1] * 100 : null, a5: mess ? null : r5[2], tpy: src === 'av' ? (o.trades && c.length ? o.trades / ((c[c.length - 1][0] - c[0][0]) / 365.25 || 1) : null) : tpy(k), s: c[0][0],
       note: mess ? null : Math.round(((src === 'av' ? D.avdscore : D.ltscore) || {})[k] ?? 50)}; };
   const M = MESS.map(k => mk(k, null, true)).filter(Boolean), ord = src === 'av' ? (D.avdrank || []) : (D.ltrank || PORDER).filter(k => !new Set(D.arch || []).has(k) && !MESS.includes(k));
   return {M, R: ord.map((k, i) => mk(k, i, false)).filter(Boolean)}; }
 const eur0 = v => v == null || !isFinite(v) ? '–' : Math.round(v).toLocaleString('de-DE') + ' €';
 function colsX(id){ return [{k: 'sw', l: '', s: false, f: r => swBtn(id, r.k)}, {k: 'i', l: 'Platz', v: 1, f: r => r.mess ? '<span class="tag l">Messlatte</span>' : r.i + 1}, {k: 'nm', l: 'Strategie', f: r => `<b>${esc(r.nm)}</b>${r.tag || ''}`},
-  {k: 'end', l: 'Endwert', v: 1, f: r => eur0(r.end)}, {k: 'ret', l: 'Rendite', v: 1, f: r => pp(r.ret), c: r => cls(r.ret)}, {k: 'pa', l: '<span title="Durchschnitt pro Jahr mit Zinseszins (mit Sparplan: geldgewichtet)">Ø pro Jahr</span>', v: 1, f: r => pp(r.pa), c: r => cls(r.pa)}, {k: 'diff', l: 'Vorsprung', v: 1, f: r => r.k === 'allw' ? '–' : ppk(r.diff), c: r => r.k === 'allw' ? '' : cls(r.diff)},
+  {k: 'end', l: 'Endwert', v: 1, f: r => eur0(r.end)}, {k: 'ret', l: 'Rendite', v: 1, f: r => pp(r.ret), c: r => cls(r.ret)}, {k: 'pa', l: '<span title="Durchschnitt pro Jahr mit Zinseszins (mit Sparplan: geldgewichtet)">Ø pro Jahr</span>', v: 1, f: r => pp(r.pa), c: r => cls(r.pa)}, {k: 'diff', l: 'Vorsprung', v: 1, f: r => r.k === 'allw' ? '–' : ppk(r.diff), c: r => r.k === 'allw' ? '' : cls(r.diff)}, lvCol(lvG(id)),
   {k: 'mdd', l: '<span title="tiefster Fall vom vorherigen Hoch (Datum: Hoch → Tief)">größter Rückgang</span>', v: 1, f: r => `${pp(r.mdd)}${r.mhi ? `<br><small class="mut">${ddTxt(r)}</small>` : ''}`, c: () => 'dn'}, {k: 'p5', l: '5-J. vorn', v: 1, f: r => r.p5 == null ? '–' : Math.round(r.p5) + ' %'}, {k: 'a5', l: 'Ø Vorsprung/J.', v: 1, f: r => r.a5 == null ? '–' : ppk(r.a5)},
   {k: 'tpy', l: 'Trades/J.', v: 1, f: r => f1n(r.tpy)}, {k: 'note', l: 'Note', v: 1, f: r => r.note == null ? '–' : r.note}]; }
 // Tabelle: Messlatten immer oben (nicht mitsortiert), dicke Linie darunter
@@ -7282,7 +7422,7 @@ function sTab2(id, cols, M, R, extra){ const S = SORT[id] || {}, k = S.k, d = S.
     <tbody>${M.map((r, i) => tr(r, i === M.length - 1)).join('')}${RR.map(r => tr(r, false)).join('')}</tbody></table></div>${extra || ''}`; }
 // Handy: Zeilen statt Tabelle
 function mRow(id, r){ const r5 = r.ro5 || [];
-  return `<div class="sr${r.mlast ? ' mlast' : ''}"${r.k && !r.k.includes(':') ? ` data-st="${r.k}"` : ''}>${swBtn(id, r.k)}<span class="pos" style="color:${KCOL(r.k)}">${r.mess ? '◆' : r.i + 1}</span><span class="nm"><b>${esc(r.nm)}</b>${r.tag || ''}<small>${r.mess ? 'Messlatte · ' : ''}${r.end != null ? eur0(r.end) + ' · ' : ''}${r.pa != null ? 'Ø ' + pp(r.pa) + '/J. · ' : ''}größter Rückgang ${pp(r.mdd)}${r.mhi ? ' (' + ddTxt(r) + ')' : ''}${r.k !== 'allw' && r.diff != null ? ` · <span class="${cls(r.diff)}">Vorsprung ${ppk(r.diff)}</span>` : ''}${r5[1] && !r.mess ? ` · 5-J. vorn ${Math.round(r5[0] / r5[1] * 100)} %` : ''}${r.txt ? ' · ' + esc(r.txt) : ''}</small></span><span class="rt"><b class="${cls(r.ret)}">${pp(r.ret)}</b>${r.note != null ? `<small class="mut">Note ${r.note}</small>` : ''}</span></div>`; }
+  return `<div class="sr${r.mlast ? ' mlast' : ''}"${r.k && !r.k.includes(':') ? ` data-st="${r.k}"` : ''}>${swBtn(id, r.k)}<span class="pos" style="color:${KCOL(r.k)}">${r.mess ? '◆' : r.i + 1}</span><span class="nm"><b>${esc(r.nm)}</b>${r.tag || ''}<small>${r.mess ? 'Messlatte · ' : ''}${r.end != null ? eur0(r.end) + ' · ' : ''}${r.pa != null ? 'Ø ' + pp(r.pa) + '/J. · ' : ''}größter Rückgang ${pp(r.mdd)}${r.mhi ? ' (' + ddTxt(r) + ')' : ''}${r.k !== 'allw' && r.diff != null ? ` · <span class="${cls(r.diff)}">Vorsprung ${ppk(r.diff)}</span>` : ''}${r5[1] && !r.mess ? ` · 5-J. vorn ${Math.round(r5[0] / r5[1] * 100)} %` : ''}${r.txt ? ' · ' + esc(r.txt) : ''}</small></span><span class="rt"><b class="${cls(r.ret)}">${pp(r.ret)}</b>${r.note != null ? `<small class="mut">Note ${r.note}</small>` : ''}</span>${id !== 'tr' || lvOf('tr', r.k) ? lvLine(lvG(id), r.k, r.mess) : ''}</div>`; }
 function tblX(id, M, R, open, more, extra){ const rest = R.slice(5), vis = open ? R : R.slice(0, 5), btn = rest.length ? `<button class="more" data-more="${more}">${open ? '▴ nur Top 5' : `▾ weitere Strategien (${rest.length})`}</button>` : '';
   if (M.length) M[M.length - 1].mlast = 1;
   return isPC() ? sTab2(id, colsX(id), M, vis, btn) : M.map(r => mRow(id, r)).join('') + vis.map(r => mRow(id, r)).join('') + btn + (extra || ''); }
@@ -7292,7 +7432,7 @@ function tradeX(){ const T = D.tt5 || {}, R0 = tradeRows(), M = [], R = []; cons
   if (T.Hx && T.Hx.all) M.push({k: 'tt:Hx', mess: true, nm: 'Halten ohne Bitcoin', ret: T.Hx.all.cagr, dd: T.Hx.all.dd, mdd: -T.Hx.all.dd, src: 'ohne Bitcoin', py: 0, ok: null, txt: 'Halten derselben Werte'});
   const IT = D.itest; if (IT && IT.syms) Object.keys(IT.syms).forEach(sy => { const q = IT.syms[sy]; if (q && q.hc && q.halten) M.push({k: `it:${sy}:H`, mess: true, nm: `Halten ${sy}`, ret: q.halten.all, dd: null, mdd: null, src: sy + ', Tagesschluss', py: 0, ok: null, txt: 'Messlatte für die Intraday-Regeln'}); });
   R0.forEach((r, i) => R.push({...r, i, k: r.k || ck[r.nm] || 'x:' + i, mdd: r.dd == null ? null : -r.dd}));
-  [...M, ...R].forEach(r => { const c = TRC(r.k); if (c) { const m = mddInfo(c); r.mhi = m.hi; r.mlo = m.lo; if (r.dd == null) { r.dd = -m.mdd; r.mdd = m.mdd; } } }); return {M, R}; }
+  [...M, ...R].forEach(r => { r.live = (lvOf('tr', r.k) || {}).r; const c = TRC(r.k); if (c) { const m = mddInfo(c); r.mhi = m.hi; r.mlo = m.lo; if (r.dd == null) { r.dd = -m.mdd; r.mdd = m.mdd; } } }); return {M, R}; }
 const TRC = k => { if (k && k.startsWith('it:')) { const [, sy, r] = k.split(':'), q = ((D.itest || {}).syms || {})[sy]; if (!q) return null; if (r === 'H') return q.hc || null; const x = q.s && q.s[r] && q.s[r].all; return x && x.c ? x.c : null; }
   const T = D.tt5 || {}, m = {'tt:L': T.L, 'tt:N': T.N, 'tt:Nx': T.Nx, 'tt:H': T.H && T.H.all, 'tt:Hx': T.Hx && T.Hx.all}[k]; return m && m.c ? m.c : null; };
 function stratListHtml(){ if (!STR) { strLoad().then(() => { if (tab === 'strat') render(); }); return '<div class="card note">lädt …</div>'; }
@@ -7302,7 +7442,7 @@ function stratListHtml(){ if (!STR) { strLoad().then(() => { if (tab === 'strat'
   const chartCard = id => `<div class="card"><div class="chart" id="ch_${id}" style="height:300px;position:relative"></div><div class="tstrip" id="cs_${id}">${HINT()}</div><div class="legend" id="lg_${id}"></div>
     <details class="vsd" data-vsd="${id}"${store('vs_' + id) === '1' ? ' open' : ''}><summary>Vorsprung gegenüber der Messlatte</summary><div class="chart" id="vs_${id}" style="height:160px;position:relative"></div><div class="legend" id="vl_${id}"></div></details></div>`;
   const trCols = [{k: 'sw', l: '', s: false, f: r => TRC(r.k) ? swBtn('tr', r.k) : ''}, {k: 'i', l: 'Platz', v: 1, f: r => r.mess ? '<span class="tag l">Messlatte</span>' : r.i + 1}, {k: 'nm', l: 'Regel', f: r => `<b>${esc(r.nm)}</b>`}, {k: 'src', l: 'Werte / Daten', f: r => `<small style="white-space:normal;display:block;max-width:300px">${esc(r.src || '')}${r.txt ? ' · ' + esc(r.txt) : ''}</small>`},
-    {k: 'ret', l: '<span title="Durchschnitt pro Jahr mit Zinseszins">Ø pro Jahr</span>', v: 1, f: r => r.ret == null ? '–' : pp(r.ret), c: r => cls(r.ret)}, {k: 'dd', l: '<span title="tiefster Fall vom vorherigen Hoch">größter Rückgang</span>', v: 1, f: r => (r.dd == null ? '–' : '−' + f1n(r.dd) + ' %') + (r.mhi ? `<br><small class="mut">${ddTxt(r)}</small>` : ''), c: () => 'dn'}, {k: 'py', l: 'Trades/J.', v: 1, f: r => f1n(r.py)}, {k: 'ok', l: 'Ergebnis', f: r => r.mess ? '' : `<span class="tag${r.ok ? '' : ' l'}">${r.ok ? 'bestanden' : 'durchgefallen'}</span>`}];
+    {k: 'ret', l: '<span title="Durchschnitt pro Jahr mit Zinseszins">Ø pro Jahr</span>', v: 1, f: r => r.ret == null ? '–' : pp(r.ret), c: r => cls(r.ret)}, lvCol('tr'), {k: 'dd', l: '<span title="tiefster Fall vom vorherigen Hoch">größter Rückgang</span>', v: 1, f: r => (r.dd == null ? '–' : '−' + f1n(r.dd) + ' %') + (r.mhi ? `<br><small class="mut">${ddTxt(r)}</small>` : ''), c: () => 'dn'}, {k: 'py', l: 'Trades/J.', v: 1, f: r => f1n(r.py)}, {k: 'ok', l: 'Ergebnis', f: r => r.mess ? '' : `<span class="tag${r.ok ? '' : ' l'}">${r.ok ? 'bestanden' : 'durchgefallen'}</span>`}];
   if (TRX.M.length) TRX.M[TRX.M.length - 1].mlast = 1;
   return `<div class="ctl dctl" style="flex-wrap:wrap;gap:10px">${dateCtl().replace(/^<div class="ctl dctl">|<\/div>$/g, '')}<label class="dfl">Startkapital <input type="number" min="0" step="1000" id="scap" value="${CAP()}" style="${inp}"> €</label><label class="dfl">Sparplan je Monat <input type="number" min="0" step="25" id="sspar" value="${SPR()}" style="${inp}"> €</label></div>
     <div class="card"><div class="ctl"><small class="mut">Beste Strategie · nach Steuern</small>${realSeg()}</div>
@@ -7311,7 +7451,7 @@ function stratListHtml(){ if (!STR) { strLoad().then(() => { if (tab === 'strat'
       <div class="sub">eingezahlt ${eur0(best.paid)} · All-World im selben Zeitraum ${pp(best.bret)} · <b class="${cls(best.diff)}">Vorsprung ${ppk(best.diff)}</b></div></div>
     <h2>Langfristig investieren · Top 5</h2>${chartCard('lt')}
     <div class="card" style="padding:6px 14px">${tblX('lt', LT.M, LT.R, moreOpen, 1)}
-      <p class="note">Reihenfolge fest nach Langfrist-Wertung (5-Jahres-Abschnitte vor dem All-World, Vorsprung pro Jahr, 10 Jahre, Rückgang). Oben die Messlatten. Alles nach Steuern. Schalter vorn = Linie im Chart (mehrere möglich), Antippen der Zeile = Regeln, Trades und Bilanz. Rechts der heutigen Linie: Ausblick 30 Jahre aus der langen Geschichte seit 1929 (keine Vorhersage).${SPR() ? ' Mit Sparplan: Rendite = Endwert ÷ eingezahlt; Steuer beim Sparplan nur näherungsweise.' : ''}</p></div>
+      <p class="note">Reihenfolge fest nach Langfrist-Wertung (5-Jahres-Abschnitte vor dem All-World, Vorsprung pro Jahr, 10 Jahre, Rückgang). Oben die Messlatten. Alles nach Steuern. Schalter vorn = Linie im Chart (mehrere möglich), Antippen der Zeile = Regeln, Trades und Bilanz. Rechts der heutigen Linie: Ausblick 30 Jahre aus der langen Geschichte seit 1929 (keine Vorhersage).${SPR() ? ' Mit Sparplan: Rendite = Endwert ÷ eingezahlt; Steuer beim Sparplan nur näherungsweise.' : ''}${lvNote}</p></div>
     ${AVX.R.length ? `<h2>Altersvorsorgedepot · Top 5</h2>${chartCard('av')}<div class="card" style="padding:6px 14px">${tblX('av', AVX.M, AVX.R.map(r => ({...r, tag: (localStorage.getItem('ak_avd_strat') || '') === r.k ? ' <span class="tag">gewählt</span>' : ''})), moreAV, 2)}
       <p class="note">So gerechnet, wie es im Altersvorsorgedepot läuft: <b>ohne Abgeltungsteuer</b> und nur ETF-Strategien <b>ohne Hebel</b>. Zulage nicht eingerechnet (bei jeder Strategie gleich). Welche Regel dein Altersvorsorgedepot fährt, stellst du im Depot unter „Altersvorsorge“ ein.</p></div>` : ''}
     ${TRX.R.length ? `<h2>Trading · kurzfristig</h2>${chartCard('tr')}<div class="card" style="padding:6px 14px">${isPC() ? sTab2('tr', trCols, TRX.M, moreTR ? TRX.R : TRX.R.slice(0, 5), TRX.R.length > 5 ? `<button class="more" data-more="3">${moreTR ? '▴ nur Top 5' : `▾ weitere Tests (${TRX.R.length - 5})`}</button>` : '')
@@ -7319,7 +7459,7 @@ function stratListHtml(){ if (!STR) { strLoad().then(() => { if (tab === 'strat'
       <p class="note">Kurzfristige Regeln aus Trading-Videos und Büchern, gegen Halten derselben Werte (Rendite pro Jahr). „Bestanden“ nur, wenn die Regel in beiden Hälften vorn lag. Ohne Steuern (Turtle mit Hebel zudem ohne Finanzierungskosten). Kurven gibt es für die Turtle-Tests; die Intraday-Tests liefern nur Endwerte.</p></div>` : ''}
     ${ltHtml()}
     <details class="card"><summary>Rangliste: alle Strategien im Detail (${LT.R.length})</summary>${LT.R.map((r, i) => `<div class="card" data-st="${r.k}" style="cursor:pointer"><div class="ctl"><b><span class="mut">${i + 1}.</span> ${esc(PS[r.k])}</b>${i === 0 ? '<span class="tag">Langfristig vorn</span>' : ''}</div><div class="ctl" style="margin-top:8px;align-items:baseline"><span class="big ${cls(r.ret)}" style="font-size:26px">${pp(r.ret)}</span><span style="text-align:right;font-size:13px">All-World ${pp(r.bret)}<br><b class="${cls(r.diff)}">Vorsprung ${ppk(r.diff)}</b></span></div><p class="note" style="margin:6px 0 0">${esc(D.prules[r.k][0])}</p></div>`).join('')}</details>
-    ${(() => { const A = rowsA(true); return A.length ? `<details class="card"><summary>Archiv: Einzelaktien-Strategien (geschönt, ${A.length})</summary><p class="note">Diese Strategien wählen aus den heute größten Firmen. Firmen, die früher groß waren und abgestürzt sind, fehlen – dadurch sehen sie besser aus, als sie damals gewesen wären.</p>${A.map(r => `<div class="card" data-st="${r.k}" style="cursor:pointer"><div class="ctl"><b>${esc(PS[r.k])}</b><span class="tag l">geschönt</span></div><div class="ctl" style="margin-top:8px;align-items:baseline"><span class="big ${cls(r.ret)}" style="font-size:26px">${pp(r.ret)}</span><span style="text-align:right;font-size:13px">All-World ${pp(r.bret)}<br><b class="${cls(r.diff)}">Vorsprung ${ppk(r.diff)}</b></span></div><p class="note" style="margin:6px 0 0">${esc(D.prules[r.k][0])}</p></div>`).join('')}</details>` : ''; })()}`; }
+    ${(() => { const A = rowsA(true); return A.length ? `<details class="card"><summary>Archiv: Einzelaktien-Strategien (geschönt, ${A.length})</summary><p class="note">Diese Strategien wählen aus den heute größten Firmen. Firmen, die früher groß waren und abgestürzt sind, fehlen – dadurch sehen sie besser aus, als sie damals gewesen wären.</p>${A.map(r => `<div class="card" data-st="${r.k}" style="cursor:pointer"><div class="ctl"><b>${esc(PS[r.k])}</b><span class="tag l">geschönt</span></div><div class="ctl" style="margin-top:8px;align-items:baseline"><span class="big ${cls(r.ret)}" style="font-size:26px">${pp(r.ret)}</span><span style="text-align:right;font-size:13px">All-World ${pp(r.bret)}<br><b class="${cls(r.diff)}">Vorsprung ${ppk(r.diff)}</b></span></div><p class="note" style="margin:6px 0 0">${lvLine('lt', r.k)}</p><p class="note" style="margin:6px 0 0">${esc(D.prules[r.k][0])}</p></div>`).join('')}</details>` : ''; })()}`; }
 document.addEventListener('change', e => { const t = e.target; if (!t || (t.id !== 'scap' && t.id !== 'sspar')) return; store(t.id === 'scap' ? 'cap' : 'spar', String(Math.max(0, +t.value || 0))); render(); });
 // Ausblick: 30 Jahre aus allen historischen 30-Jahres-Zeiträumen (Monatswerte ab 1929), mit Startkapital + Sparplan; Steuer grob (Abgeltung auf den Gewinn, 30 % Teilfreistellung) außer im Altersvorsorgedepot
 const LMAP = {allw: 'allw', holdsp: 'allw', holdnq: 'holdnq', zwei: 'zwei', zweik: 'zweik', spk: 'spk', zweiu: 'zweiu', spu: 'spu', nq2u: 'nq2u', sp2u: 'sp2u', nqeigu: 'nqeigu', nqbeideu: 'nqbeideu', crashspu: 'crashspu', dreiu: 'dreiu', sp23: 'sp23', nq23: 'nq23', drei: 'drei', crashsp: 'crashsp', nq2: 'nq2', mixk: 'mixk'};
@@ -7712,6 +7852,13 @@ function rep3(){ const A = D.rows.filter(r => r.art === 'A'), W = A.filter(r => 
       const M = Ea.muster; if (M) o += `Je Aktie: ${M.aktien} Aktien mit genug Meldungen. In der 1. Hälfte auffällig (5-Tage-Bewegung klar in eine Richtung): ${M.auffaellig_h1}, davon in der 2. Hälfte gleiche Richtung: ${M.gleich_h2} (reiner Zufall wäre etwa die Hälfte)\n`;
       (Ea.je_aktie || []).forEach(r => { o += `${r.k} (${r.n} Meldungen): Reaktionstag Ø ${sg(r.c0)} %, ${r.hoch} % im Plus, Ø Ausschlag ${f1(r.abs)} % (normal ${f1(r.norm)} %) · 5 Tage: 1. Hälfte ${sg(r.h1)} % | 2. Hälfte ${sg(r.h2)} % (Stärke ${f1(r.t1)})\n`; }); }
     else if (Ea && Ea.err) o += `Quartalszahlen kurzfristig: ${Ea.err}\n`; }
+  { const G = (D.live || {}).g || {}, z = v => (v > 0 ? '+' : '') + (Math.round(v * 100) / 100).toLocaleString('de-DE'), NM = {allw: 'All-World', holdsp: 'S&P 500', holdnq: 'Nasdaq 100'};   // v92
+    o += `\n== LIVE-MITSCHRIFT ALLER STRATEGIEN (v92, ab ${dstr(LV0())}, ohne Rückblick, ohne Handeln) ==\nJede Strategie startet am Stichtag neu mit 10.000 € nach unveränderten Regeln; abgeschlossene Tage werden nie mehr geändert. Ergebnis seit Start · Unterschied zu Halten im selben Zeitraum (Prozentpunkte)\n`;
+    const line = (nm, x) => `${nm}: ` + (x ? `${z(x.r)} % (${dstr(x.s)}–${dstr(x.d)})` + (Object.keys(x.h).length ? ' · ' + Object.keys(x.h).map(m => `gegen ${NM[m] || 'Halten'} ${z(x.r - x.h[m])}`).join(' · ') : '') : 'noch kein Stand') + '\n';
+    const sec = (t, g, ord) => { o += `-- ${t} --\n`; ord.forEach(k => { o += line(PS[k] || k, (G[g] || {})[k]); }); };
+    const AR = D.arch || [], LTK = (D.ltrank || PORDER).filter(k => !MESS.includes(k));
+    sec('Langfristig, nach Steuern (oben die Messlatten)', 'lt', [...MESS, 'cash', ...LTK.filter(k => !AR.includes(k))]); sec('Archiv: Einzelaktien-Strategien', 'lt', LTK.filter(k => AR.includes(k))); sec('Altersvorsorgedepot, ohne Steuer', 'av', [...MESS, ...(D.avdrank || [])]);
+    o += '-- Trading-Tests, ohne Steuer --\n'; const TX = tradeX(); [...TX.M, ...TX.R].forEach(r => { o += r.k.startsWith('x:') ? `${r.nm}: gestrichen, keine Mitschrift\n` : line(r.nm, lvOf('tr', r.k)); }); }
   { const X = D.paper || {}, sg = v => v == null ? '–' : (v > 0 ? '+' : '') + (Math.round(v * 100) / 100).toLocaleString('de-DE') + ' %';   // v90
     o += '\n== PAPIERDEPOT: KURSSPRUNG NACH QUARTALSZAHLEN (v90, live ohne Rückblick) ==\n';
     if (X.s) { o += `Start ${X.start} · ${X.akt} US-Aktien, davon ${X.melde} mit Meldetagen · Kurslücke zur Eröffnung über 10 % (ab 60 % gilt wie im Rückblick als Datenfehler), Einstieg zum Eröffnungskurs, raus zum Schluss des 5. Handelstags · 10.000 € Start, 1.000 € je Fall, 0,15 % je Seite, Rest Tagesgeld · Stand nach Steuer, ohne Wechselkurs und Leihgebühr\n`;
