@@ -1,14 +1,19 @@
 # Notizen – offene Punkte (Aktien-Dashboard)
 
-Stand: 28.12.2026, Version 94
+Stand: 28.12.2026, Version 95
 
 ## Beim nächsten Update in Krypto und Finanzen
 - Meldungs-Schalter `cot` in die gemeinsame Schalterliste (`NT`, Gruppe Aktien) genauso eintragen, Standard aus.
 - Korrigierte Steuerdatei `kurse.yml` und die gleiche Konstante `KURSE_YML` übernehmen (Liste ohne Dateigrößen). Bis dahin dort nicht „Kursarchiv → Einrichten“ drücken, sonst kommt die alte, hängende Fassung zurück.
 
+- Neue Kursarchiv-Anzeige (`arcHtml`, `arcLoad`) aus Version 95 übernehmen. Der Stand in `status.json` sollte auch dort `laeuft` = Startzeit und `fertig` = letztes Ende enthalten.
+- Krypto holt die Dateiliste des Daten-Repos in `hyperliquid.yml` noch mit `ls-tree -r -l`. Auch dort das `-l` weglassen und die Größen mitzählen, sonst hängt der Lauf, sobald viele Dateien da sind.
+
 ## Speicherplatz
-- Zweig `kurse`: rund 940 MB, Richtwert 1.000 MB. Die 5-Minuten-Fassung (`a5m`) wächst noch um etwa 230 MB, die Minutenkurse um etwa 290 MB im Jahr.
-- Vorbereitet: eigenes öffentliches Repo `aktien-daten-JJJJ` je Jahr, Vorlage `vorlagen/daten-repo-kurse.yml`. Tom legt nur das leere Repo an, kein Schlüssel nötig. Läuft es, sammelt der Zweig `kurse` hier die Minutenkurse dieses Jahres nicht mehr doppelt.
+- Ab Version 95: US-Minutenkurse (`a1m`) und Minutenkurse aller Werte (`m1`) ziehen ins öffentliche Repo `Aktien-Kurse` (Secret `DATEN_KEY`). Im Zweig `kurse` bleiben die 5-Minuten-Fassung für den Chart, Tageskurse, Vorgeschichte und Sammlung.
+- Nach dem Umzug: `Aktien-Kurse` etwa 765 MB, dazu rund 365 MB im Jahr. Darum bald auch `Aktien-Kurse-2027` anlegen: Die Minutenkurse 2027 gehen dann von selbst dorthin.
+- `aktien-daten-JJJJ` aus Version 94 entfällt.
+- GitHub gibt den alten Platz erst frei, wenn es selbst aufräumt. Die App zählt nur, was im aktuellen Stand liegt.
 
 ## Auswertung
-- Paket 3 nach dem ersten Lauf von Version 94 ansehen (Ehrlichkeits-Check, COT, Gegenprobe „datasets“).
+- Paket 3 nach dem ersten Lauf von Version 94 oder 95 ansehen (Ehrlichkeits-Check, COT, Gegenprobe „datasets“).
