@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 98 – 28.12.2026 21:33
-APP_VERSION = "98 (28.12.2026 21:33)"
+# Aktien-Dashboard – Version 99 – 28.12.2026 22:43
+APP_VERSION = "99 (28.12.2026 22:43)"
 
 # ------------------------------------------------------------------ Kursarchiv (Minutenkurse) – eigener kleiner Lauf, nur Python-Bordmittel (v62/v130, v63/v131: Alpaca + schlanker Abruf)
 #   Aufruf: python3 update.py --archiv <ordner>   (Steuerdatei .github/workflows/kurse.yml, einmal täglich)
@@ -7624,6 +7624,7 @@ html.shotwide *{overflow-x:visible!important}html.shotwide .wrap{max-width:none!
 .ops .orow b{font-weight:700}.ops .orow small{display:block;color:var(--mut,#8b919c);font-size:11.5px;margin-top:1px}.ops .orow .grow{flex:1;min-width:0}
 .ops .ost{font-size:12px;font-weight:700;white-space:nowrap;padding:3px 8px;border-radius:999px;background:rgba(255,255,255,.08)}.ops .ost.ok{background:rgba(34,197,94,.18);color:#86efac}.ops .ost.bad{background:rgba(239,68,68,.18);color:#fca5a5}.ops .ost.run{background:rgba(96,165,250,.16);color:#93c5fd}
 .ops .obtn{display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.06);color:var(--txt,#e6e9ef);border-radius:12px;padding:10px 14px;font:inherit;font-weight:700;font-size:14px;cursor:pointer}
+#opsAl{display:none;position:fixed;inset:0;z-index:100000;background:rgba(0,0,0,.6);align-items:flex-start;justify-content:center;padding:14vh 14px 14px;overflow:auto}#opsAl .alb{width:100%;max-width:420px;background:var(--card,#14161b);color:var(--txt,#e6e9ef);border:1px solid rgba(255,255,255,.14);border-radius:18px;padding:16px}
 .ops .obtn.pri{background:var(--acc,#60a5fa);border-color:transparent;color:#0b0c0f}.ops .obtn:disabled{opacity:.45}.ops .obar{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0 2px}
 .ops input.otk{width:100%;box-sizing:border-box;margin-top:8px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.14);border-radius:12px;color:var(--txt,#e6e9ef);padding:11px 12px;font:inherit;font-size:14px}
 .ops .ohd{font-size:12px;font-weight:750;letter-spacing:.04em;text-transform:uppercase;color:var(--mut,#8b919c);margin:14px 0 2px}.ops .note{font-size:12px;color:var(--mut,#8b919c);line-height:1.5;margin:8px 0 0}
@@ -7724,7 +7725,7 @@ button:active, .btn:active, .chip:active, .obtn:active, .pic:active, .pbt:active
   async function runsLoad(){ if (rlBusy || !tok() || Date.now() - rlT < 8000) return; rlBusy = true; clearTimeout(rlTm); const old = RL, out = [];
     for (const [app, repo] of Object.entries(REPOS)) { try { let W = [];
         for (const ev of app === 'Finanzen' ? ['dynamic'] : ['push', 'workflow_dispatch']) W = W.concat((await gh(`/repos/${OW}/${repo}/actions/runs?event=${ev}&per_page=${app === 'Krypto' ? 15 : 5}`)).workflow_runs || []);
-        W = W.filter(x => !hlRun(x) && !/bitget/i.test(x.path || '') && (app === 'Finanzen' || /^(main|master)$/.test(x.head_branch || 'main')));
+        W = W.filter(x => !hlRun(x) && !/bitget|bitvavo/i.test(x.path || '') && (app === 'Finanzen' || /^(main|master)$/.test(x.head_branch || 'main')));
         for (const x of W) { const done = x.status === 'completed', te = done ? Date.parse(x.updated_at) : null;
           if (done && Date.now() - te > 60 * 60e3) continue;
           if (done && x.conclusion === 'cancelled' && W.some(y => y.workflow_id === x.workflow_id && y.id > x.id)) continue;      // von einem neueren Lauf abgelöst
@@ -7766,7 +7767,7 @@ button:active, .btn:active, .chip:active, .obtn:active, .pic:active, .pbt:active
   const NT = {
     Aktien: [['fail', 'Lauf fehlgeschlagen', 1], ['ver', 'Update fertig (neue Version online)', 1], ['zbd', 'Depotwert oder Favorit in der Kaufzone', 1], ['crash', 'Crash-Barometer „hoch“, Trendbruch, Welt-ETF unter 10-Monats-Linie', 1],
       ['avd', 'Altersvorsorge: umschichten (gewählte Strategie)', 1], ['lb', 'Kauf-Limit erreicht oder nah (Depot und Favoriten)', 1], ['ls', 'Verkaufs-Limit erreicht oder nah (nur Depot, vorerst nur zur Info)', 0], ['zba', 'Andere Aktie in der Kaufzone', 0], ['zs', 'Aktie in der Verkaufszone', 0], ['n3', 'Alle 3 Kauf-Hürden erfüllt', 0], ['cot', 'COT-Bericht: große Spekulanten drehen oder sind extrem (Gold, Silber, S&P 500)', 0], ['week', 'Wochenbericht', 0]],
-    Krypto: [['fail', 'Lauf fehlgeschlagen', 1], ['ver', 'Update fertig (neue Version online)', 1], ['sig', 'Bitcoin-Signal der Haupt-Strategie (Kauf, Verkauf, Stop, Nachkauf)', 1], ['hl', 'Top-Trader (Hyperliquid) wechseln stark die Seite bei Bitcoin oder Ether', 1], ['hlaus', 'Hyperliquid-Lauf fällt aus', 1], ['week', 'Wochenbericht', 0]]};
+    Krypto: [['fail', 'Lauf fehlgeschlagen', 1], ['ver', 'Update fertig (neue Version online)', 1], ['sig', 'Bitcoin-Signal der Haupt-Strategie (Kauf, Verkauf, Stop, Nachkauf)', 1], ['hl', 'Top-Trader (Hyperliquid) wechseln stark die Seite bei Bitcoin oder Ether', 1], ['hlaus', 'Hyperliquid-Lauf fällt aus', 1], ['al', 'Preisalarm erreicht (Krypto und Aktien)', 1], ['week', 'Wochenbericht', 0]]};
   const NC = {}, NS = {};   // geladene Einstellungen je Sparte, Speicher-Status
   async function nLoad(app){ if (!tok()) return; NS[app] = 'lädt …'; paint();
     try { const j = await gh(`/repos/${OW}/${REPOS[app]}/contents/notify.json`); NC[app] = Object.assign({tg: 1, push: 1, t: {}}, JSON.parse(ub64(j.content))); NC[app]._sha = j.sha; NS[app] = '';
@@ -7782,7 +7783,7 @@ button:active, .btn:active, .chip:active, .obtn:active, .pic:active, .pbt:active
       for (const s of fn()) { const sg = new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(s))); out.push(Array.from(sg.slice(0, 8)).map(x => x.toString(16).padStart(2, '0')).join('')); }
       return out; } catch (e) { return null; } }
   async function nSave(app, extra){ const c = NC[app]; if (!c) return; NS[app] = 'speichert …'; paint();
-    try { const o = {tg: c.tg !== 0 ? 1 : 0, push: c.push !== 0 ? 1 : 0, t: c.t || {}, subs: c.subs || [], dep: c.dep || []};
+    try { const o = {tg: c.tg !== 0 ? 1 : 0, push: c.push !== 0 ? 1 : 0, t: c.t || {}, subs: c.subs || [], dep: c.dep || []}; if (c.al) o.al = c.al;   // Finanzen 62: Preisalarme (verschlüsselt) nie verlieren
       if (extra) Object.assign(o, extra(o));
       if (app === 'Aktien') { const av = localStorage.getItem('ak_avd_strat') || c.avds; if (av) o.avds = av;   // v82 (Hub 51): gewählte Altersvorsorge-Strategie für die Benachrichtigung
         const h = await depHashes(); if (h) o.dep = h; const hh = await depHashes(window.OPS_HOLD); if (hh) o.hold = hh; else if (c.hold) o.hold = c.hold; }   // v49: „hold“ = nur Depot (für Verkaufs-Limits)
@@ -7842,6 +7843,53 @@ button:active, .btn:active, .chip:active, .obtn:active, .pic:active, .pbt:active
       d.push(n.length ? 'Meldung erzeugt ✓ – siehst du sie nicht, blockiert Android sie: Handy-Einstellungen → Apps → Chrome (bzw. Finanzen) → Benachrichtigungen, und „Nicht stören“ prüfen' : 'Meldung konnte nicht erzeugt werden');
       pushMsg = d.join(' · '); }
     catch (e) { pushMsg = d.concat([String(e.message || e).slice(0, 160)]).join(' · '); } paint(); }
+
+  // ---------- Preisalarme (Finanzen 62 / Aktien 99 / Krypto 157)
+  // Eine Liste für alle Apps, verschlüsselt in notify.json des Krypto-Repos (Feld „al“). Öffnen kann sie nur, wer den Schlüssel VAPID_PRIVATE hat: dieses Handy und der GitHub-Lauf.
+  // Die Dauerschleife von Krypto prüft alle paar Minuten und verschickt die Meldung. Was ausgelöst hat, steht im Zweig hl-daten (data/alarm.json, nur Zufallsnummern).
+  let AL = null, ALS = {}, alMsg = '', alBusy = 0, alD = null;
+  const alKey = async () => { const d = (JSON.parse(LG('ops_vapid') || 'null') || {}).d; if (!d) return null; return crypto.subtle.importKey('raw', await crypto.subtle.digest('SHA-256', new TextEncoder().encode('preisalarm|' + d)), 'AES-GCM', false, ['encrypt', 'decrypt']); };
+  const alB = u => btoa(String.fromCharCode.apply(null, new Uint8Array(u))), alU = t => Uint8Array.from(atob(t), c => c.charCodeAt(0));
+  async function alDec(x){ if (!x) return []; const k = await alKey(); if (!k) throw new Error('kein Schlüssel'); try { return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name: 'AES-GCM', iv: alU(x.iv)}, k, alU(x.ct)))); } catch (e) { throw new Error('Die Alarme wurden mit einem anderen Schlüssel gespeichert. Bitte auf dem Gerät ändern, auf dem du sie angelegt hast.'); } }
+  const alErr = e => e.status ? errTxt(e) : String(e.message || e).slice(0, 160), alPath = `/repos/${OW}/${REPOS.Krypto}/contents/`;
+  async function alLoad(){ if (!tok() || alBusy) return; alBusy = 1;
+    try { let j = null; try { j = await gh(alPath + 'notify.json'); } catch (e) { if (e.status !== 404) throw e; }
+      AL = await alDec(j ? JSON.parse(ub64(j.content)).al : null); alMsg = '';
+      try { ALS = JSON.parse(await gh(alPath + 'data/alarm.json?ref=hl-daten', {raw: true})) || {}; } catch (e) { ALS = {}; } }
+    catch (e) { AL = AL || []; alMsg = alErr(e); } alBusy = 0; paint(); alDraw(); }
+  // Immer frisch lesen, nur das Feld „al“ ändern, zurückschreiben. Hat in der Zwischenzeit jemand anderes gespeichert, noch einmal von vorn.
+  async function alSave(fn){ const k = await alKey(); if (!k) throw new Error('Erst unter „Mehr“ → „Benachrichtigungen“ die App-Benachrichtigungen auf diesem Gerät einrichten.');
+    for (let v = 0; ; v++) { let j = null; try { j = await gh(alPath + 'notify.json'); } catch (e) { if (e.status !== 404) throw e; }
+      const o = j ? JSON.parse(ub64(j.content)) : {tg: 1, push: 1, t: {}}, L = fn(await alDec(o.al)), iv = crypto.getRandomValues(new Uint8Array(12));
+      o.al = {iv: alB(iv), ct: alB(await crypto.subtle.encrypt({name: 'AES-GCM', iv}, k, new TextEncoder().encode(JSON.stringify(L))))};
+      try { const r = await gh(alPath + 'notify.json', {method: 'PUT', body: Object.assign({message: 'Preisalarme geändert (über die App)', content: b64(JSON.stringify(o, null, 1))}, j ? {sha: j.sha} : {})}); AL = L; if (NC.Krypto) { NC.Krypto.al = o.al; NC.Krypto._sha = r.content && r.content.sha; } return; }
+      catch (e) { if (e.status !== 409 || v > 2) throw e; } } }
+  const alP = (p, cc) => (+p).toLocaleString('de-DE', {minimumFractionDigits: p >= 1000 || p < 0.01 ? 0 : 2, maximumFractionDigits: p >= 1000 ? 0 : p >= 1 ? 2 : 6}) + (cc === 'USD' ? ' $' : ' €');
+  // „45.000“ oder „0.76“? Beide Lesarten prüfen und die nehmen, die näher am heutigen Kurs liegt.
+  function alNum(t, px){ t = String(t || '').replace(/[^0-9.,]/g, ''); if (!t) return NaN; const C = [t.replace(/\./g, '').replace(',', '.'), t.replace(/,/g, '')].map(Number).filter(x => x > 0 && isFinite(x)); if (!C.length) return NaN; return C.sort((a, b) => Math.abs(Math.log(a / px)) - Math.abs(Math.log(b / px)))[0]; }
+  const alTxt = x => `${x.d > 0 ? 'steigt auf' : 'fällt auf'} ${alP(x.p, x.cc)}`, alT = t => new Date(t).toLocaleString('de-DE', {day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'}) + ' Uhr';
+  const alRow = (x, nm) => { const f = (ALS.f || {})[x.id], e = (ALS.e || {})[x.id]; return `<div class="orow"><div class="grow">${nm ? `<b>${E(x.n)}</b> · ` : ''}${alTxt(x)}<small>${f ? '✓ ausgelöst am ' + alT(f * 1000) : e ? '⚠ ' + E(e) : 'aktiv seit ' + alT(x.t)}</small></div><button class="obtn" data-opaldel="${E(x.id)}">Löschen</button></div>`; };
+  function alHtml(){ const at = ALS.at ? ALS.at * 1000 : 0;
+    return `<h2>Preisalarme</h2><div class="card ops"><p class="note" style="margin-top:0">Neuen Alarm stellen: Coin oder Aktie öffnen und auf „🔔 Preisalarm“ tippen. Die Meldung kommt als App-Benachrichtigung und über Telegram, je nachdem, was unter „Benachrichtigungen“ bei Krypto an ist. Jeder Alarm meldet sich einmal.</p>
+      ${AL === null ? '<p class="note">lädt …</p>' : AL.length ? AL.slice().sort((a, b) => a.n.localeCompare(b.n) || a.p - b.p).map(x => alRow(x, 1)).join('') : '<p class="note">Noch keine Alarme.</p>'}${alMsg ? `<p class="note" style="color:#f59e0b">${E(alMsg)}</p>` : ''}
+      <p class="note">${at ? `Stand der Prüfung: ${alT(at)}. ` : ''}Coins prüft GitHub etwa alle 5 Minuten, Aktien ebenso während der Börsenzeiten (Kurse von Yahoo, bis zu 15 Minuten verzögert). Fällt GitHub kurz aus, wird die Zeit dazwischen nachgeprüft. Die Liste liegt verschlüsselt im Repo.</p></div>`; }
+  // Fenster zum Anlegen: x = {a: 'K' oder 'A', s: Kürzel für den Kurs, n: Name, px: Kurs jetzt, cc: 'EUR' | 'USD', no: Grund, warum es nicht geht}
+  window.OPS_ALARM = x => { alD = Object.assign({v: '', m: '', b: 0}, x); let d = document.getElementById('opsAl'); if (!d) { d = document.createElement('div'); d.id = 'opsAl'; d.className = 'ops'; document.body.appendChild(d); }
+    d.innerHTML = '<div class="alb"><div id="opsAlT"></div><input class="otk" id="opsAlI" inputmode="decimal" autocomplete="off" placeholder="Preis"><div class="obar" id="opsAlQ"></div><div id="opsAlB"></div></div>'; d.style.display = 'flex'; alDraw(); if (tok()) alLoad(); };
+  const alGo = () => { const p = alD ? alNum(alD.v, alD.px) : NaN; return p > 0 && Math.abs(p / alD.px - 1) > 1e-6 ? {p, d: p > alD.px ? 1 : -1, cc: alD.cc} : null; };
+  function alDraw(){ const T = document.getElementById('opsAlT'); if (!alD || !T) return; const x = alD, g = alGo(), k = tok() && LG('ops_vapid'), L = (AL || []).filter(y => y.a === x.a && y.s === x.s), no = x.no || (!tok() ? 'Erst unter „Mehr“ → „Update einspielen“ den GitHub-Schlüssel eintragen.' : !k ? 'Erst unter „Mehr“ → „Benachrichtigungen“ die App-Benachrichtigungen auf diesem Gerät einrichten.' : '');
+    T.innerHTML = `<b style="font-size:17px">🔔 Preisalarm ${E(x.n)}</b><p class="note">Kurs jetzt: ${alP(x.px, x.cc)}</p>`; document.getElementById('opsAlI').style.display = no ? 'none' : '';
+    document.getElementById('opsAlQ').innerHTML = no ? '' : [-10, -5, 5, 10].map(q => `<button class="obtn" data-opalq="${q}">${q > 0 ? '+' : '−'}${Math.abs(q)} %</button>`).join('');
+    document.getElementById('opsAlB').innerHTML = `${no ? `<p class="note" style="color:#f59e0b">${E(no)}</p>` : `<p class="note">${g ? `Meldung, wenn ${E(x.n)} <b>${alTxt(g)}</b> (${g.d > 0 ? '+' : '−'}${Math.abs((g.p / x.px - 1) * 100).toLocaleString('de-DE', {maximumFractionDigits: 1})} %).` : 'Preis eingeben oder einen Knopf antippen.'}</p>`}
+      <div class="obar">${no ? '' : `<button class="obtn pri" data-opalok ${g && !x.b ? '' : 'disabled'}>${x.b ? 'speichert …' : 'Alarm stellen'}</button>`}<button class="obtn" data-opalx>Schließen</button></div>${x.m ? `<p class="note">${E(x.m)}</p>` : ''}${L.length ? `<div class="ohd">Deine Alarme hier</div>${L.map(y => alRow(y)).join('')}` : ''}`; }
+  document.addEventListener('input', e => { if (e.target.id === 'opsAlI' && alD) { alD.v = e.target.value; alD.m = ''; alDraw(); } });
+  document.addEventListener('click', async e => { const t = e.target.closest && e.target.closest('[data-opalq],[data-opalok],[data-opalx],[data-opaldel]'), box = document.getElementById('opsAl'); if (!t) { if (box && e.target === box) box.style.display = 'none'; return; } const d = t.dataset;
+    if (d.opalx != null) { box.style.display = 'none'; alD = null; return; }
+    if (d.opalq != null && alD) { const p = alD.px * (1 + d.opalq / 100), r = +p.toPrecision(3); alD.v = r.toLocaleString('de-DE', {maximumFractionDigits: 10}); document.getElementById('opsAlI').value = alD.v; alD.m = ''; alDraw(); return; }
+    if (d.opalok != null && alD) { const g = alGo(), x = alD; if (!g || x.b) return; x.b = 1; alDraw();
+      try { await alSave(L => L.concat([{id: alB(crypto.getRandomValues(new Uint8Array(6))).replace(/[^A-Za-z0-9]/g, 'x'), a: x.a, s: x.s, n: x.n, d: g.d, p: +g.p.toPrecision(10), cc: g.cc, q: +(+x.px).toPrecision(8), t: Date.now()}])); x.v = ''; const i = document.getElementById('opsAlI'); if (i) i.value = ''; x.m = 'Gespeichert ✓'; }
+      catch (er) { x.m = alErr(er); } x.b = 0; alDraw(); paint(); return; }
+    if (d.opaldel != null) { if (!sure('Diesen Preisalarm löschen?')) return; t.disabled = true; try { await alSave(L => L.filter(y => y.id !== d.opaldel)); alMsg = ''; } catch (er) { alMsg = alErr(er); if (alD) alD.m = alMsg; } alDraw(); paint(); } });
 
   // ---------- Darstellung
   let showKey = false, tokMsg = '';
@@ -7929,8 +7977,9 @@ button:active, .btn:active, .chip:active, .obtn:active, .pic:active, .pbt:active
     const arc = has ? `<h2>Kursarchiv</h2><div class="card ops"><p class="note" style="margin-top:0">Sammelt jeden Tag Minutenkurse in einem eigenen kleinen Lauf – Aktien täglich über Yahoo, US-Aktien zusätzlich ab 2016 über Alpaca nachgeholt (Secrets ALPACA_KEY und ALPACA_SECRET im Aktien-Repo), Bitcoin und Ethereum ab 2017, die 10 größten Coins ab jetzt. Liegt im Zweig „kurse“ der Repos und in den Daten-Repos Aktien-Kurse und Krypto-Kurse, der große Lauf wird dadurch nicht langsamer. Nur öffentliche Kurse.</p>
       ${['Aktien', 'Krypto'].map(a => `<div class="orow"><div class="grow"><b>${a}</b>${arcHtml(a)}</div></div>`).join('')}
       <div class="obar"><button class="obtn pri" data-oparc>Einrichten</button><button class="obtn" data-oparcrun>Jetzt sammeln</button></div>${arcMsg ? `<p class="note">${E(arcMsg)}</p>` : ''}</div>` : '';
+    if (has && AL === null && !alLoad._t) { alLoad._t = 1; setTimeout(alLoad, 200); }
     if (has && !arcSt.Aktien && !arcLoad._t) { arcLoad._t = 1; setTimeout(arcLoad, 300); }
-    return `<div id="opsbox">${up}${no}${arc}</div>`; }
+    return `<div id="opsbox">${up}${no}${has ? alHtml() : ''}${arc}</div>`; }
   function paint(){ if (window.__opsPicking && Date.now() - window.__opsPicking < 120000) return; const b = document.getElementById('opsbox'); if (b) { const y = window.scrollY; b.outerHTML = html(); window.scrollTo(0, y);
       if (tok()) ['Aktien', 'Krypto'].forEach(a => { if (!NC[a] && NS[a] == null) setTimeout(() => nLoad(a), 0); }); if (window.MORE_RE) window.MORE_RE(); glowRe(); } pill(); }
   // Der Bereich wird beim Drücken oft sofort neu gezeichnet – dann leuchtet der neue Knopf an derselben Stelle zu Ende nach
@@ -9181,6 +9230,8 @@ function myTip(el, chh, ser){ if (!el || !chh || !chh.subscribeClick) return; co
     let y = p.point.y; try { const s0 = ser || chh._main; if (s0 && p.seriesData) { const v = p.seriesData.get(s0); const pv = v && (v.value ?? v.close); const yy = pv != null ? s0.priceToCoordinate(pv) : null; if (yy != null) y = yy; } } catch (e) {}
     let L = x + 16; if (L + bw > W) L = x - 16 - bw; L = Math.max(4, Math.min(W - bw, L)); let T = k.b ? y + 18 : y - 18 - bh; if (T < 4) T = y + 18; if (T + bh > Hh) T = y - 18 - bh; T = Math.max(4, Math.min(Hh - bh, T));
     b.style.left = L + 'px'; b.style.top = T + 'px'; }); }
+// v99: Preisalarm – das Fenster dazu steckt im gemeinsamen Teil (OPS_ALARM), geprüft wird in der Dauerschleife von Krypto
+document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('[data-ala]'), r = b && D.rows.find(x => x.id === b.dataset.ala); if (r && window.OPS_ALARM) OPS_ALARM({a: 'A', s: r.sym, n: r.n, px: r.p, cc: 'EUR', no: r.sym && r.p > 0 ? '' : 'Für diesen Wert gibt es keinen laufenden Kurs.'}); });
 async function openVal(id){ const r = D.rows.find(x => x.id === id); if (!r) return; const ov = $('ov'); ov.classList.add('open'); document.body.style.overflow = 'hidden'; ov.dataset.k = 'v:' + id;
   if (!VAL || VAL.id !== id) { ov.innerHTML = `<div class="otop"><button class="ibtn" data-close="1">‹</button><div class="t"><b>${esc(r.n)}</b><small>lädt …</small></div></div>`; const d = await (await fetch('data/' + id + '.json?v=' + encodeURIComponent(D.updated))).json(); await bmLoad(); VAL = Object.assign({id}, d); }
   clearCharts(); const t = VAL.t, c = VAL.c, n = t.length, days = VPER.find(x => x[0] === vper)[2], i0 = Math.max(0, t.findIndex(x => x >= t[n - 1] - days)), ch = (c[n - 1] / c[i0] - 1) * 100;
@@ -9195,7 +9246,7 @@ async function openVal(id){ const r = D.rows.find(x => x.id === id); if (!r) ret
       + (bok && !cand ? vwTog('data-vleg="bm"', VLG0.bm === 1, 'All-World zum Vergleich', 'wird beim Messen mitgemessen') : '') + vwTog('data-vopt="s"', VOPT().s, 'Vorschläge der Einschätzung') + vwRow('Beschriftung', `<span class="seg">${['wenig', 'viel', 'aus'].map(k => `<button data-vlbl="${k}" class="${VLBL() === k ? 'on' : ''}">${k}</button>`).join('')}</span>`) + (Z.length ? vwTog('data-vopt="z"', VOPT().z, 'Kauf- und Verkaufszone') : '') + ((VAL.vw || []).length ? vwTog('data-vopt="w"', VOPT().w, 'Durchschnittspreis (1 Jahr)', 'nach Handelsmenge') : '')), 1);
   ov.innerHTML = `<div class="otop"><button class="ibtn" data-close="1">‹</button><div class="t"><b>${esc(r.n)}</b><small>${esc(r.sym)}${r.isin ? ' · ' + esc(r.isin) : ''}${r.wkn ? ' · WKN ' + esc(r.wkn) : ''}${r.sec && D.sectn[r.sec] ? ' · ' + esc(D.sectn[r.sec]) : ''}</small></div><button class="star${favs.has(r.id) ? ' on' : ''}" data-fav="${r.id}" style="font-size:24px">★</button></div><div class="wrap">
     ${vbarHtml()}
-    <div class="card"><div class="big">${eur(c[n - 1])}</div><div class="sub"><b class="${cls(ch)}">${pc1(ch)}</b> <span class="mut">${esc(VPER.find(x => x[0] === vper)[1])}</span>${bch != null ? ` · <span class="mut">All-World ${pc1(bch)}</span>` : ''}</div>
+    <div class="card"><div class="big">${eur(c[n - 1])}</div><div class="sub"><b class="${cls(ch)}">${pc1(ch)}</b> <span class="mut">${esc(VPER.find(x => x[0] === vper)[1])}</span>${bch != null ? ` · <span class="mut">All-World ${pc1(bch)}</span>` : ''}</div><div class="chips" style="margin-top:6px"><button class="chip" data-ala="${r.id}">🔔 Preisalarm</button></div>
       <div class="chart" id="vc" style="height:260px"></div><div class="tstrip" id="vcs">${HINT()}</div><div class="legend">${cand ? `<span>Kerzen (${VINTL[ie]})</span>` : `<span><i style="background:var(--acc)"></i>${esc(r.n)}</span>${bok ? `<span><button class="vdot${(() => { try { return JSON.parse(store('vleg') || '{}').bm === 1; } catch (e) { return false; } })() ? ' on' : ''}" data-vleg="bm" style="--c:${BMCOL}" aria-label="All-World ein/aus"></button>All-World (gleicher Start)</span>` : ''}`}${Z.length && VOPT().z ? '<span><i style="background:var(--up);opacity:.6"></i>Kaufzone</span><span><i style="background:var(--dn);opacity:.6"></i>Verkaufszone</span><span>▲▼ Eintritte (Ergebnis nach 1 Jahr)</span>' : ''}${vwOn ? `<span><i style="background:${VWCOL}"></i>Durchschnittspreis nach Volumen (1 Jahr)</span>` : ''}</div>
       ${vwOn ? `<p class="note" style="margin:6px 0 0">Gelbe Linie: grob, wo zuletzt am meisten gehandelt wurde – nur Schätzung.${['SXR8.DE', 'SXRV.DE'].includes(r.sym) ? ' Gerechnet mit dem Volumen des Index in den USA.' : ''}</p>` : ''}
       <p class="note" style="margin:6px 0 0"><span style="color:#15803d">▲ Kauf</span> / <span style="color:#b91c1c">▼ Verkauf</span> = was du gemacht hast${VOPT().s ? ' · <span style="color:#86efac">▲ Kaufen?</span> / <span style="color:#fca5a5">▼ Verkaufen?</span> = Vorschlag der Einschätzung – antippen zum Bestätigen' : ''}.</p>

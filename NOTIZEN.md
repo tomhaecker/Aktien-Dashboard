@@ -1,6 +1,9 @@
 # Notizen – offene Punkte (Aktien-Dashboard)
 
-Stand: 28.12.2026, Version 98
+Stand: 28.12.2026, Version 99
+
+## Version 99
+- ✅ erledigt: Preisalarme (Knopf „🔔 Preisalarm“ auf der Seite jedes Werts, Liste unter „Mehr“). Geprüft und verschickt wird in der Dauerschleife von Krypto 157, Kurse von Yahoo.
 
 ## Version 98
 - ✅ erledigt: Scalable- und Trade-Republic-Datei ersetzen Handeinträge in ihrem Zeitraum (Vorschau mit Haken, Bestätigung). Verkäufe verbrauchen zuerst Stücke beim selben Anbieter.
