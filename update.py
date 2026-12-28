@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 93 – 28.12.2026 16:17
-APP_VERSION = "93 (28.12.2026 16:17)"
+# Aktien-Dashboard – Version 94 – 28.12.2026 18:02
+APP_VERSION = "94 (28.12.2026 18:02)"
 
 # ------------------------------------------------------------------ Kursarchiv (Minutenkurse) – eigener kleiner Lauf, nur Python-Bordmittel (v62/v130, v63/v131: Alpaca + schlanker Abruf)
 #   Aufruf: python3 update.py --archiv <ordner>   (Steuerdatei .github/workflows/kurse.yml, einmal täglich)
@@ -276,6 +276,24 @@ if len(_sys.argv) > 2 and _sys.argv[1] == "--archiv":
     _NEW, _DEL = [], []
     _ALP = {}
     _GIT = _os.path.isdir(_os.path.join(_OUT, ".git"))
+    # v94: eigenes Daten-Repo je Jahr (aktien-daten-JJJJ): derselbe Code sammelt dort nur die Minutenkurse dieses Jahres. Läuft es, spart sie sich der Zweig „kurse“ hier.
+    _EIG = _RN.lower().startswith("aktien-daten"); _QRN = "Aktien-Dashboard" if _EIG else _RN; _AKT = _EIG or "Aktien" in _RN
+    _AHAVE = {}
+    for _p in _HAVE:
+        if _p.startswith("a1m/"): _AHAVE.setdefault(_p[4:5], []).append(_p)
+    # v94: Dateigrößen: „git ls-tree -l“ holte dafür jede Datei einzeln aus dem Netz (Stunden!). Jetzt nur noch die Namen, die Größe zählt der Lauf auf dem letzten Stand weiter.
+    _KNOWN = any(_HAVE.values()) or not _HAVE; _ALT = {}
+    try:
+        _ALT = _js.load(open(_os.path.join(_OUT, "m1" if _AKT else "k1m", "status.json"), encoding="utf-8"))
+    except Exception:
+        pass
+    _ORD0 = _ALT.get("ordner") or ({"a1m": 717.1, "a5m": 165.6, "m1": 11.5} if _AKT and not _EIG else {})
+
+    def _mb(pre="", basis=0.0):
+        return round((0.0 if _KNOWN else float(basis or 0)) + sum(v for k, v in _HAVE.items() if k.startswith(pre) and k.endswith((".gz", ".xz"))) / 2 ** 20, 1)
+
+    def _ordner():
+        return {o: _mb(o + "/", _ORD0.get(o, 0)) for o in sorted({k.split("/")[0] for k in _HAVE if "/" in k})}
 
     def _has(p):
         return p in _HAVE or _os.path.exists(_os.path.join(_OUT, p))
@@ -295,9 +313,9 @@ if len(_sys.argv) > 2 and _sys.argv[1] == "--archiv":
         _NEW.clear(); _DEL.clear()
         if final or not _GIT: return
         try:        # v64: Zwischenstand für die Anzeige in der App (sonst erst am Ende sichtbar)
-            sb = "m1" if "Aktien" in _RN else "k1m"; _os.makedirs(_os.path.join(_OUT, sb), exist_ok=True)
-            snap = dict(_ST, files=sum(1 for k in _HAVE if k.endswith((".gz", ".xz"))), mb=round(sum(v for k, v in _HAVE.items() if k.endswith((".gz", ".xz"))) / 2 ** 20, 1), laeuft=1)
-            if "alpaca" in _ST or _ALP: snap["alpaca"] = dict(_ALP, more=True, mb=round(sum(v for k, v in _HAVE.items() if k.startswith("a1m/")) / 2 ** 20, 1))
+            sb = "m1" if _AKT else "k1m"; _os.makedirs(_os.path.join(_OUT, sb), exist_ok=True)
+            snap = dict(_ST, files=sum(1 for k in _HAVE if k.endswith((".gz", ".xz"))), mb=_mb("", _ALT.get("mb")), ordner=_ordner(), laeuft=1)
+            if "alpaca" in _ST or _ALP: snap["alpaca"] = dict(_ALP, more=True, mb=_mb("a1m/", _ORD0.get("a1m")))
             with open(_os.path.join(_OUT, sb, "status.json"), "w") as f: _js.dump(snap, f, ensure_ascii=False)
             g("add", "--", f"{sb}/status.json")
         except Exception:
@@ -335,10 +353,10 @@ if len(_sys.argv) > 2 and _sys.argv[1] == "--archiv":
         return ("%.6g" % x) if x is not None else ""
 
     _BUDGET = float(_os.environ.get("ARCHIV_MIN", "240")) * 60          # Minuten je Lauf (Alpaca-Nachholen), danach geht es am nächsten Tag weiter
-    if "Aktien" in _RN:
+    if _AKT:
         base = "m1"
         try:
-            syms = _js.loads(_get(f"https://{_OWN.lower()}.github.io/{_RN}/data/syms.json") or b"[]")
+            syms = _js.loads(_get(f"https://{_OWN.lower()}.github.io/{_QRN}/data/syms.json") or b"[]")
         except Exception as e:
             syms = []; _err(f"Liste: {e}")
         SECT = ["XLB", "XLE", "XLF", "XLI", "XLK", "XLP", "XLU", "XLV", "XLY", "XLRE", "XLC"]
@@ -358,12 +376,108 @@ if len(_sys.argv) > 2 and _sys.argv[1] == "--archiv":
             except Exception as e:
                 _err(f"{sym}: {e}")
             _tm.sleep(0.25)
+        # v94: fehlen in den letzten 4 Wochen Werktage (z. B. weil der Lauf hängen blieb), aus Yahoo nachholen – länger zurück gibt es Minutenkurse dort nicht
+        ausl = {}
+        def _ausgelagert(y):      # sammelt das Daten-Repo dieses Jahres selbst? (Lauf jünger als 3 Tage)
+            if y not in ausl:
+                try:
+                    j = _js.loads(_get(f"https://raw.githubusercontent.com/{_OWN}/aktien-daten-{y}/kurse/m1/status.json") or b"{}"); ausl[y] = _NOW - _dt.datetime.strptime(j["run"], "%Y-%m-%d %H:%M UTC").replace(tzinfo=_dt.timezone.utc) < _dt.timedelta(days=3)
+                except Exception:
+                    ausl[y] = False
+            return ausl[y]
+        meins = lambda d: (f"{d.year}" == _RN[-4:]) if _EIG else not _ausgelagert(d.year)
+        nach = 0; mitt = lambda d: int(_dt.datetime(d.year, d.month, d.day, tzinfo=_dt.timezone.utc).timestamp())
+        for w in (1, 2, 3):
+            a_, e_ = today - _dt.timedelta(days=7 * (w + 1) - (1 if w == 3 else 0)), today - _dt.timedelta(days=7 * w)
+            weg = [d for d in (a_ + _dt.timedelta(days=i) for i in range((e_ - a_).days)) if d.weekday() < 5 and (d.month, d.day) not in ((12, 25), (1, 1)) and meins(d) and d not in days and not _has(f"{base}/{d.year}/{d:%m}/{d}.csv.gz")]
+            if not weg: continue
+            for sym in syms:
+                try:
+                    raw = _get(f"https://query1.finance.yahoo.com/v8/finance/chart/{_up.quote(sym)}?period1={mitt(a_)}&period2={mitt(e_) + 86400}&interval=1m&includePrePost=false")
+                    if not raw: continue
+                    r = _js.loads(raw)["chart"]["result"][0]; ts = r.get("timestamp") or []; q = r["indicators"]["quote"][0]; off = int(r["meta"].get("gmtoffset") or 0)
+                    for i, t in enumerate(ts):
+                        c = q["close"][i]; d = _dt.datetime.fromtimestamp(t + off, _dt.timezone.utc).date()
+                        if c is not None and d in weg and t < mitt(e_) + 86400: days.setdefault(d, []).append((sym, t, _num(q["open"][i]), _num(q["high"][i]), _num(q["low"][i]), _num(c), int(q["volume"][i] or 0))); nach += 1
+                except Exception as e:
+                    _err(f"nachholen {sym}: {e}")
+                _tm.sleep(0.25)
+        if nach: _ST["nachgeholt"] = nach
         for d, rows in sorted(days.items()):
+            if not meins(d): continue
             p = f"{base}/{d.year}/{d:%m}/{d}.csv.gz"
             if not _has(p): _write(p, _csv(sorted(rows, key=lambda x: (x[0], x[1]))))
         _ST["syms"] = len(syms); _flush()
+        # ---- v94: Dauer-Sammlung – alles, was es später nicht mehr kostenlos gibt (nur Kurs- und Firmendaten, keine Depotdaten)
+        #   tag/JJJJ/WERT.csv.gz   Tageskurse samt Dividenden und Splits: einmal die ganze Historie, dann jedes Jahr die letzten 2 Jahre dazu (verschwindet ein Wert von der Börse, löscht Yahoo ihn)
+        #   kurz/1h, kurz/5m       einmalig die Stunden- (2 Jahre) und 5-Minuten-Kerzen (60 Tage) der Werte, für die es keine Alpaca-Historie gibt
+        #   sammlung/NAME/JJJJ/…   Kennzahlen, Bewertungen, Meldetage, Wirtschaftsdaten, COT: je Lauf nur, was sich geändert hat (Stand eines Tages = jeweils letzter Eintrag je Schlüssel)
+        if not _EIG:
+            fnm = lambda s: s.replace("^", "INDEX_").replace("=", "_")
+            Y_ = "https://query1.finance.yahoo.com/v8/finance/chart/"; T9 = _tm.time(); lim9 = 40 * 60; S9 = {"tag": 0, "kurz": 0, "sammlung": 0}
+            for sym in syms:
+                if _tm.time() - T9 > lim9: S9["offen"] = 1; break
+                p = f"tag/{_NOW.year}/{fnm(sym)}.csv.gz"
+                if not _has(p):
+                    try:
+                        frueh = any(_has(f"tag/{y}/{fnm(sym)}.csv.gz") for y in range(2026, _NOW.year))      # die ganze Historie liegt schon da: dann nur die letzten 2 Jahre dazu
+                        raw = _get(f"{Y_}{_up.quote(sym)}?period1={int(_tm.time()) - 63072000 if frueh else -1325635200}&period2={int(_tm.time())}&interval=1d&events=div%2Csplit"); _tm.sleep(0.25)
+                        if raw:
+                            r = _js.loads(raw)["chart"]["result"][0]; q = r["indicators"]["quote"][0]; adj = (r["indicators"].get("adjclose") or [{}])[0].get("adjclose") or []; ev = r.get("events") or {}
+                            L = [f"#{sym},{r['meta'].get('currency')},Stand {_NOW:%Y-%m-%d}"] + [f"#div,{x['date']},{x['amount']}" for x in sorted((ev.get("dividends") or {}).values(), key=lambda x: x["date"])] + [f"#split,{x['date']},{x['numerator']}:{x['denominator']}" for x in sorted((ev.get("splits") or {}).values(), key=lambda x: x["date"])] + ["t,o,h,l,c,adj,v"]
+                            f7 = lambda x: "" if x is None else "%.7g" % x
+                            for i, t in enumerate(r.get("timestamp") or []):
+                                if q["close"][i] is not None: L.append(",".join([str(t), f7(q["open"][i]), f7(q["high"][i]), f7(q["low"][i]), f7(q["close"][i]), f7(adj[i] if i < len(adj) else None), str(int(q["volume"][i] or 0))]))
+                            if len(L) > 5: _write(p, ("\n".join(L) + "\n").encode()); S9["tag"] += 1
+                    except Exception as e:
+                        _err(f"tag {sym}: {e}")
+                if not any(ch in sym for ch in "^=.") and any(k.startswith(f"a1m/{sym}/") for k in _AHAVE.get(sym[:1], ())): continue
+                for iv, rg, dn in (("1h", "730d", "1h"), ("5m", "60d", "5m")):
+                    p = f"kurz/{dn}/{fnm(sym)}.csv.gz"
+                    if _has(p): continue
+                    try:
+                        raw = _get(f"{Y_}{_up.quote(sym)}?range={rg}&interval={iv}&includePrePost=false"); _tm.sleep(0.25)
+                        if raw:
+                            r = _js.loads(raw)["chart"]["result"][0]; q = r["indicators"]["quote"][0]
+                            rows = [(sym, t, _num(q["open"][i]), _num(q["high"][i]), _num(q["low"][i]), _num(q["close"][i]), int(q["volume"][i] or 0)) for i, t in enumerate(r.get("timestamp") or []) if q["close"][i] is not None]
+                            if rows: _write(p, _csv(rows)); S9["kurz"] += 1
+                    except Exception as e:
+                        _err(f"kurz {sym}: {e}")
+            _flush()
+            try:
+                import hashlib as _hl
+                if _GIT: _sp.run(["git", "-C", _OUT, "checkout", "HEAD", "--", "sammlung/stand.json"], capture_output=True)
+                sp_ = _os.path.join(_OUT, "sammlung", "stand.json"); alt = None
+                if _os.path.exists(sp_): alt = _js.load(open(sp_, encoding="utf-8"))
+                elif "sammlung/stand.json" in _HAVE: raise RuntimeError("stand.json nicht lesbar")      # nichts überschreiben
+                alt = alt or {}; dmp = lambda x: _js.dumps(x, separators=(",", ":"), ensure_ascii=False, sort_keys=True); seite = f"https://{_OWN.lower()}.github.io/{_QRN}/data/"
+                for nm, teil in (("fund", "f"), ("earn", None), ("valhist", None), ("baro_src", None), ("extra", None), ("cot", "m")):
+                    try:
+                        raw = _get(seite + nm + ".json")
+                        if not raw: continue
+                        j = _js.loads(raw); d9 = j.get(teil) if teil else j
+                        if not isinstance(d9, dict) or not d9: continue
+                        h = {k: _hl.sha1(dmp(v).encode()).hexdigest()[:12] for k, v in d9.items()}; H0 = alt.get(nm) or {}; neu = {k: v for k, v in d9.items() if h[k] != H0.get(k)}
+                        if not neu: continue
+                        p = f"sammlung/{nm}/{_NOW.year}/{nm}-{_NOW:%Y-%m-%d}.json.gz"
+                        if _has(p): p = f"sammlung/{nm}/{_NOW.year}/{nm}-{_NOW:%Y-%m-%d-%H%M}.json.gz"
+                        _write(p, dmp({"stand": _NOW.strftime("%Y-%m-%d %H:%M UTC"), "neu": neu}).encode()); alt[nm] = {**H0, **h}; S9["sammlung"] += len(neu)
+                    except Exception as e:
+                        _err(f"Sammlung {nm}: {e}")
+                for nm in ("live", "paper"):      # wachsende Mitschriften: einmal je Woche eine Sicherung
+                    p = f"sammlung/{nm}/{nm}-{_NOW:%G-W%V}.json.gz"
+                    if _has(p): continue
+                    try:
+                        raw = _get(seite + nm + ".json")
+                        if raw and _js.loads(raw).get("start"): _write(p, raw)
+                    except Exception as e:
+                        _err(f"Sammlung {nm}: {e}")
+                _write("sammlung/stand.json", dmp(alt).encode(), gz=False)
+            except Exception as e:
+                _err(f"Sammlung: {str(e)[:80]}")
+            _ST["dauer"] = S9; _flush()
         # ---- Alpaca: US-Minutenhistorie ab 2016 (einmalig, in Portionen über mehrere Läufe)
-        ak, asec = _os.environ.get("ALPACA_KEY", "").strip(), _os.environ.get("ALPACA_SECRET", "").strip()
+        ak, asec = (_os.environ.get("ALPACA_KEY", "").strip(), _os.environ.get("ALPACA_SECRET", "").strip()) if not _EIG else ("", "")
         A = _ALP; A.update({"syms": 0, "done": 0, "months": 0})
         if not (ak and asec):
             A["info"] = "keine Secrets ALPACA_KEY / ALPACA_SECRET"
@@ -511,7 +625,7 @@ if len(_sys.argv) > 2 and _sys.argv[1] == "--archiv":
             if len(_NEW) >= 100: _flush()
         _ST["more"] = _ST["bytes"] > cap
     try:      # v75/v137: Intraday-Test einmal am Tag, als eigener Prozess (Speicher/Zeit begrenzt)
-        _b = "m1" if "Aktien" in _RN else "k1m"; _itp = _os.path.join(_OUT, _b, "itest.json"); _skip = False
+        _b = "m1" if _AKT else "k1m"; _itp = _os.path.join(_OUT, _b, "itest.json"); _skip = False
         try:
             _old = _js.load(open(_itp)) if _os.path.exists(_itp) else None
             _skip = bool(_old and str(_old.get("stand", ""))[:10] == _NOW.strftime("%Y-%m-%d"))
@@ -524,7 +638,7 @@ if len(_sys.argv) > 2 and _sys.argv[1] == "--archiv":
             except Exception:
                 pass
         _wk = _NOW.weekday() == 6 or not (_old and _old.get("syms") and any((v or {}).get("hc") for v in _old["syms"].values()))   # v89: sonntags neu – oder sofort, wenn noch keine Kurven da sind
-        if not _skip and _wk and _tm.time() - _T0 < _BUDGET + 30 * 60:   # v76/v138 gestrichen, v89: einmal pro Woche wieder (für die Kurven im Trading-Chart)
+        if not _EIG and not _skip and _wk and _tm.time() - _T0 < _BUDGET + 30 * 60:   # v76/v138 gestrichen, v89: einmal pro Woche wieder (für die Kurven im Trading-Chart)
             _r = _sp.run([_sys.executable, _os.path.abspath(__file__), "--itest", _OUT], capture_output=True, text=True, timeout=45 * 60)
             if _r.returncode != 0: _err("Intraday-Test: " + ((_r.stderr or "")[-160:] or f"Abbruch (Code {_r.returncode})"))
             elif _GIT: _sp.run(["git", "-C", _OUT, "add", "--", f"{_b}/itest.json"])
@@ -532,10 +646,10 @@ if len(_sys.argv) > 2 and _sys.argv[1] == "--archiv":
         _err(f"Intraday-Test: {str(e)[:100]}")
     # Gesamtgröße und Status
     _flush(final=True)
-    tot = sum(v for k, v in _HAVE.items() if k.endswith((".gz", ".xz"))); nf = sum(1 for k in _HAVE if k.endswith((".gz", ".xz")))
-    _ST["files"] = nf; _ST["mb"] = round(tot / 2 ** 20, 1); _ST["min"] = round((_tm.time() - _T0) / 60, 1)
+    nf = sum(1 for k in _HAVE if k.endswith((".gz", ".xz")))
+    _ST["files"] = nf; _ST["mb"] = _mb("", _ALT.get("mb")); _ST["ordner"] = _ordner(); _ST["min"] = round((_tm.time() - _T0) / 60, 1)
     if "alpaca" in _ST:
-        _ST["alpaca"]["mb"] = round(sum(v for k, v in _HAVE.items() if k.startswith("a1m/")) / 2 ** 20, 1)
+        _ST["alpaca"]["mb"] = _mb("a1m/", _ORD0.get("a1m"))
     _os.makedirs(_os.path.join(_OUT, base), exist_ok=True)
     with open(_os.path.join(_OUT, base, "status.json"), "w") as f: _js.dump(_ST, f, ensure_ascii=False, indent=1)
     if _GIT:
@@ -1272,6 +1386,7 @@ PSTRATS = {"mom10": "Momentum: die 10 stärksten Aktien", "etfrot": "ETF-Rotatio
            "maysp": "S&P 500: Sell in May (nur November bis April)", "maynq": "Nasdaq 100: Sell in May (nur November bis April)", "bolsp": "S&P 500: Bollinger-Rückkehr", "bolnq": "Nasdaq 100: Bollinger-Rückkehr",
            "tomsp": "S&P 500: nur rund um den Monatswechsel", "tomnq": "Nasdaq 100: nur rund um den Monatswechsel", "macsp": "S&P 500: MACD-Trendwechsel", "macnq": "Nasdaq 100: MACD-Trendwechsel",
            "abssp": "S&P 500: nur mit Plus über 12 Monate", "absnq": "Nasdaq 100: nur mit Plus über 12 Monate",
+           "cotdg": "Gold: große Spekulanten drehen auf Kauf (COT)", "cotds": "Silber: große Spekulanten drehen auf Kauf (COT)", "cotxg": "Gold: Spekulanten extrem pessimistisch (COT)", "cotxs": "Silber: Spekulanten extrem pessimistisch (COT)",
            "allw": "All-World halten (Messlatte)", "holdsp": "S&P 500 halten (Messlatte)", "holdnq": "Nasdaq 100 halten (Messlatte)", "cash": "Tagesgeld"}
 PRULES = {
     "mom10": ["Einmal im Monat: alle Aktien nach ihrem Kursplus der letzten 12 Monate ordnen (der letzte Monat zählt nicht).", "Die 10 stärksten werden zu je 10 % gehalten. Wer aus den Top 10 fällt, wird verkauft."],
@@ -1342,6 +1457,10 @@ PRULES = {
     "macsp": ["Im S&P-500-ETF, solange der MACD (12/26 Tage) über seiner Signallinie (9 Tage) liegt, sonst Tagesgeld.", "Klassischer Trendfolger, wechselt oft die Seite. Neue Regel (v93)."],
     "macnq": ["Im Nasdaq-100-ETF, solange der MACD (12/26 Tage) über seiner Signallinie (9 Tage) liegt, sonst Tagesgeld.", "Klassischer Trendfolger, wechselt oft die Seite. Neue Regel (v93)."],
     "abssp": ["Einmal im Monat: hat der S&P-500-ETF in den letzten 12 Monaten mehr gebracht als Tagesgeld, bleibt alles investiert, sonst Tagesgeld.", "Bekannt als absolutes Momentum. Neue Regel (v93)."],
+    "cotdg": ["Einmal in der Woche der COT-Bericht der US-Aufsicht: Setzen die großen Spekulanten stärker auf steigende Goldpreise als im Schnitt der letzten 26 Wochen, alles in den Gold-ETC. Sonst alles aufs Tagesgeld.", "Der Bericht erscheint freitags mit Stand vom Dienstag, gehandelt wird deshalb erst in der Woche danach. Neue Regel (v94)."],
+    "cotxg": ["Gegen die Masse, mit dem wöchentlichen COT-Bericht: Sind die großen Spekulanten bei Gold so pessimistisch wie selten (unteres Fünftel der letzten 3 Jahre), alles in den Gold-ETC.", "Verkauft wird erst, wenn sie sehr optimistisch sind (oberes Fünftel). Dazwischen bleibt alles, wie es ist. Neue Regel (v94)."],
+    "cotds": ["Einmal in der Woche der COT-Bericht der US-Aufsicht: Setzen die großen Spekulanten stärker auf steigende Silberpreise als im Schnitt der letzten 26 Wochen, alles in den Silber-ETC. Sonst alles aufs Tagesgeld.", "Der Bericht erscheint freitags mit Stand vom Dienstag, gehandelt wird deshalb erst in der Woche danach. Neue Regel (v94)."],
+    "cotxs": ["Gegen die Masse, mit dem wöchentlichen COT-Bericht: Sind die großen Spekulanten bei Silber so pessimistisch wie selten (unteres Fünftel der letzten 3 Jahre), alles in den Silber-ETC.", "Verkauft wird erst, wenn sie sehr optimistisch sind (oberes Fünftel). Dazwischen bleibt alles, wie es ist. Neue Regel (v94)."],
     "absnq": ["Einmal im Monat: hat der Nasdaq-100-ETF in den letzten 12 Monaten mehr gebracht als Tagesgeld, bleibt alles investiert, sonst Tagesgeld.", "Bekannt als absolutes Momentum. Neue Regel (v93)."],
     "dm": ["Einmal im Monat: S&P 500 und Nasdaq 100 nach ihrem Ertrag der letzten 12 Monate vergleichen. Der stärkere wird gehalten.", "Hat auch der stärkere weniger gebracht als Tagesgeld: alles aufs Tagesgeld. Bekannt als Dual Momentum (Gary Antonacci). Neue Regel (v93)."],
     "allw": ["Zum Start alles in den All-World-ETF und liegen lassen.", "Die Messlatte: so legt jemand an, der sich nicht kümmern will."],
@@ -1355,7 +1474,7 @@ FV = {}           # Bewertung je Aktie auf dem gemeinsamen Kalender: pe, lo, hi,
 
 def hold_band(tl, eq, P, cal, step=5):
     """v84: wo lag das Geld? Wechselpunkte [Tag, Anlage] aus der Trade-Liste – Anlage = größter Anteil (ab 50 %), Aktien zusammengefasst, sonst Geldmarkt."""
-    ETFS = {"SXRV.DE", "ALLW", "SXR8.DE", "NQ2X", "SP2X", "EXS1.DE", "EXSA.DE", "IS3N.DE", "4GLD.DE", "DBXJ.DE", "XCS6.DE", "QDV5.DE"}
+    ETFS = {"SXRV.DE", "ALLW", "SXR8.DE", "NQ2X", "SP2X", "EXS1.DE", "EXSA.DE", "IS3N.DE", "4GLD.DE", "PHAG.L", "DBXJ.DE", "XCS6.DE", "QDV5.DE"}
     u = {}; byd = {}; out = []; last = None
     for t_, sym, buy, amt, px_, _r in tl: byd.setdefault(t_, []).append((sym, buy, amt, px_))
     jx = {int(cal[j].timestamp() // 86400): j for j in range(len(cal))}
@@ -1658,6 +1777,11 @@ def portfolio(P, cal, meta, rfd, i0, key, budget=10000.0, log_trades=False):
         sg = np.r_[0, st[:-1]]; u1 = "SXR8.DE" if NEU93[key][1] == 1 else "SXRV.DE"; W_ = {0: {}, 1: {u1: 1.0}, 2: {"SXRV.DE": 1.0}}
         if u1 not in P: return None
         return port_run(P, cal, keys, tf_of, rfd, i0, lambda j: W_[int(sg[j])], lambda j: j == i0 or sg[j] != sg[j - 1], budget, tol=0.05, log_trades=log_trades)
+    if key in NEU94:     # v94: COT-Regeln für Gold und Silber
+        kind, m = NEU94[key]; u = COTM[m][3]
+        if m not in COT or u not in P: return None
+        sg = np.r_[0, cot_state(kind, m, cal, HAUPT[kind])[:-1]]
+        return port_run(P, cal, keys, tf_of, rfd, i0, lambda j: ({u: 1.0} if sg[j] else {}), lambda j: j == i0 or sg[j] != sg[j - 1], budget, tol=0.05, log_trades=log_trades)
     raise KeyError(key)
 
 
@@ -1895,6 +2019,7 @@ def hc_run(cal, P, rfd):
         if u not in P: continue
         x = P[u]; a = int(np.argmax(x > 0)); DS = {"idx": cal[a:], "R": {1: np.nan_to_num(chg(x[a:]))}, "rf": rfe[a:], "yr": cal[a:].year.values, "tf": {1: 0.7}, "nm": "ETF in Euro"}
         J[k] = (DS, "m10", 1, 270, lambda p, x=x[a:], i=cal[a:]: rule_state("m10", x, i, p))
+    J.update(cot_jobs(pd.Series(rf, index=idx)))      # v94
     rng = np.random.default_rng(20261228); T = {}; trials = []; HS = {}
     def sim(DS, st, a, b):      # nach Steuern wie in der Rangliste (Teilfreistellung, Pauschbetrag, Verlustverrechnung)
         R = [None] + [DS["R"].get(i, DS["R"][1]) for i in range(1, 5)]; return lev_sim(R, DS["rf"], late(st, 1), DS["yr"], a, b, tfs=DS["tf"])
@@ -1926,6 +2051,7 @@ def hc_run(cal, P, rfd):
             hq = lambda c: {k_: [x["cagr"], x["dd"], x["swy"]] for k_, x in (("g", hold(DS, c, a, e)), ("h1", hold(DS, c, a, mid)), ("h2", hold(DS, c, mid, e)))}
             o["net"] = q3(st); o["hold"] = hq(b)
             if key in NEU93: o["l200"] = q3(ein(S("sma", HAUPT["sma"], b), b))
+            if key in NEU94: o["l200"] = q3(rule_state("sma", DS["px"], I, HAUPT["sma"]))
             o["inv"] = round(float((late(st, 2)[a:] > 0).mean()) * 100)
             P5 = {}
             # a) Walk-Forward: Einstellung nur aus den Jahren davor wählen, dann auf den folgenden 2 Jahren prüfen
@@ -1976,6 +2102,183 @@ def hc_main(cal, P, rfd):
         if not HC.get("s") and old.get("s"): HC.clear(); HC.update(old); log("Ehrlichkeits-Check: Ergebnis vom letzten Mal behalten")
         log(f"Ehrlichkeits-Check: {len(HC.get('s') or {})} Strategien, {HC.get('N')} Varianten, {round(time.time() - t0_)} s")
     with open("site/data/robust.json", "w") as f: json.dump(HC, f, separators=(",", ":"), default=jdef)
+
+
+# ------------------------------------------------------------------ v94: COT-Bericht der US-Aufsicht CFTC (kostenlos, wöchentlich) – wer hält Terminkontrakte?
+#   Große Spekulanten = „non-commercial“ (Fonds, Hedgefonds), Produzenten/Händler = „commercial“ (sichern ihr Geschäft ab). Netto = Käufe minus Verkäufe, in % aller offenen Kontrakte.
+#   Stand ist der Dienstag, veröffentlicht wird am Freitagabend. Gerechnet wird damit erst ab dem Montag danach (nach Regierungsstillständen erst, als der Rückstand aufgeholt war).
+COTM = {"gc": ("088691", "Gold", "GC=F", "4GLD.DE"), "si": ("084691", "Silber", "SI=F", "PHAG.L"), "sp": ("13874A", "S&P 500", None, None)}
+COT = {}         # Kürzel → Tabelle je Stichtag: oi, nl, ns, cl, cs
+COTX = {}        # Anzeige
+MET = {}         # Tageskurse Gold und Silber in US-Dollar (Terminkurs, Yahoo ab 08/2000)
+NEU94 = {"cotdg": ("cotd", "gc"), "cotds": ("cotd", "si"), "cotxg": ("cotx", "gc"), "cotxs": ("cotx", "si")}
+RASTER.update({"cotd": ([8, 13, 26, 39, 52],), "cotx": ([104, 156, 208], [15, 20, 25])}); HAUPT.update({"cotd": (26,), "cotx": (156, 20)})
+COT_STOP = [("2013-10-01", "2013-10-29", "2013-11-11"), ("2018-12-24", "2019-03-05", "2019-03-11"), ("2025-09-30", "2025-12-30", "2026-01-26")]      # Berichtstage im Stillstand, vorsichtig erst ab dem dritten Datum benutzt
+
+
+def cot_load():
+    """Alle Wochen neu von der CFTC; fällt sie aus, der Stand des letzten Laufs."""
+    COT.clear(); src = {}; old = None; F_ = ["open_interest_all", "noncomm_positions_long_all", "noncomm_positions_short_all", "comm_positions_long_all", "comm_positions_short_all"]
+    for k, (code, nm, _y, _e) in COTM.items():
+        try:
+            if OFFLINE:
+                ix = pd.date_range("1986-01-14" if k != "sp" else "1997-09-16", pd.Timestamp.now().normalize(), freq="W-TUE"); rng = np.random.default_rng(len(k) + ord(k[0])); w = np.clip(np.cumsum(rng.normal(0, 2.2, len(ix))) * 0.4, -45, 45); oi = np.full(len(ix), 400000.0)
+                d = pd.DataFrame({"oi": oi, "nl": oi * (0.3 + w / 200), "ns": oi * (0.3 - w / 200), "cl": oi * (0.5 - w / 220), "cs": oi * (0.5 + w / 220)}, index=ix)
+            else:
+                j = get("https://publicreporting.cftc.gov/resource/6dca-aqww.json", {"$select": ",".join(["report_date_as_yyyy_mm_dd"] + F_), "$where": f"cftc_contract_market_code='{code}'", "$order": "report_date_as_yyyy_mm_dd", "$limit": 50000}, timeout=60)
+                d = pd.DataFrame([[pd.Timestamp(x["report_date_as_yyyy_mm_dd"][:10])] + [float(x.get(f) or "nan") for f in F_] for x in j], columns=["d", "oi", "nl", "ns", "cl", "cs"]).set_index("d").dropna()
+                if len(d) < 300: raise RuntimeError(f"nur {len(d)} Wochen")
+            d = d[~d.index.duplicated(keep="last")].sort_index(); COT[k] = d[d["oi"] > 0]; src[k] = "neu"
+        except Exception as e:
+            log(f"COT {nm}: {str(e)[:120]}")
+            try:
+                old = old if old is not None else (prev_site("cot.json") or {}); r = old["m"][k]["d"]
+                COT[k] = pd.DataFrame([x[1:] for x in r], columns=["oi", "nl", "ns", "cl", "cs"], index=pd.to_datetime([x[0] for x in r], unit="D")).astype(float); src[k] = "letzter Lauf"
+            except Exception:
+                pass
+    if COT:
+        with open("site/data/cot.json", "w") as f:
+            json.dump({"day": str(dt.date.today()), "src": "CFTC, Commitments of Traders, Legacy, nur Futures", "spalten": ["Tag", "offene Kontrakte", "Spekulanten Kauf", "Spekulanten Verkauf", "Produzenten/Händler Kauf", "Produzenten/Händler Verkauf"],
+                       "m": {k: {"n": COTM[k][1], "code": COTM[k][0], "d": [[(i.date() - DAY0).days] + [int(v) for v in r] for i, r in zip(d.index, d.values)]} for k, d in COT.items()}}, f, separators=(",", ":"))
+    log("COT-Bericht: " + (", ".join(f"{COTM[k][1]} {len(d)} Wochen ab {d.index[0].date()} ({src[k]})" for k, d in COT.items()) or "keine Daten"))
+    for k, (_c, nm, sym, _e) in COTM.items():
+        if not sym: continue
+        try:
+            if OFFLINE:
+                ix = pd.date_range("2000-08-30", pd.Timestamp.now().normalize(), freq="B"); MET[k] = pd.Series(270 * np.exp(np.cumsum(np.random.default_rng(ord(k[0])).normal(.0003, .011, len(ix)))), index=ix)
+            else:
+                s = yahoo_long(sym, 946684800); MET[k] = s[s > 0]
+        except Exception as e:
+            log(f"Tageskurse {nm}: {str(e)[:100]}")
+
+
+def cot_ab(idx):
+    """Erster Tag, an dem ein Bericht benutzt werden darf: der Montag nach dem Stichtag."""
+    out = [d + pd.Timedelta(days=7 - d.weekday()) for d in idx]
+    for a, b, c in COT_STOP: out = [max(o, pd.Timestamp(c)) if pd.Timestamp(a) <= d <= pd.Timestamp(b) else o for d, o in zip(idx, out)]
+    return pd.DatetimeIndex(out)
+
+
+def cot_netto(d): return (d["nl"] - d["ns"]) / d["oi"] * 100
+
+
+def cot_lage(x, W):
+    """Lage der Netto-Position in ihrer Spanne der letzten W Wochen: 0 = tiefster, 100 = höchster Stand."""
+    lo = x.rolling(W, min_periods=W).min(); hi = x.rolling(W, min_periods=W).max(); return (x - lo) / (hi - lo).where(hi > lo) * 100
+
+
+def cot_state(kind, m, idx, p):
+    """Zustand je Handelstag nach Börsenschluss (1 = investiert), nur mit schon veröffentlichten Berichten."""
+    d = COT[m]; x = cot_netto(d)
+    if kind == "cotd": st = (x > x.rolling(p[0], min_periods=p[0]).mean()).values.astype(np.int8)
+    else: q = cot_lage(x, p[0]).values; st = latch(q <= p[1], q >= 100 - p[1])
+    s = pd.Series(st, index=cot_ab(d.index)); s = s[~s.index.duplicated(keep="last")]
+    return s.reindex(idx, method="ffill").fillna(0).values.astype(np.int8)
+
+
+def cot_jobs(rf_us):
+    """Bauplan der COT-Strategien für den Ehrlichkeits-Check: Gold bzw. Silber in US-Dollar, 0,4 % Kosten im Jahr wie bei den ETCs, ohne Teilfreistellung."""
+    J = {}; DS = {}
+    for key, (kind, m) in NEU94.items():
+        if m not in COT or m not in MET or len(MET[m]) < 3000: continue
+        if m not in DS:
+            s = MET[m]; c = s.values.astype(float); r = np.r_[0.0, c[1:] / c[:-1] - 1] - 0.004 / 252
+            DS[m] = {"idx": s.index, "R": {1: r}, "rf": rf_us.reindex(s.index, method="ffill").fillna(0).values, "yr": s.index.year.values, "tf": {1: 1.0}, "nm": f"{COTM[m][1]} in US-Dollar", "px": c}
+        J[key] = (DS[m], kind, 1, 260, lambda p, kind=kind, m=m, i=DS[m]["idx"]: cot_state(kind, m, i, p))
+    return J
+
+
+def cot_view():
+    COTX.clear()
+    for k, d in COT.items():
+        x = cot_netto(d); c = (d["cl"] - d["cs"]) / d["oi"] * 100; q = cot_lage(x, 156); m26 = x.rolling(26, min_periods=26).mean(); dn = lambda i: (i.date() - DAY0).days; E = []
+        z = pd.Series(np.where(q >= 80, 1, np.where(q <= 20, -1, 0)), index=x.index); v = np.sign(x.values)
+        for i in range(156, len(x)):
+            if v[i] != v[i - 1] and v[i] != 0: E.append([dn(x.index[i]), "drehen auf Kauf (netto long)" if v[i] > 0 else "drehen auf Verkauf (netto short)"])
+            if z.iloc[i] != z.iloc[i - 1] and z.iloc[i] != 0: E.append([dn(x.index[i]), "sehr optimistisch (oberes Fünftel der letzten 3 Jahre)" if z.iloc[i] > 0 else "sehr pessimistisch (unteres Fünftel der letzten 3 Jahre)"])
+        COTX[k] = {"n": COTM[k][1], "at": dn(x.index[-1]), "ab": dn(x.index[0]), "w": len(x), "net": int(d["nl"].iloc[-1] - d["ns"].iloc[-1]), "cnet": int(d["cl"].iloc[-1] - d["cs"].iloc[-1]), "p": round(float(x.iloc[-1]), 1), "cp": round(float(c.iloc[-1]), 1),
+                   "chg": int((d["nl"] - d["ns"]).diff().iloc[-1]), "lage": None if q.iloc[-1] != q.iloc[-1] else round(float(q.iloc[-1])), "z": int(z.iloc[-1]), "auf": int(x.iloc[-1] > m26.iloc[-1]), "ev": E[-6:][::-1],
+                   "d": [[dn(i), round(float(a), 1), round(float(b), 1)] for i, a, b in zip(x.index[-261:], x.values[-261:], c.values[-261:])]}
+
+
+def cot_meldung(tg):
+    """Meldung nur beim Wechsel, Standard aus (Schalter „cot“ in der App)."""
+    alt = tg.st.get("cot") or {}; neu = {}
+    for k, o in COTX.items():
+        s = [1 if o["p"] > 0 else -1, o["z"], o["at"]]; neu[k] = s; a = alt.get(k)
+        if not a or a[2] == s[2]: continue
+        w = [f"drehen auf {'Kauf (netto long)' if s[0] > 0 else 'Verkauf (netto short)'}"] if a[0] != s[0] else []
+        if a[1] != s[1] and s[1]: w.append("sind jetzt extrem " + ("optimistisch" if s[1] > 0 else "pessimistisch") + " (Vergleich: letzte 3 Jahre)")
+        if w: tg.once(f"cot-{k}-{s[2]}", f"📋 COT-Bericht {o['n']}: Die großen Spekulanten " + " und ".join(w) + f". Stand {(DAY0 + dt.timedelta(days=s[2])).strftime('%d.%m.%Y')}. Nur Beobachtung, kein Kaufsignal.", "cot")
+    if neu: tg.st["cot"] = {**alt, **neu}
+
+
+# ------------------------------------------------------------------ v94: Gegenprobe mit der offenen Sammlung „datasets“ auf GitHub (frei nutzbar; Quellen dort: Shiller, Weltbank, Fed, CBOE)
+DSX = {}
+
+
+def ds_csv(path, col, dcol="Date"):
+    import io
+    t = get(f"https://raw.githubusercontent.com/datasets/{path}", text=True, timeout=30); d = pd.read_csv(io.StringIO(t)); d.columns = [str(c).strip() for c in d.columns]
+    s = pd.Series(pd.to_numeric(d[col], errors="coerce").values, index=pd.to_datetime(d[dcol])).dropna(); return s[~s.index.duplicated(keep="last")].sort_index()
+
+
+def ds_lang(p, div, zins, start):
+    """10-Monats-Linie gegen Halten auf Monatswerten, nach Steuern. Die Quelle enthält Monatsmittel – darum wird erst einen Monat nach dem Signal gehandelt, sonst sähe die Regel zu gut aus."""
+    p = p[p.index >= start]; n = len(p); v = p.values.astype(float); r = np.r_[0.0, v[1:] / v[:-1] - 1] + (div.reindex(p.index).ffill().fillna(0).values / v / 12 if div is not None else 0.0); z = zins.reindex(p.index).ffill().bfill().values / 100 / 12
+    ma = p.rolling(10, min_periods=10).mean().values; st = np.where(np.isnan(ma) | (v > ma), 1, 0).astype(np.int8); tf = {1: 0.7 if div is not None else 1.0}; yr = p.index.year.values; a, e = 10, n - 1; mid = (a + e) // 2
+    def f(pl, x, y):
+        o = lev_sim([None, r], z, pl, yr, x, y, tfs=tf); return [round(((1 + o["cagr"] / 100) ** (12 / 252) - 1) * 100, 1), o["dd"], round(o["swy"] * 12 / 252, 2)]
+    H = np.ones(n, np.int8); S_ = late(st, 1)
+    return {"von": str(p.index[a].date())[:7], "bis": str(p.index[-1].date())[:7], "mit": int(yr[mid]), "h": [f(H, a, e), f(H, a, mid), f(H, mid, e)], "s": [f(S_, a, e), f(S_, a, mid), f(S_, mid, e)]}
+
+
+def ds_main():
+    DSX.clear(); DSX["v"] = []; DSX["l"] = []; DSX["err"] = []; R = {}; MS = lambda s: s.groupby(pd.DatetimeIndex(s.index).to_period("M")).mean()
+    if OFFLINE:
+        ix = pd.date_range("1871-01-01", "2026-12-01", freq="MS"); g = lambda a, b, s_: pd.Series(a * np.exp(np.cumsum(np.random.default_rng(b).normal(.003, s_, len(ix)))), index=ix)
+        R = {"p": g(4, 1, .04), "g": g(19, 2, .03), "s": g(1, 3, .05), "z": pd.Series(4.0, index=ix), "z10": pd.Series(4.1, index=ix), "vix": g(15, 4, .01)}; R["d"] = R["p"] * .03; R["k"] = pd.Series(17.0, index=ix)
+    else:
+        for k, path, col, dc in (("p", "s-and-p-500/main/data/data.csv", "SP500", "Date"), ("d", "s-and-p-500/main/data/data.csv", "Dividend", "Date"), ("k", "s-and-p-500/main/data/data.csv", "PE10", "Date"), ("z", "s-and-p-500/main/data/data.csv", "Long Interest Rate", "Date"),
+                                 ("g", "gold-prices/main/data/monthly.csv", "Price", "Date"), ("s", "silver-prices/main/data/monthly.csv", "price_usd_per_troy_ounce", "date"), ("z10", "bond-yields-us-10y/main/data/monthly.csv", "Rate", "Date"), ("vix", "finance-vix/main/data/vix-daily.csv", "CLOSE", "DATE")):
+            try: R[k] = ds_csv(path, col, dc)
+            except Exception as e: DSX["err"].append(f"{path.split('/')[0]}: {str(e)[:80]}")
+    F_ = BOT_IN.get("fredm"); sh = SHDF
+    alt = {"p": ("S&P 500 (Monatsmittel)", IDXV["sp"]["c"] if "sp" in IDXV else None, "Yahoo", 0), "d": ("S&P 500: Dividenden", sh["d"] if sh is not None and "d" in sh else None, "Shiller (Yale)", 0), "k": ("S&P 500: Shiller-KGV", BOT_IN.get("cape"), "Barometer der App, zuletzt fortgeschrieben", 0),
+           "z10": ("Zins 10 Jahre USA", F_["GS10"].dropna() if F_ is not None and "GS10" in F_.columns else None, "FRED", 1), "vix": ("VIX (Monatsmittel)", BOT_IN.get("vix"), "Yahoo", 1), "g": ("Gold (Monatsmittel)", MET.get("gc"), "Yahoo", 0), "s": ("Silber (Monatsmittel)", MET.get("si"), "Yahoo", 0)}
+    for k, (nm, a, q, pkt) in alt.items():
+        if k not in R or a is None or not len(a): DSX["err"].append(f"{nm}: kein Vergleich möglich"); continue
+        a = a.dropna(); a.index = pd.to_datetime(a.index); x, y = MS(R[k]).align(MS(a), join="inner")
+        if len(y) and y.index[-1] >= pd.Period.now("M"): x, y = x.iloc[:-1], y.iloc[:-1]      # laufender Monat ist noch nicht fertig
+        if len(x) < 12: DSX["err"].append(f"{nm}: zu kurz"); continue
+        d = (x - y) if pkt else (x / y - 1) * 100; i = d.abs().idxmax()
+        DSX["v"].append({"n": nm, "alt": q, "pkt": pkt, "von": str(R[k].index[0].date())[:7], "bis": str(R[k].index[-1].date())[:7], "altbis": str(a.index[-1].date())[:7], "m": len(x), "med": round(float(d.abs().median()), 2), "max": round(float(d[i]), 1), "am": str(i), "neu": round(float(d.iloc[-1]), 1), "nd": round(float((d.abs() > (0.25 if pkt else 2)).mean()) * 100)})
+    try:
+        tb = F_["TB3MS"].dropna() if F_ is not None and "TB3MS" in F_.columns else pd.Series(dtype=float); lz = R["z"]; z = tb.reindex(lz.index).fillna(lz * 0.7)
+        for nm, p, dv, st in (("S&P 500 mit Dividenden", R.get("p"), R.get("d"), "1871-01-01"), ("Gold", R.get("g"), None, "1971-09-01"), ("Silber", R.get("s"), None, "1971-09-01")):
+            if p is not None and (nm[0] != "S" or nm == "Silber" or dv is not None): DSX["l"].append({"n": nm, **ds_lang(p, dv, z, st)})
+    except Exception as e:
+        DSX["err"].append(f"lange Historie: {str(e)[:80]}")
+    log(f"Gegenprobe datasets: {len(DSX['v'])} Reihen, {len(DSX['l'])} lange Historien" + (", " + "; ".join(DSX["err"]) if DSX["err"] else ""))
+
+
+# v94: Quellen-Liste (Anzeige unter „Mehr“ und in Paket 4): was, später noch kostenlos abrufbar?, wo gesammelt
+QUELLEN = [
+    ["Minutenkurse aller Werte (Yahoo)", "nein, nur etwa 4 Wochen", "Zweig kurse, Ordner m1, täglich"],
+    ["5-Minuten- und Stundenkurse ohne Alpaca (Yahoo)", "nein, 60 Tage bzw. 2 Jahre", "neu ab v94: Ordner kurz, einmalig als Vorgeschichte, danach reichen die Minutenkurse"],
+    ["Minutenkurse US-Aktien ab 2016 (Alpaca)", "unsicher", "Ordner a1m, monatlich, dazu 5-Minuten-Fassung a5m für den Chart"],
+    ["Tageskurse, Dividenden, Splits (Yahoo, Ersatz Stooq)", "ja, aber nicht nach einem Börsen-Abgang", "neu ab v94: Ordner tag, einmal die ganze Historie, dann jedes Jahr die letzten 2 Jahre dazu"],
+    ["Geschäftszahlen Yahoo (Europa, Asien)", "nein, nur die letzten Jahre", "neu ab v94: Ordner sammlung/fund, täglich jede Änderung"],
+    ["Geschäftszahlen und Meldetage der US-Aufsicht SEC", "ja", "neu ab v94: sammlung/fund und sammlung/earn, jede Änderung"],
+    ["Bewertung je Aktie (KGV je Tag)", "nein, eigene Rechnung", "neu ab v94: sammlung/valhist, täglich (vorher nur auf der Webseite)"],
+    ["FRED: Zinsen, Kredit, Arbeitslosigkeit, BIP", "ja, wird aber nachträglich geändert", "neu ab v94: sammlung/baro_src, jede Änderung"],
+    ["COT-Bericht (CFTC)", "ja", "neu ab v94: sammlung/cot, wöchentlich"],
+    ["Live-Mitschrift und Papierdepot", "nein, eigene Rechnung", "neu ab v94: sammlung/live und sammlung/paper, wöchentliche Sicherung (vorher nur auf der Webseite)"],
+    ["Wunschliste und Depot-Werte: Kürzel zur ISIN", "ja", "neu ab v94: sammlung/extra"],
+    ["Shiller (Yale), Kenneth French, Weltbank, multpl", "ja, lange Historie", "nicht nötig, wird je Lauf neu geladen"],
+    ["Sammlung „datasets“ auf GitHub", "ja, mit Verlauf", "nicht nötig"],
+    ["EZB-Zins, Inflation, Arbeitslosigkeit (BLS)", "ja", "nicht nötig"],
+    ["Wechselkurse (Yahoo)", "ja", "nicht gesammelt, jederzeit neu ladbar"]]
 
 
 # ------------------------------------------------------------------ Fundamentaldaten (Version 4)
@@ -2919,6 +3222,7 @@ def crash_baro():
             else:
                 notes.append(f"Shiller-KGV ab {cape.index[-1].strftime('%m/%Y')} geschätzt: Kurs und Gewinnwachstum ({f'{g5 * 100:.1f}'.replace('.', ',')} % pro Jahr) fortgeschrieben")
             cape = pd.concat([cape, ext])
+        BOT_IN["cape"] = cape.copy()      # v94: für die Gegenprobe
         raw["cape"] = cape; S["cape"] = lin(cape, 15, 45)   # v32: bis 45 (Rekord 2000), damit 37 und 50 nicht gleich aussehen
     eq, gdp = col("NCBEILQ027S"), col("GDP")
     q = None
@@ -3181,7 +3485,7 @@ def _tg_prev(name):
 
 
 # ------------------------------------------------------------------ v42/v115: Benachrichtigungen – Einstellungen aus notify.json im Repo (schreibt die App), Telegram und App-Meldungen
-NDEF = {"avd": 1, "fail": 1, "ver": 1, "lb": 1, "ls": 0, "zbd": 1, "zba": 0, "zs": 0, "n3": 0, "crash": 1, "week": 0, "sig": 1}
+NDEF = {"avd": 1, "fail": 1, "ver": 1, "lb": 1, "ls": 0, "zbd": 1, "zba": 0, "zs": 0, "n3": 0, "crash": 1, "week": 0, "sig": 1, "cot": 0}
 
 
 
@@ -5856,6 +6160,10 @@ def tg_aktien(rows, strat_out):
         tg.st["trend"] = tr
     except Exception:
         pass
+    try:   # v94
+        cot_meldung(tg)
+    except Exception as e:
+        log(f"COT-Meldung: {e}")
     now = dt.datetime.utcnow()
     if now.weekday() == 6 or (now.weekday() == 4 and now.hour >= 20):
         wk = now.strftime("%G-%V"); zone = [r for r in rows if r.get("f") and r["f"].get("lo") and r["p"] <= r["f"]["lo"]]
@@ -6079,6 +6387,10 @@ def main():
     if not MF.get("factors") and LT.get("shiller"):
         MF["use"] = [k for k in LT["shiller"].get("use", []) if k != "cape" or MF.get("cape")]
     idx_load()          # v93: Index-Kurse mit Volumen
+    try:
+        cot_load(); cot_view()          # v94
+    except Exception as e:
+        log(f"COT-Bericht: {str(e)[:150]}")
     strat_out = {}
     for key in PSTRATS:
         res = {}
@@ -6558,6 +6870,10 @@ def main():
     except Exception as e:
         log(f"Momentum-Test: {e}")
     hc_main(cal, P, rfd)          # v93: Ehrlichkeits-Check
+    try:
+        ds_main()                 # v94
+    except Exception as e:
+        DSX.setdefault("err", []).append(str(e)[:120]); log(f"Gegenprobe datasets: {str(e)[:150]}")
     ITEST = itest_load("m1")
     live_begin(); t0_ = time.time(); today_ = (dt.datetime.now(dt.timezone.utc).date() - DAY0).days          # v92: Live-Mitschrift aller Strategien
     try:
@@ -6579,7 +6895,7 @@ def main():
     names = {k: meta[k]["n"] for k in meta}
     payload = {"v": APP_VERSION, "updated": now.isoformat(timespec="seconds"), "rows": rows, "strats": STRATS, "pstrats": PSTRATS, "prules": PRULES, "names": names,
                "rf": rf, "rfsrc": rf_src, "infl": infl, "inflsrc": infl_src, "bmsrc": " → ".join(src), "repo": os.environ.get("GITHUB_REPOSITORY", ""),
-               "kq": KQ, "tt5": TT5, "pa": PA, "mom": MOMT, "bot": BOT, "stg": STG, "sav": SAV, "rob": ROB, "lev": LEV, "early": EARLY, "x88": X88, "paper": PAPER, "bnf": BNF, "eck": ECK, "itest": ITEST, "live": LIVE, "hc": HC, "avd": AVD, "avg": AVG, "lstr": LONGS, "tv": tv_out(), "zts": zt_surv(), "zt": {k: {"syms": v["syms"], "n1": len(v["x1"]), "n3": len(v["x3"]), "r1": round(float(np.mean(v["r1"])), 1) if v["r1"] else None, "r3": round(float(np.mean(v["r3"])), 1) if v["r3"] else None,
+               "kq": KQ, "tt5": TT5, "pa": PA, "mom": MOMT, "bot": BOT, "stg": STG, "sav": SAV, "rob": ROB, "lev": LEV, "early": EARLY, "x88": X88, "paper": PAPER, "bnf": BNF, "eck": ECK, "itest": ITEST, "live": LIVE, "hc": HC, "cot": COTX, "dsx": DSX, "quellen": QUELLEN, "avd": AVD, "avg": AVG, "lstr": LONGS, "tv": tv_out(), "zts": zt_surv(), "zt": {k: {"syms": v["syms"], "n1": len(v["x1"]), "n3": len(v["x3"]), "r1": round(float(np.mean(v["r1"])), 1) if v["r1"] else None, "r3": round(float(np.mean(v["r3"])), 1) if v["r3"] else None,
                           "x1": round(float(np.mean(v["x1"])), 1) if v["x1"] else None, "x3": round(float(np.mean(v["x3"])), 1) if v["x3"] else None,
                           "m1": round(float(np.median(v["x1"])), 1) if v["x1"] else None, "m3": round(float(np.median(v["x3"])), 1) if v["x3"] else None,
                           "w1": round(sum(1 for x in v["x1"] if (x > 0) == (k[1] == "b")) / len(v["x1"]) * 100) if v["x1"] else None,
@@ -7171,7 +7487,7 @@ button:active, .obtn:active, .chip:active, [role="button"]:active { filter: brig
   // ---------- Benachrichtigungen
   const NT = {
     Aktien: [['fail', 'Lauf fehlgeschlagen', 1], ['ver', 'Update fertig (neue Version online)', 1], ['zbd', 'Depotwert oder Favorit in der Kaufzone', 1], ['crash', 'Crash-Barometer „hoch“, Trendbruch, Welt-ETF unter 10-Monats-Linie', 1],
-      ['avd', 'Altersvorsorge: umschichten (gewählte Strategie)', 1], ['lb', 'Kauf-Limit erreicht oder nah (Depot und Favoriten)', 1], ['ls', 'Verkaufs-Limit erreicht oder nah (nur Depot, vorerst nur zur Info)', 0], ['zba', 'Andere Aktie in der Kaufzone', 0], ['zs', 'Aktie in der Verkaufszone', 0], ['n3', 'Alle 3 Kauf-Hürden erfüllt', 0], ['week', 'Wochenbericht', 0]],
+      ['avd', 'Altersvorsorge: umschichten (gewählte Strategie)', 1], ['lb', 'Kauf-Limit erreicht oder nah (Depot und Favoriten)', 1], ['ls', 'Verkaufs-Limit erreicht oder nah (nur Depot, vorerst nur zur Info)', 0], ['zba', 'Andere Aktie in der Kaufzone', 0], ['zs', 'Aktie in der Verkaufszone', 0], ['n3', 'Alle 3 Kauf-Hürden erfüllt', 0], ['cot', 'COT-Bericht: große Spekulanten drehen oder sind extrem (Gold, Silber, S&P 500)', 0], ['week', 'Wochenbericht', 0]],
     Krypto: [['fail', 'Lauf fehlgeschlagen', 1], ['ver', 'Update fertig (neue Version online)', 1], ['sig', 'Bitcoin-Signal der Haupt-Strategie (Kauf, Verkauf, Stop, Nachkauf)', 1], ['hl', 'Top-Trader (Hyperliquid) wechseln stark die Seite bei Bitcoin oder Ether', 1], ['hlaus', 'Hyperliquid-Lauf fällt aus', 1], ['week', 'Wochenbericht', 0]]};
   const NC = {}, NS = {};   // geladene Einstellungen je Sparte, Speicher-Status
   async function nLoad(app){ if (!tok()) return; NS[app] = 'lädt …'; paint();
@@ -7254,7 +7570,7 @@ button:active, .obtn:active, .chip:active, [role="button"]:active { filter: brig
   const etaTxt = j => { if (!['run', 'rwait'].includes(j.st) || !j.dur || !j.rs) return ''; const left = (j.dur * 1000 - (j.st === 'run' ? Date.now() - j.rs : 0)) / 60000;
     return left > 0 ? `noch ca. ${Math.max(1, Math.round(left))} Min.` : 'dauert länger als sonst'; };
   // v62/130/45: Kursarchiv – eigene Steuerdatei kurse.yml in beiden Repos, sammelt täglich Minutenkurse in den Zweig „kurse“
-  const KURSE_YML = "# Kursarchiv – Minutenkurse sammeln (eigener kleiner Lauf, getrennt vom großen) – Stand v63/v131 · Finanzen 46: macht von selbst weiter, bis die Historie komplett ist · Finanzen 55: 240 Min statt 300, damit GitHub den Lauf nicht abbricht\nname: Kursarchiv\n\non:\n  schedule:\n    - cron: \"41 6 * * *\"   # täglich früh (UTC), nach US-Börsenschluss\n  workflow_dispatch:\n\npermissions:\n  contents: write\n  actions: write      # nur um sich selbst noch einmal zu starten, solange Historie fehlt\n\nconcurrency:\n  group: kurse\n  cancel-in-progress: false\n\njobs:\n  archiv:\n    runs-on: ubuntu-latest\n    timeout-minutes: 340\n    steps:\n      - name: Code holen\n        uses: actions/checkout@v4\n        with:\n          path: code\n      - name: Archiv-Zweig vorbereiten (nur die Liste, ohne die Dateien herunterzuladen)\n        env:\n          TOKEN: ${{ github.token }}\n        run: |\n          URL=\"https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}\"\n          if git ls-remote --exit-code --heads \"$URL\" kurse >/dev/null 2>&1; then\n            git clone -q --depth 1 --filter=blob:none --no-checkout --branch kurse \"$URL\" data\n            cd data && git reset -q\n            git ls-tree -r -l HEAD > ../vorhanden.txt\n            git checkout HEAD -- m1/status.json 2>/dev/null || true\n            git checkout HEAD -- k1m/status.json 2>/dev/null || true\n          else\n            mkdir data && cd data && git init -q -b kurse && git remote add origin \"$URL\" && : > ../vorhanden.txt\n          fi\n          git config user.name \"Kursarchiv\"\n          git config user.email \"kursarchiv@users.noreply.github.com\"\n      - name: Minutenkurse holen und speichern\n        env:\n          ALPACA_KEY: ${{ secrets.ALPACA_KEY }}\n          ALPACA_SECRET: ${{ secrets.ALPACA_SECRET }}\n          ARCHIV_MIN: \"240\"\n        run: python3 code/update.py --archiv data\n      - name: Weitermachen, falls noch Historie fehlt\n        env:\n          GH_TOKEN: ${{ github.token }}\n        run: |\n          python3 -c \"import json,os,sys;L=[json.load(open(p)) for p in ('data/m1/status.json','data/k1m/status.json') if os.path.exists(p)];s=L[0] if L else {};m=s.get('more') or (s.get('alpaca') or {}).get('more');sys.exit(0 if m and s.get('new',0)>0 else 1)\" && gh workflow run kurse.yml --ref main -R \"$GITHUB_REPOSITORY\" && echo \"nächster Lauf gestartet\" || echo \"fertig – kein weiterer Lauf nötig\"\n";
+  const KURSE_YML = "# Kursarchiv – Minutenkurse sammeln (eigener kleiner Lauf, getrennt vom großen) – Stand v63/v131 · Finanzen 46: macht von selbst weiter, bis die Historie komplett ist · Finanzen 55: 240 Min statt 300, damit GitHub den Lauf nicht abbricht · Aktien 94: Liste ohne Dateigrößen (sonst lädt git jede Datei einzeln und der Lauf hängt stundenlang)\nname: Kursarchiv\n\non:\n  schedule:\n    - cron: \"41 6 * * *\"   # täglich früh (UTC), nach US-Börsenschluss\n  workflow_dispatch:\n\npermissions:\n  contents: write\n  actions: write      # nur um sich selbst noch einmal zu starten, solange Historie fehlt\n\nconcurrency:\n  group: kurse\n  cancel-in-progress: false\n\njobs:\n  archiv:\n    runs-on: ubuntu-latest\n    timeout-minutes: 340\n    steps:\n      - name: Code holen\n        uses: actions/checkout@v4\n        with:\n          path: code\n      - name: Archiv-Zweig vorbereiten (nur die Liste, ohne die Dateien herunterzuladen)\n        env:\n          TOKEN: ${{ github.token }}\n        run: |\n          URL=\"https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}\"\n          if git ls-remote --exit-code --heads \"$URL\" kurse >/dev/null 2>&1; then\n            git clone -q --depth 1 --filter=blob:none --no-checkout --branch kurse \"$URL\" data\n            cd data && git reset -q\n            git ls-tree -r HEAD > ../vorhanden.txt\n            git checkout HEAD -- m1/status.json 2>/dev/null || true\n            git checkout HEAD -- k1m/status.json 2>/dev/null || true\n          else\n            mkdir data && cd data && git init -q -b kurse && git remote add origin \"$URL\" && : > ../vorhanden.txt\n          fi\n          git config user.name \"Kursarchiv\"\n          git config user.email \"kursarchiv@users.noreply.github.com\"\n      - name: Minutenkurse holen und speichern\n        env:\n          ALPACA_KEY: ${{ secrets.ALPACA_KEY }}\n          ALPACA_SECRET: ${{ secrets.ALPACA_SECRET }}\n          ARCHIV_MIN: \"240\"\n        run: python3 code/update.py --archiv data\n      - name: Weitermachen, falls noch Historie fehlt\n        env:\n          GH_TOKEN: ${{ github.token }}\n        run: |\n          python3 -c \"import json,os,sys;L=[json.load(open(p)) for p in ('data/m1/status.json','data/k1m/status.json') if os.path.exists(p)];s=L[0] if L else {};m=s.get('more') or (s.get('alpaca') or {}).get('more');sys.exit(0 if m and s.get('new',0)>0 else 1)\" && gh workflow run kurse.yml --ref main -R \"$GITHUB_REPOSITORY\" && echo \"nächster Lauf gestartet\" || echo \"fertig – kein weiterer Lauf nötig\"\n";
   let arcMsg = '', arcSt = {};
   async function arcSetup(){ arcMsg = 'richte ein …'; paint(); const out = [];
     for (const app of ['Aktien', 'Krypto']) { const repo = REPOS[app], path = '.github/workflows/kurse.yml';
@@ -7734,8 +8050,8 @@ function tvHtml(){ const V = D.tv || {}, I = V.idx || {}, S = V.stk || {}, X = V
 const MESS = ['allw', 'holdsp', 'holdnq'], MCOL = {allw: '#eab308', holdsp: '#fb7185', holdnq: '#38bdf8'};
 const KPAL = ['#0f9d8a', '#6366f1', '#f59e0b', '#ec4899', '#0ea5e9', '#84cc16', '#a855f7', '#f97316', '#14b8a6', '#ef4444', '#22c55e', '#8b5cf6', '#06b6d4', '#d946ef', '#facc15', '#10b981', '#f43f5e', '#3b82f6', '#a3e635', '#fb923c', '#c084fc', '#2dd4bf', '#e11d48', '#65a30d'];
 const KCOL = k => MCOL[k] || (k.startsWith('tt:') || k.startsWith('it:') ? KPAL[[...k].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7) % KPAL.length] : KPAL[Math.max(0, Object.keys(D.pstrats || {}).filter(x => !MESS.includes(x)).indexOf(k)) % KPAL.length]);
-const ACOL = {'SXRV.DE': '#60a5fa', ALLW: '#34d399', 'SXR8.DE': '#a78bfa', NQ2X: '#1d4ed8', SP2X: '#7c3aed', 'EXS1.DE': '#f59e0b', 'EXSA.DE': '#f472b6', 'IS3N.DE': '#fb923c', '4GLD.DE': '#eab308', cash: '#94a3b8', Aktien: '#14b8a6', mix: '#e879f9'};
-const ANM = {'SXRV.DE': 'Nasdaq 100', ALLW: 'Welt', 'SXR8.DE': 'S&P 500', NQ2X: 'Nasdaq 2×', SP2X: 'S&P 2×', 'EXS1.DE': 'DAX', 'EXSA.DE': 'Europa', 'IS3N.DE': 'Schwellenländer', '4GLD.DE': 'Gold', cash: 'Geldmarkt', Aktien: 'Einzelaktien', mix: 'gemischt'};
+const ACOL = {'SXRV.DE': '#60a5fa', ALLW: '#34d399', 'SXR8.DE': '#a78bfa', NQ2X: '#1d4ed8', SP2X: '#7c3aed', 'EXS1.DE': '#f59e0b', 'EXSA.DE': '#f472b6', 'IS3N.DE': '#fb923c', '4GLD.DE': '#eab308', 'PHAG.L': '#cbd5e1', cash: '#94a3b8', Aktien: '#14b8a6', mix: '#e879f9'};
+const ANM = {'SXRV.DE': 'Nasdaq 100', ALLW: 'Welt', 'SXR8.DE': 'S&P 500', NQ2X: 'Nasdaq 2×', SP2X: 'S&P 2×', 'EXS1.DE': 'DAX', 'EXSA.DE': 'Europa', 'IS3N.DE': 'Schwellenländer', '4GLD.DE': 'Gold', 'PHAG.L': 'Silber', cash: 'Geldmarkt', Aktien: 'Einzelaktien', mix: 'gemischt'};
 const CAP = () => Math.max(0, +(store('cap') || 10000) || 0), SPR = () => Math.max(0, +(store('spar') || 0) || 0);
 // Kurve (Start 10.000) → mit Startkapital und monatlichem Sparplan; Rate kauft am ersten Kurspunkt jedes neuen Monats Anteile der Strategie (Steuer dabei nur näherungsweise)
 function scaleC(c){ if (!c || c.length < 2) return {d: c || [], paid: CAP(), end: 0}; const C = CAP(), S = SPR(); let u = C / c[0][1], paid = C, lastM = new Date(c[0][0] * 864e5).getUTCMonth(); const d = [];
@@ -7817,6 +8133,35 @@ function tradeX(){ const T = D.tt5 || {}, R0 = tradeRows(), M = [], R = []; cons
   [...M, ...R].forEach(r => { r.live = (lvOf('tr', r.k) || {}).r; const c = TRC(r.k); if (c) { const m = mddInfo(c); r.mhi = m.hi; r.mlo = m.lo; if (r.dd == null) { r.dd = -m.mdd; r.mdd = m.mdd; } } }); return {M, R}; }
 const TRC = k => { if (k && k.startsWith('it:')) { const [, sy, r] = k.split(':'), q = ((D.itest || {}).syms || {})[sy]; if (!q) return null; if (r === 'H') return q.hc || null; const x = q.s && q.s[r] && q.s[r].all; return x && x.c ? x.c : null; }
   const T = D.tt5 || {}, m = {'tt:L': T.L, 'tt:N': T.N, 'tt:Nx': T.Nx, 'tt:H': T.H && T.H.all, 'tt:Hx': T.Hx && T.Hx.all}[k]; return m && m.c ? m.c : null; };
+// v94: COT-Bericht – nur Beobachtung
+const cotK = () => { const K = Object.keys(D.cot || {}), k = store('cotk'); return K.includes(k) ? k : K[0]; }, cotN = v => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(Math.round(v)).toLocaleString('de-DE');
+const cotSeite = v => v > 0 ? 'mehr Käufe (long)' : 'mehr Verkäufe (short)', CGELB = '#eab308';
+function cotLage(o){ return (o.lage == null ? '' : o.z > 0 ? `<b>sehr optimistisch</b>: ${o.lage} von 100` : o.z < 0 ? `<b>sehr pessimistisch</b>: ${o.lage} von 100` : `${o.lage} von 100, nichts Extremes`); }
+function cotHtml(){ const K = Object.keys(D.cot || {}); if (!K.length) return ''; const k = cotK(), o = D.cot[k]; setTimeout(cotDraw, 0);
+  return `<h2>Beobachtung: Wer setzt auf Gold und Silber?</h2><div class="card" id="cotbox"><div class="ctl"><span class="seg">${K.map(x => `<button data-cotk="${x}" class="${x === k ? 'on' : ''}">${esc(D.cot[x].n)}</button>`).join('')}</span></div>
+    <div class="ctl" style="margin-top:12px"><span>Große Spekulanten</span><b class="${cls(o.net)}">${cotN(o.net)}</b></div><small class="mut">${cotSeite(o.net)} · ${hcDe(o.p)} % aller Kontrakte · zur Vorwoche ${cotN(o.chg)}</small>
+    <div class="ctl" style="margin-top:8px"><span>Produzenten und Händler</span><b class="${cls(o.cnet)}">${cotN(o.cnet)}</b></div><small class="mut">${cotSeite(o.cnet)} · ${hcDe(o.cp)} % aller Kontrakte · sichern meist nur ihr Geschäft ab</small>
+    <p class="note" style="margin:10px 0 0">Lage der Spekulanten in den letzten 3 Jahren: ${cotLage(o)}. Richtung: ${o.auf ? 'zuletzt mehr' : 'zuletzt weniger'} Käufe als im Schnitt des letzten halben Jahres.</p>
+    <div class="chart" id="cotc" style="height:200px;margin-top:8px"></div><div class="tstrip" id="cots">${HINT()}</div><div class="legend"><span><i style="background:var(--acc)"></i>Große Spekulanten</span><span><i style="background:${CGELB}"></i>Produzenten und Händler</span><span class="mut">Käufe minus Verkäufe in % aller Kontrakte</span></div>
+    ${o.ev.length ? `<details style="margin-top:8px"><summary>Letzte Wechsel</summary>${o.ev.map(e => `<p class="note" style="margin:6px 0 0">${dstr(e[0])}: Spekulanten ${esc(e[1])}</p>`).join('')}</details>` : ''}
+    <p class="note">COT-Bericht der US-Aufsicht CFTC, Stand ${dstr(o.at)}. Er erscheint immer freitags mit dem Stand vom Dienstag. Nur zum Beobachten, kein Kaufsignal. Ob Regeln daraus etwas taugen, steht oben im Ehrlichkeits-Check (vier Strategien mit „COT“).</p></div>`; }
+function cotDraw(){ const el = $('cotc'), o = (D.cot || {})[cotK()]; if (!el || !o || el.childElementCount) return;
+  lineChart(el, [{col: ACC(), nm: 'Große Spekulanten', d: o.d.map(x => [x[0], x[1]]), area: false}, {col: CGELB, nm: 'Produzenten und Händler', d: o.d.map(x => [x[0], x[2]]), w: 1.5}], {strip: $('cots'), noMeasure: 1, fmt: v => v.toLocaleString('de-DE', {maximumFractionDigits: 1}) + ' %'}); }
+document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('[data-cotk]'); if (!b) return; store('cotk', b.dataset.cotk); const x = $('cotbox'), y = window.scrollY; if (x) { const h = document.createElement('div'); h.innerHTML = cotHtml(); x.replaceWith(h.querySelector('#cotbox')); window.scrollTo(0, y); } });
+function dsText(){ const X = D.dsx || {}, F = x => `${hcDe(x[0])} % p.a., Rückgang ${hcDe(x[1])} %, ${hcDe(x[2])} Wechsel/J.`; let o = '\n== GEGENPROBE MIT DER SAMMLUNG „DATASETS“ (v94) ==\nReihe | dort von–bis | bisherige Quelle (bis) | gemeinsame Monate | mittlere Abweichung | größte Abweichung (Monat) | letzter Monat | Anteil deutlich anders\n';
+  (X.v || []).forEach(v => { const u = v.pkt ? ' Punkte' : ' %'; o += `${v.n} | ${v.von}–${v.bis} | ${v.alt} (${v.altbis}) | ${v.m} | ${hcDe(v.med)}${u} | ${hcDe(v.max)}${u} (${v.am}) | ${hcDe(v.neu)}${u} | ${v.nd} %\n`; });
+  if ((X.l || []).length) o += '\nLange Historie, Monatswerte, nach Steuern (26,4 %, 1.000 € frei) und 0,1 % je Kauf/Verkauf: 10-Monats-Linie gegen Halten. Handel erst einen Monat nach dem Signal, weil die Quelle Monatsmittel enthält. Tagesgeld: US-Kurzfristzins, vor 1934 geschätzt (70 % des langen Zinses). Vor 1957 gab es keinen kaufbaren S&P-500-Fonds.\n';
+  (X.l || []).forEach(l => { o += `${l.n}, ${l.von} bis ${l.bis}\n  Halten: ${F(l.h[0])} | bis ${l.mit}: ${F(l.h[1])} | ab ${l.mit}: ${F(l.h[2])}\n  10-Monats-Linie: ${F(l.s[0])} | bis ${l.mit}: ${F(l.s[1])} | ab ${l.mit}: ${F(l.s[2])}\n`; });
+  if ((X.err || []).length) o += 'Hinweise: ' + X.err.join(' · ') + '\n'; return o; }
+function cotText(){ const C = D.cot || {}; let o = '\n== COT-BERICHT (v94, CFTC, nur Futures, nur Beobachtung) ==\n'; if (!Object.keys(C).length) return o + 'Noch keine Daten.\n';
+  Object.values(C).forEach(x => { o += `${x.n}: Stand ${dstr(x.at)}, ${x.w} Wochen seit ${dstr(x.ab)} · Große Spekulanten netto ${cotN(x.net)} (${hcDe(x.p)} %, zur Vorwoche ${cotN(x.chg)}), Lage 3 Jahre ${x.lage} von 100 · Produzenten/Händler netto ${cotN(x.cnet)} (${hcDe(x.cp)} %)\n` + x.ev.map(e => `  ${dstr(e[0])}: Spekulanten ${e[1]}\n`).join(''); });
+  return o + 'Strategien daraus: stehen oben im Ehrlichkeits-Check (Namen mit „COT“), Gold und Silber ohne Teilfreistellung, 0,4 % Kosten im Jahr. Gehandelt frühestens am Dienstag nach der Veröffentlichung. Der S&P 500 ist nur zur Beobachtung dabei, dafür gibt es keinen Strategie-Test.\n'; }
+const quText = () => '\n== DATENQUELLEN: WAS WIRD DAUERHAFT GESAMMELT? (v94) ==\nQuelle | später noch kostenlos abrufbar? | Speicherort\n' + (D.quellen || []).map(q => q.join(' | ')).join('\n') + '\n';
+let SPST = null;
+async function spLoad(){ if (SPST) return; SPST = {}; try { const own = location.hostname.split('.')[0], rp = D.repo || (own + '/Aktien-Dashboard'); SPST = await (await fetch(`https://raw.githubusercontent.com/${rp}/kurse/m1/status.json?t=${Date.now()}`)).json(); } catch (e) { SPST = {e: 1}; } const b = $('spbox'); if (b) b.innerHTML = spHtml(); }
+function spHtml(){ const s = SPST || {}; if (!s.ordner) return `<p class="note" style="margin-top:0">${s.e ? 'Speicherstand gerade nicht lesbar.' : s.run ? 'Speicherstand je Ordner kommt mit dem nächsten Kursarchiv-Lauf.' : 'lädt …'}</p>`; const N = {m1: 'Minutenkurse alle Werte', a1m: 'US-Minutenkurse ab 2016', a5m: 'US-Kurse, 5 Minuten', tag: 'Tageskurse', kurz: 'Vorgeschichte', sammlung: 'Kennzahlen, COT'};
+  return Object.entries(s.ordner).map(([k, v]) => `<div class="ctl" style="margin-top:6px"><span>${N[k] || esc(k)}</span><b>${Math.round(v).toLocaleString('de-DE')} MB</b></div>`).join('') + `<div class="ctl" style="margin-top:8px;border-top:1px solid var(--line);padding-top:8px"><b>zusammen</b><b>${Math.round(s.mb).toLocaleString('de-DE')} MB</b></div><p class="note">Richtwert je Repo: etwa 1.000 MB.${s.mb > 900 ? ' Der ist fast erreicht. Für die Minutenkurse ist ein eigenes öffentliches Daten-Repo je Jahr vorbereitet.' : ''} Letzte Sammlung: ${esc(s.run)}</p>`; }
+const quHtml = () => { setTimeout(spLoad, 0); return `<h2>Gesammelte Daten</h2><div class="card"><div id="spbox">${spHtml()}</div><details style="margin-top:8px"><summary>Alle Quellen (${(D.quellen || []).length})</summary>${(D.quellen || []).map(q => `<p class="note" style="margin:10px 0 0"><b>${esc(q[0])}</b><br>Später noch kostenlos abrufbar: ${esc(q[1])}<br>${esc(q[2])}</p>`).join('')}</details></div>`; };
 function stratListHtml(){ if (!STR) { strLoad().then(() => { if (tab === 'strat') render(); }); return '<div class="card note">lädt …</div>'; }
   const LT = rowsX('lt'); if (!LT.R.length) return '<div class="card">Noch keine Daten.</div>'; const best = LT.R[0], AVX = rowsX('av'), TRX = tradeX();
   shownOf('lt', [...LT.R.slice(0, 3).map(r => r.k), 'allw', 'holdnq']); shownOf('av', [...AVX.R.slice(0, 3).map(r => r.k), 'allw', 'holdnq']); shownOf('tr', ['tt:L', 'tt:N', 'tt:H']);
@@ -7835,6 +8180,7 @@ function stratListHtml(){ if (!STR) { strLoad().then(() => { if (tab === 'strat'
     <div class="card" style="padding:6px 14px">${tblX('lt', LT.M, LT.R, moreOpen, 1)}
       <p class="note">Reihenfolge fest nach Langfrist-Wertung (5-Jahres-Abschnitte vor dem All-World, Vorsprung pro Jahr, 10 Jahre, Rückgang). Oben die Messlatten. Alles nach Steuern. Schalter vorn = Linie im Chart (mehrere möglich), Antippen der Zeile = Regeln, Trades und Bilanz. Rechts der heutigen Linie: Ausblick 30 Jahre aus der langen Geschichte seit 1929 (keine Vorhersage).${SPR() ? ' Mit Sparplan: Rendite = Endwert ÷ eingezahlt; Steuer beim Sparplan nur näherungsweise.' : ''}${lvNote}</p></div>
     ${hcHtml([...LT.R, ...rowsA(true)])}
+    ${cotHtml()}
     ${AVX.R.length ? `<h2>Altersvorsorgedepot · Top 5</h2>${chartCard('av')}<div class="card" style="padding:6px 14px">${tblX('av', AVX.M, AVX.R.map(r => ({...r, tag: (localStorage.getItem('ak_avd_strat') || '') === r.k ? ' <span class="tag">gewählt</span>' : ''})), moreAV, 2)}
       <p class="note">So gerechnet, wie es im Altersvorsorgedepot läuft: <b>ohne Abgeltungsteuer</b> und nur ETF-Strategien <b>ohne Hebel</b>. Zulage nicht eingerechnet (bei jeder Strategie gleich). Welche Regel dein Altersvorsorgedepot fährt, stellst du im Depot unter „Altersvorsorge“ ein.</p></div>` : ''}
     ${TRX.R.length ? `<h2>Trading · kurzfristig</h2>${chartCard('tr')}<div class="card" style="padding:6px 14px">${isPC() ? sTab2('tr', trCols, TRX.M, moreTR ? TRX.R : TRX.R.slice(0, 5), TRX.R.length > 5 ? `<button class="more" data-more="3">${moreTR ? '▴ nur Top 5' : `▾ weitere Tests (${TRX.R.length - 5})`}</button>` : '')
@@ -8241,7 +8587,7 @@ function rep3(){ const A = D.rows.filter(r => r.art === 'A'), W = A.filter(r => 
     if (!ALL.length) o += `Noch kein Ergebnis${H.err ? ': ' + H.err : ''}\n`;
     else { o += `Stand ${H.day} · getestete Varianten: ${H.N} (etwa ${H.Ne} unabhängige) · ${H.runs} Zufalls-Läufe je Strategie · Signal nach Börsenschluss, Handel am Folgetag, 0,1 % je Kauf/Verkauf, Steuer 26,4 % mit Teilfreistellung und 1.000 € Pauschbetrag.\nGesamt: bestanden = nichts durchgefallen und mindestens 3 von 5 bestanden · durchgefallen = 2 oder mehr durchgefallen · sonst knapp.\nGrenzen: Blind-Test bestanden ab Rendite von Halten (knapp: höchstens 1 Punkt darunter bei höchstens ¾ des Rückgangs) · Zufall und Glückstreffer-Abzug ab 95 % (knapp ab 80 %) · Rückgang höchstens 80 % des Rückgangs von Halten (knapp bis gleich) · Nachbarwerte höchstens 1 Punkt schlechter (knapp bis 2).\n`;
       ALL.forEach(k => { const x = S[k]; o += `\n${PS[k]}: ${W(x.g).toUpperCase()}${x.teil ? ' (nur zum Teil prüfbar)' : ''} · ${x.src} ${x.von} bis ${x.bis}\n${v5(k)}\n` + Object.keys(HCN).filter(t => (x.p || {})[t]).map(t => `  ${HCN[t]}: ${hcTxt(x, t)}`).join('\n') + '\n' + (x.net ? `  Nach Steuern: ${Q(x.net)} | Halten: ${Q(x.hold)}${x.l200 ? ` | 200-Tage-Linie: ${Q(x.l200)}` : ''} | Teilung ${x.mit}, investiert ${x.inv} % der Zeit\n` : ''); });
-      o += `\n== DURCHSCHNITTSPREIS NACH VOLUMEN (v93, 252 Handelstage) ==\nHandelsmengen reichen zurück bis: S&P 500 ${H.vsp}, Nasdaq 100 ${H.vnq} (Yahoo, kostenlos). Ergebnisse stehen oben bei den vier Regeln „Durchschnittspreis“. Grobe Schätzung, kein echter Einstandspreis.\n`; } }
+      o += cotText() + dsText(); o += `\n== DURCHSCHNITTSPREIS NACH VOLUMEN (v93, 252 Handelstage) ==\nHandelsmengen reichen zurück bis: S&P 500 ${H.vsp}, Nasdaq 100 ${H.vnq} (Yahoo, kostenlos). Ergebnisse stehen oben bei den vier Regeln „Durchschnittspreis“. Grobe Schätzung, kein echter Einstandspreis.\n`; } }
   { const G = (D.live || {}).g || {}, z = v => (v > 0 ? '+' : '') + (Math.round(v * 100) / 100).toLocaleString('de-DE'), NM = {allw: 'All-World', holdsp: 'S&P 500', holdnq: 'Nasdaq 100'};   // v92
     o += `\n== LIVE-MITSCHRIFT ALLER STRATEGIEN (v92, ab ${dstr(LV0())}, ohne Rückblick, ohne Handeln) ==\nJede Strategie startet am Stichtag neu mit 10.000 € nach unveränderten Regeln; abgeschlossene Tage werden nie mehr geändert. Ergebnis seit Start · Unterschied zu Halten im selben Zeitraum (Prozentpunkte)\n`;
     const line = (nm, x) => `${nm}: ` + (x ? `${z(x.r)} % (${dstr(x.s)}–${dstr(x.d)})` + (Object.keys(x.h).length ? ' · ' + Object.keys(x.h).map(m => `gegen ${NM[m] || 'Halten'} ${z(x.r - x.h[m])}`).join(' · ') : '') : 'noch kein Stand') + '\n';
@@ -8316,7 +8662,7 @@ function rep3(){ const A = D.rows.filter(r => r.art === 'A'), W = A.filter(r => 
 function rep4(){ let o = `\n== DATEN & FEHLER ==\nWerte geladen: ${D.rows.length} · mit Bewertung: ${D.nval} · Laufzeit ${D.secs} s\nMesslatte: ${D.bmsrc} · Zins: ${D.rfsrc} · Inflation: ${D.inflsrc}\nWunschliste: ${(D.wish || []).join(' · ') || '–'}\n`;
   const bad = (D.log || []).filter(x => !/: ok \(|Strategie .*fertig/.test(x)); o += `\nProtokoll (ohne erfolgreiche Werte), ${bad.length} Zeilen:\n` + bad.join('\n') + '\n';
   const old = D.rows.filter(r => r.d < Math.floor(new Date(D.updated) / 864e5) - 6); if (old.length) o += '\nKurse älter als 6 Tage: ' + old.map(r => `${r.sym} (${dstr(r.d)})`).join(', ') + '\n';
-  return o; }
+  return o + quText(); }
 // v87: alle Werte der Strategieseite (wie in den Tabellen, mit dem eingestellten Zeitraum, Startkapital und Sparplan) – zum Nachprüfen
 function tabText(){ const f = v => v == null || !isFinite(v) ? '–' : (Math.round(v * 10) / 10).toLocaleString('de-DE'), e0 = v => v == null ? '–' : Math.round(v).toLocaleString('de-DE') + ' €';
   let o = `\n== STRATEGIESEITE: TABELLENWERTE (v87) – Zeitraum ab ${AST()}, Startkapital ${e0(CAP())}, Sparplan ${e0(SPR())}/Monat ==\n`;
@@ -8342,6 +8688,7 @@ function moreHtml(){ const edit = D.repo ? `https://github.com/${D.repo}/edit/ma
       <input type="file" id="fBk" accept=".json,application/json" hidden>
       <p class="note">Scalable: im Browser unter Transaktionen „Export CSV“. Die Datei wird nur hier im Browser gelesen. Bereits übernommene Trades werden beim nächsten Einlesen erkannt und nicht doppelt gezählt.</p></div>
     <h2>Wert fehlt?</h2><div class="card"><p class="note" style="margin:0">Trag die ISIN, WKN oder das Kürzel in die Datei <b>wunsch.txt</b> im Repo ein (eine Zeile je Wert). Ab dem nächsten Lauf steht er unter „Wunschliste“.${edit ? ` <a href="${edit}" target="_blank" rel="noopener">wunsch.txt bearbeiten ↗</a>` : ''}</p>${D.wish && D.wish.length ? `<p class="note">Letzter Lauf: ${D.wish.map(esc).join(' · ')}</p>` : ''}</div>
+    ${quHtml()}
     <h2>So wird gerechnet</h2><div class="card note" style="margin-top:0">Kurse: Yahoo Finance (Ersatz Stooq), in Euro, dividendenbereinigt. Messlatte All-World: ${esc(D.bmsrc)} (verkettet). Bargeld/Tagesgeld: ${esc(D.rfsrc)}. Inflation: ${esc(D.inflsrc)}.<br>Steuer: Abgeltungsteuer ${String(D.tax.rate * 100).replace('.', ',')} %, Sparerpauschbetrag ${D.tax.free} €, Verlustvortrag, ETFs mit 30 % Teilfreistellung, offene Gewinne am Ende so gerechnet, als würde heute verkauft. Gebühr ${D.tax.fee * 100} % je Trade. Gold- und Rohstoff-ETCs vereinfacht wie Aktien besteuert. Signale zum Tagesschluss.<br>Keine Anlageberatung.</div>
     ${fails.length ? `<details class="card"><summary>Datenprobleme im letzten Lauf (${fails.length})</summary><p class="note">${fails.map(esc).join('<br>')}</p></details>` : ''}
     <footer>Aktien · Version __VER__</footer>`; }

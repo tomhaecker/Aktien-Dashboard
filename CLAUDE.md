@@ -43,3 +43,7 @@ Siehe `NOTIZEN.md`.
 ## Berichte
 
 Die App erzeugt Berichte für Claude in Paketen 1–5 (5 = alles). Neue Auswertungen bekommen dort einen eigenen Abschnitt. Wenn du Zahlen aus echten Läufen brauchst, sag Tom, welches Paket er schicken soll.
+
+## Dauerregeln (ergänzt 28.12.2026)
+- Daten sammeln: Alles, was abgerufen wird und später nicht mehr (kostenlos) abrufbar ist, wird immer mitgespeichert und über die Zeit gesammelt (eigene Zweige wie hl-daten/kurse; öffentlich nur ohne Beträge/Positionen). Neue Quellen von Anfang an so bauen. Speichern ohne Verlust: nichts wegwerfen oder vergröbern (Minutenwerte bleiben), sondern gepackt speichern (z. B. gzip) und so, dass die Git-Historie nicht unnötig wächst. Wird ein Repo zu groß (Richtwert ab ca. 1 GB), Archive in eigene öffentliche Daten-Repos auslagern, z. B. eins pro Jahr – nur Kurs-/Marktdaten, nie Beträge/Positionen; muss Tom dafür ein Repo anlegen oder einen Schlüssel erweitern, sagt Claude Code ihm das vorher.
+- Ehrlich testen: Jede neue Strategie läuft automatisch durch den Ehrlichkeits-Check (Walk-Forward auf ungesehenen Zeiträumen, Zufallsvergleich, Stabilität der Einstellungen, Mehrfach-Test-Strafe) und wird immer nach Kosten und Steuer gerechnet, nie nur brutto.
