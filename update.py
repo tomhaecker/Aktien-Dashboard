@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 94 – 28.12.2026 18:02
-APP_VERSION = "94 (28.12.2026 18:02)"
+# Aktien-Dashboard – Version 95 – 28.12.2026 19:12
+APP_VERSION = "95 (28.12.2026 19:12)"
 
 # ------------------------------------------------------------------ Kursarchiv (Minutenkurse) – eigener kleiner Lauf, nur Python-Bordmittel (v62/v130, v63/v131: Alpaca + schlanker Abruf)
 #   Aufruf: python3 update.py --archiv <ordner>   (Steuerdatei .github/workflows/kurse.yml, einmal täglich)
@@ -276,45 +276,61 @@ if len(_sys.argv) > 2 and _sys.argv[1] == "--archiv":
     _NEW, _DEL = [], []
     _ALP = {}
     _GIT = _os.path.isdir(_os.path.join(_OUT, ".git"))
-    # v94: eigenes Daten-Repo je Jahr (aktien-daten-JJJJ): derselbe Code sammelt dort nur die Minutenkurse dieses Jahres. Läuft es, spart sie sich der Zweig „kurse“ hier.
-    _EIG = _RN.lower().startswith("aktien-daten"); _QRN = "Aktien-Dashboard" if _EIG else _RN; _AKT = _EIG or "Aktien" in _RN
-    _AHAVE = {}
-    for _p in _HAVE:
-        if _p.startswith("a1m/"): _AHAVE.setdefault(_p[4:5], []).append(_p)
+    _AKT = "Aktien" in _RN; _AHAVE = {}
     # v94: Dateigrößen: „git ls-tree -l“ holte dafür jede Datei einzeln aus dem Netz (Stunden!). Jetzt nur noch die Namen, die Größe zählt der Lauf auf dem letzten Stand weiter.
     _KNOWN = any(_HAVE.values()) or not _HAVE; _ALT = {}
     try:
         _ALT = _js.load(open(_os.path.join(_OUT, "m1" if _AKT else "k1m", "status.json"), encoding="utf-8"))
     except Exception:
         pass
-    _ORD0 = _ALT.get("ordner") or ({"a1m": 717.1, "a5m": 165.6, "m1": 11.5} if _AKT and not _EIG else {})
+    _ORD0 = _ALT.get("ordner") or ({"a1m": 717.1, "a5m": 165.6, "m1": 11.5} if _AKT else {})
 
     def _mb(pre="", basis=0.0):
         return round((0.0 if _KNOWN else float(basis or 0)) + sum(v for k, v in _HAVE.items() if k.startswith(pre) and k.endswith((".gz", ".xz"))) / 2 ** 20, 1)
 
     def _ordner():
-        return {o: _mb(o + "/", _ORD0.get(o, 0)) for o in sorted({k.split("/")[0] for k in _HAVE if "/" in k})}
+        return {o: _mb(o + "/", _ORD0.get(o, 0)) for o in sorted(set(_ORD0) | {k.split("/")[0] for k in _HAVE if "/" in k})}
+
+    _FERTIG = _ALT.get("fertig") or (None if _ALT.get("laeuft") else _ALT.get("run"))      # letzter Lauf, der bis zum Ende kam
+
+    _WEG = set(); _HIER = set(_HAVE)      # was im Zweig „kurse“ hier liegt (während des Umzugs kurz doppelt)
+
+    def _orte():
+        """Speicherorte: Name → [MB, Dateien]."""
+        z = {}
+        for k in _HAVE:
+            if k.endswith((".gz", ".xz")):
+                for nm in ([_WO[k]] if k in _WO else []) + ([_RN] if k in _HIER or k not in _WO else []): z[nm] = z.get(nm, 0) + 1
+        return {k: [round(v, 1), z.get(k, 0) if k == _RN or k in _NEU else (_ALT.get("orte") or {}).get(k, [0, 0])[1]] for k, v in _ORTE.items()}
+
+    def _tage():
+        """Die letzten Tage, die es schon gibt – falls das Daten-Repo einmal nicht erreichbar ist."""
+        return sorted({k.split("/")[-1][:10] for k in _HAVE if k.startswith("m1/2")} | set(_ALT.get("tage") or []))[-60:]
 
     def _has(p):
-        return p in _HAVE or _os.path.exists(_os.path.join(_OUT, p))
+        return p in _HAVE or p in _WEG or _os.path.exists(_voll(p))
 
     def _err(m):
-        if len(_ST["err"]) < 10: _ST["err"].append(str(m)[:120])
+        if len(_ST["err"]) < 10: _ST["err"].append(__import__("re").sub(r"x-access-token:[^@\s]*|(github_pat_|gh[a-z]_)\w+", "***", str(m))[:120])
 
     def _flush(final=False):
         """Neue Dateien in Portionen hochladen – so geht bei einem Abbruch nichts verloren."""
         if not (_NEW or _DEL): return
+        g = lambda *a: _git(_OUT, *a)
+        for p in _NEW: _HAVE[p] = _os.path.getsize(_voll(p))
         if _GIT:
-            g = lambda *a: _sp.run(["git", "-C", _OUT] + list(a), capture_output=True, text=True)
-            for i in range(0, len(_NEW), 500): g("add", "--", *_NEW[i:i + 500])
+            for nm in list(_NEU):      # v95: Minutenkurse ins Daten-Repo
+                L = [p for p in _NEW if _ziel(p) == nm]
+                if L: _hoch(nm, L, f"Kursarchiv {_NOW:%Y-%m-%d}")
+            L = [p for p in _NEW if not _ziel(p)]; _ORTE[_RN] = _ORTE.get(_RN, 0) + sum(_HAVE[p] for p in L if p.endswith((".gz", ".xz"))) / 2 ** 20
+            for i in range(0, len(L), 500): g("add", "--", *L[i:i + 500])
             for i in range(0, len(_DEL), 500): g("rm", "-q", "--cached", "--ignore-unmatch", "--", *_DEL[i:i + 500])
-        for p in _NEW: _HAVE[p] = _os.path.getsize(_os.path.join(_OUT, p))
         for p in _DEL: _HAVE.pop(p, None)
         _NEW.clear(); _DEL.clear()
         if final or not _GIT: return
         try:        # v64: Zwischenstand für die Anzeige in der App (sonst erst am Ende sichtbar)
             sb = "m1" if _AKT else "k1m"; _os.makedirs(_os.path.join(_OUT, sb), exist_ok=True)
-            snap = dict(_ST, files=sum(1 for k in _HAVE if k.endswith((".gz", ".xz"))), mb=_mb("", _ALT.get("mb")), ordner=_ordner(), laeuft=1)
+            snap = dict(_ST, files=sum(1 for k in _HAVE if k.endswith((".gz", ".xz"))), mb=_mb("", _ALT.get("mb")), ordner=_ordner(), orte=_orte(), umzug=_UMZ or None, tage=_tage() if _AKT else None, laeuft=_ST["run"], fertig=_FERTIG)      # v95: Beginn des Laufs statt „1“ – gilt nach 6 Stunden als abgebrochen
             if "alpaca" in _ST or _ALP: snap["alpaca"] = dict(_ALP, more=True, mb=_mb("a1m/", _ORD0.get("a1m")))
             with open(_os.path.join(_OUT, sb, "status.json"), "w") as f: _js.dump(snap, f, ensure_ascii=False)
             g("add", "--", f"{sb}/status.json")
@@ -339,7 +355,7 @@ if len(_sys.argv) > 2 and _sys.argv[1] == "--archiv":
             _tm.sleep(2 + 3 * k)
 
     def _write(path, data, gz=True):
-        full = _os.path.join(_OUT, path); _os.makedirs(_os.path.dirname(full), exist_ok=True)
+        full = _voll(path); _os.makedirs(_os.path.dirname(full), exist_ok=True)
         if gz:
             with _gz.open(full, "wb", compresslevel=9) as f: f.write(data)
         else:
@@ -352,11 +368,169 @@ if len(_sys.argv) > 2 and _sys.argv[1] == "--archiv":
     def _num(x):
         return ("%.6g" % x) if x is not None else ""
 
+    # ---- v95: eigenes öffentliches Daten-Repo „Aktien-Kurse“ (Zweig „kurse“, Secret DATEN_KEY) – nur Kursdaten, nie Beträge/Positionen
+    #   Dorthin: a1m (US-Minutenkurse ab 2016) und m1/JJJJ (Minutenkurse aller Werte). Hier bleiben a5m (Chart), tag, kurz, sammlung und die Statusdateien, damit beide Repos unter 1 GB bleiben.
+    #   Gibt es zusätzlich „Aktien-Kurse-JJJJ“, kommen die Minutenkurse dieses Jahres (m1) gleich dorthin.
+    #   Umzug: 1. kopieren (in Portionen, nach einem Abbruch geht es weiter) · 2. frisch herunterladen und vergleichen: Prüfsumme jeder Datei, Anzahl Dateien und Zeilen (umzug.json)
+    #          3. frühestens am nächsten Tag, nach erneutem Vergleich, im alten Zweig aufräumen (Zweig ohne alten Verlauf neu anlegen, sonst würde das Repo nicht kleiner).
+    #   Ohne DATEN_KEY oder wenn das Repo nicht erreichbar ist, wird wie bisher im Zweig „kurse“ gesammelt; der nächste Lauf mit Schlüssel zieht das nach.
+    _KEY = _os.environ.get("DATEN_KEY", "").strip() if _AKT else ""; _BASIS = _os.environ.get("ARCHIV_BASIS", ""); _NEU = {}; _WO = {}; _UMZ = {}
+    _ORTE = {k: float(v[0]) for k, v in (_ALT.get("orte") or {_RN: [_ALT.get("mb") or 0]}).items()}
+    _git = lambda d, *a, **k: _sp.run(["git", "-C", d] + list(a), capture_output=True, text=True, **k)
+
+    def _baum(d):
+        """Pfad → Prüfsumme aller Dateien im letzten Stand (ohne Herunterladen)."""
+        o = {}
+        for ln in _git(d, "-c", "core.quotePath=false", "ls-tree", "-r", "HEAD").stdout.splitlines():
+            m, _, p = ln.partition("\t"); o[p] = m.split()[2]
+        return o
+
+    def _url(name): return f"{_BASIS}/{name}.git" if _BASIS else f"https://github.com/{_OWN}/{name}"
+
+    def _verbinde(name):
+        """Daten-Repo öffnen (nur die Liste). Ergebnis: ok, nicht erreichbar oder kein Schreibrecht."""
+        r = _sp.run(["git", "ls-remote", "--heads", _url(name), "kurse"], capture_output=True, text=True)
+        if r.returncode: return "nicht erreichbar"
+        d = _os.path.abspath(_os.path.join(_OUT, "..", "neu", name, "data")); _os.makedirs(_os.path.dirname(d), exist_ok=True)
+        if r.stdout.strip():
+            if _sp.run(["git", "clone", "-q", "--depth", "1", "--filter=blob:none", "--no-checkout", "--branch", "kurse", _url(name), d], capture_output=True).returncode: return "nicht erreichbar"
+            _git(d, "reset", "-q")
+        else:
+            _sp.run(["git", "init", "-q", "-b", "kurse", d], capture_output=True); _git(d, "remote", "add", "origin", _url(name))
+        _git(d, "config", "user.name", "Kursarchiv"); _git(d, "config", "user.email", "kursarchiv@users.noreply.github.com")
+        if not r.stdout.strip():
+            with open(_os.path.join(d, "README.md"), "w", encoding="utf-8") as f: f.write("# Kursarchiv\n\nMinutenkurse für das Aktien-Dashboard, automatisch gesammelt. Nur öffentliche Kursdaten.\n\n- `a1m/WERT/JJJJ/`: US-Werte ab 2016, Minuten der regulären Handelszeit, Monatsdateien (xz, Preise als Differenzen in Cent)\n- `m1/JJJJ/MM/`: alle Werte je Tag (gzip, Spalten sym,t,o,h,l,c,v)\n")
+            _git(d, "add", "README.md"); _git(d, "commit", "-q", "-m", "Kursarchiv: Anfang")
+            if _git(d, "push", "-q", "-u", "origin", "kurse").returncode: return "kein Schreibrecht"
+        elif _git(d, "push", "-q", "--dry-run", "origin", "kurse").returncode: return "kein Schreibrecht"
+        B = _baum(d); _NEU[name] = {"dir": d, "sha": B}; _ORTE.setdefault(name, 0.0)
+        with open(_os.path.join(d, "..", "vorhanden.txt"), "w", encoding="utf-8") as f: f.write("".join(f"100644 blob {s}\t{p}\n" for p, s in B.items()))
+        for p in B:
+            if p.startswith(("a1m/", "m1/")): _WO[p] = name; _HAVE.setdefault(p, 0)
+        return "ok"
+
+    def _ziel(p):
+        """Name des Daten-Repos für diesen Pfad, None = bleibt im Zweig „kurse“ hier."""
+        if "Aktien-Kurse" not in _NEU: return None
+        t = p.split("/")
+        if t[0] == "a1m": return "Aktien-Kurse"
+        if t[0] == "m1" and len(t) > 2 and t[1].isdigit(): return f"Aktien-Kurse-{t[1]}" if f"Aktien-Kurse-{t[1]}" in _NEU else "Aktien-Kurse"
+        return None
+
+    def _voll(p):
+        nm = _WO.get(p) or (None if p in _HAVE else _ziel(p)); return _os.path.join(_NEU[nm]["dir"] if nm else _OUT, p)
+
+    def _hol(L):
+        """Dateien aus dem Archiv auf die Platte holen (nur die fehlenden)."""
+        T = {}
+        for p in L:
+            if not _os.path.exists(_voll(p)): T.setdefault(_NEU[_WO[p]]["dir"] if p in _WO else _OUT, []).append(p)
+        for d, q in T.items():
+            for i in range(0, len(q), 500): _git(d, "checkout", "HEAD", "--", *q[i:i + 500])
+
+    def _hoch(nm, L, text):
+        """Dateien im Daten-Repo speichern. Erst wenn GitHub sie angenommen hat, gelten sie als dort."""
+        d = _NEU[nm]["dir"]; alt = _git(d, "rev-parse", "HEAD").stdout.strip()
+        for i in range(0, len(L), 500): _git(d, "add", "--", *L[i:i + 500])
+        r = _git(d, "commit", "-q", "-m", text)
+        for k in range(3):
+            r = _git(d, "push", "-q", "origin", "kurse")
+            if not r.returncode: break
+            _tm.sleep(5 if not _BASIS else 0)
+        if r.returncode:
+            _git(d, "reset", "-q", alt); _err(f"push {nm}: " + (r.stderr or "")[-90:]); return False
+        for p in L: _WO[p] = nm
+        _ORTE[nm] = _ORTE.get(nm, 0) + sum(_os.path.getsize(_os.path.join(d, p)) for p in L) / 2 ** 20; return True
+
+    def _zeilen(f):
+        """Zeilen einer gepackten Datei (liest sie dabei einmal ganz, eine kaputte Datei fällt so auf)."""
+        b = open(f, "rb").read(); return (_xz.decompress(b) if f.endswith(".xz") else _gz.decompress(b)).count(b"\n") if f.endswith((".xz", ".gz")) else 0
+
+    def _umzug():
+        import shutil as _sh
+        from concurrent.futures import ThreadPoolExecutor as _TP
+        alt = _baum(_OUT); pool = {p: s for p, s in alt.items() if _ziel(p)}
+        if not pool: return
+        dort = {p: s for X in _NEU.values() for p, s in X["sha"].items()}; T7 = _tm.time()
+        # Tagesdatei gibt es dort schon mit anderem Inhalt (z. B. zweimal geladen, weil das Daten-Repo nicht erreichbar war): beide behalten, die zweite bekommt „-2“
+        Q = {p: (p.replace(".csv.gz", "-2.csv.gz") if p.startswith("m1/") and dort.get(p, s) != s else p) for p, s in pool.items()}
+        offen = [p for p in pool if Q[p] not in dort]; streit = [p for p in pool if Q[p] in dort and dort[Q[p]] != pool[p]]
+        if streit: _UMZ.update(ok=False, streit=len(streit)); _err(f"Umzug: {len(streit)} Dateien sind in beiden Repos verschieden, es wird nichts gelöscht: {streit[0]}"); _write("umzug.json", _js.dumps(_UMZ).encode(), gz=False); return
+        if not offen and _UMZ.get("ok") and _UMZ.get("geprueft", "9") < f"{_NOW:%Y-%m-%d}":      # Schritt 3: gestern geprüft, heute noch einmal jede Prüfsumme gleich → aufräumen
+            _flush(); vor = _git(_OUT, "rev-parse", "HEAD").stdout.strip()
+            if _git(_OUT, "ls-remote", "origin", "refs/heads/kurse").stdout[:40] != vor: _err("Umzug: alter Zweig hat sich geändert, Aufräumen morgen"); return
+            _git(_OUT, "update-index", "--force-remove", "-z", "--stdin", input="\0".join(pool) + "\0")
+            baum = _git(_OUT, "write-tree", "--missing-ok").stdout.strip(); rest = {ln.partition("\t")[2] for ln in _git(_OUT, "-c", "core.quotePath=false", "ls-tree", "-r", baum).stdout.splitlines()} if baum else set()
+            neu = _git(_OUT, "commit-tree", baum, "-m", f"Kursarchiv {_NOW:%Y-%m-%d}: Minutenkurse liegen jetzt in Aktien-Kurse").stdout.strip() if rest == set(alt) - set(pool) else ""
+            if not neu or _git(_OUT, "push", "-q", f"--force-with-lease=refs/heads/kurse:{vor}", "origin", f"{neu}:refs/heads/kurse").returncode: _git(_OUT, "reset", "-q"); _err("Umzug: Aufräumen hat nicht geklappt, nichts gelöscht"); return
+            _git(_OUT, "update-ref", "HEAD", neu); _ORTE[_RN] = max(0.0, _ORTE.get(_RN, 0) - float(_UMZ.get("mb") or 0)); _HIER.difference_update(pool); _UMZ.setdefault("gesamt", {"am": f"{_NOW:%Y-%m-%d}", "dateien": _UMZ.get("dateien"), "zeilen": _UMZ.get("zeilen")}); _UMZ.update(aufgeraeumt=f"{_NOW:%Y-%m-%d}", offen=0)
+            _write("umzug.json", _js.dumps(_UMZ, ensure_ascii=False).encode(), gz=False); _flush(); print(f"Umzug: alter Zweig aufgeräumt, {len(pool)} Dateien liegen nur noch im Daten-Repo"); return
+        G = {}
+        for p in offen: G.setdefault((_ziel(p), "/".join(p.split("/")[:2])), []).append(p)
+        def ab(nm, L):
+            if L and not _hoch(nm, L, f"Umzug {_NOW:%Y-%m-%d}"): return False
+            for p in L: _os.remove(_os.path.join(_NEU[nm]["dir"], p))
+            return True
+        lim = float(_os.environ.get("UMZUG_MIN", "90")) * 60; rest = len(offen)
+        for nm in {g[0] for g in G}:      # Schritt 1: kopieren, höchstens rund 150 MB je Portion
+            L, gr = [], 0
+            for (n_, _o), P in G.items():
+                if n_ != nm: continue
+                if _tm.time() - T7 > lim: break
+                for i in range(0, len(P), 500): _git(_OUT, "checkout", "HEAD", "--", *P[i:i + 500])
+                for p in P:
+                    q, z = _os.path.join(_OUT, p), _os.path.join(_NEU[nm]["dir"], Q[p]); _os.makedirs(_os.path.dirname(z), exist_ok=True); _sh.copyfile(q, z); gr += _os.path.getsize(q)
+                L += [Q[p] for p in P]
+                if gr > 150 * 2 ** 20:
+                    if not ab(nm, L): break
+                    rest -= len(L); L, gr = [], 0
+            else:
+                if ab(nm, L): rest -= len(L)
+                L = []
+            if L and ab(nm, L): rest -= len(L)
+        _UMZ.update(ok=False, stand=f"{_NOW:%Y-%m-%d %H:%M} UTC", offen=rest)
+        if not rest:      # Schritt 2: das Daten-Repo ganz frisch herunterladen und vergleichen
+            dn = {}
+            for nm in {_ziel(p) for p in pool}:
+                z = _os.path.abspath(_os.path.join(_OUT, "..", "pruef", nm)); _sh.rmtree(z, ignore_errors=True)
+                if _sp.run(["git", "clone", "-q", "--depth", "1", "--branch", "kurse", _url(nm), z], capture_output=True).returncode: _err(f"Umzug: {nm} ließ sich zum Prüfen nicht laden"); break
+                dn.update({p: (z, s) for p, s in _baum(z).items()})
+            da = [p for p in pool if dn.get(Q[p], ("", ""))[1] == pool[p]]; fehl = [p for p in pool if not _os.path.exists(_os.path.join(_OUT, p))]
+            for i in range(0, len(fehl), 500): _git(_OUT, "checkout", "HEAD", "--", *fehl[i:i + 500])
+            zahl = lambda p: p.endswith((".xz", ".gz"))
+            try:
+                with _TP(4) as ex: za = sum(ex.map(lambda p: _zeilen(_os.path.join(_OUT, p)), pool)); zn = sum(ex.map(lambda p: _zeilen(_os.path.join(dn[Q[p]][0], Q[p])), da))
+            except Exception as e:
+                za, zn = 1, 0; _err(f"Umzug prüfen: {e}")
+            _UMZ.update(ok=len(da) == len(pool) and za == zn and za > 0, geprueft=f"{_NOW:%Y-%m-%d}", dateien=[len([p for p in pool if zahl(p)]), len([p for p in da if zahl(p)])], zeilen=[za, zn], mb=round(sum(_os.path.getsize(_os.path.join(_OUT, p)) for p in pool) / 2 ** 20, 1))
+            if not _UMZ["ok"]: _err(f"Umzug: Vergleich passt nicht ({len(pool)} zu {len(da)} Dateien, {za} zu {zn} Zeilen), nichts gelöscht")
+            _sh.rmtree(_os.path.join(_OUT, "..", "pruef"), ignore_errors=True)
+        _write("umzug.json", _js.dumps(_UMZ, ensure_ascii=False).encode(), gz=False); print("Umzug:", _UMZ)
+
+    if _AKT and _GIT:
+        _git(_OUT, "checkout", "HEAD", "--", "umzug.json")
+        try: _UMZ.update(_js.load(open(_os.path.join(_OUT, "umzug.json"), encoding="utf-8")))
+        except Exception: pass
+        if not _KEY and not _BASIS: _ST["daten"] = "kein Schlüssel"
+        else:
+            import base64 as _b6
+            _jahre = sorted({_NOW.year, (_NOW - _dt.timedelta(days=30)).year}); _namen = ["Aktien-Kurse"] + [f"Aktien-Kurse-{y}" for y in _jahre]
+            if _KEY:      # Schlüssel nur im Arbeitsspeicher und nur für diese Repos, nie in einer Adresse oder Datei
+                _au = "AUTHORIZATION: basic " + _b6.b64encode(f"x-access-token:{_KEY}".encode()).decode(); _os.environ.update({"GIT_CONFIG_COUNT": str(len(_namen)), "GIT_TERMINAL_PROMPT": "0", **{f"GIT_CONFIG_KEY_{i}": f"http.{_url(n)}.extraheader" for i, n in enumerate(_namen)}, **{f"GIT_CONFIG_VALUE_{i}": _au for i in range(len(_namen))}})
+            _ST["daten"] = _verbinde("Aktien-Kurse")
+            if _ST["daten"] == "ok":
+                for n_ in _namen[1:]: _verbinde(n_)
+        if _ST["daten"] != "ok" and _KEY: _err(f"Daten-Repo Aktien-Kurse: {_ST['daten']}")
+    _FEHLT = not _NEU and bool(_UMZ.get("aufgeraeumt"))      # Daten-Repo hat die Historie, ist aber gerade nicht erreichbar: nur neue Tage sammeln, nichts Altes neu laden
+    if _FEHLT: _WEG.update(f"m1/{t[:4]}/{t[5:7]}/{t}.csv.gz" for t in _ALT.get("tage") or [])
+    for _p in _HAVE:      # Werte mit Alpaca-Historie
+        if _p.startswith(("a1m/", "a5m/")): _AHAVE.setdefault(_p.split("/")[1][:1], set()).add(_p.split("/")[1])
+
     _BUDGET = float(_os.environ.get("ARCHIV_MIN", "240")) * 60          # Minuten je Lauf (Alpaca-Nachholen), danach geht es am nächsten Tag weiter
     if _AKT:
         base = "m1"
         try:
-            syms = _js.loads(_get(f"https://{_OWN.lower()}.github.io/{_QRN}/data/syms.json") or b"[]")
+            syms = _js.loads(_get(f"https://{_OWN.lower()}.github.io/{_RN}/data/syms.json") or b"[]")
         except Exception as e:
             syms = []; _err(f"Liste: {e}")
         SECT = ["XLB", "XLE", "XLF", "XLI", "XLK", "XLP", "XLU", "XLV", "XLY", "XLRE", "XLC"]
@@ -377,19 +551,10 @@ if len(_sys.argv) > 2 and _sys.argv[1] == "--archiv":
                 _err(f"{sym}: {e}")
             _tm.sleep(0.25)
         # v94: fehlen in den letzten 4 Wochen Werktage (z. B. weil der Lauf hängen blieb), aus Yahoo nachholen – länger zurück gibt es Minutenkurse dort nicht
-        ausl = {}
-        def _ausgelagert(y):      # sammelt das Daten-Repo dieses Jahres selbst? (Lauf jünger als 3 Tage)
-            if y not in ausl:
-                try:
-                    j = _js.loads(_get(f"https://raw.githubusercontent.com/{_OWN}/aktien-daten-{y}/kurse/m1/status.json") or b"{}"); ausl[y] = _NOW - _dt.datetime.strptime(j["run"], "%Y-%m-%d %H:%M UTC").replace(tzinfo=_dt.timezone.utc) < _dt.timedelta(days=3)
-                except Exception:
-                    ausl[y] = False
-            return ausl[y]
-        meins = lambda d: (f"{d.year}" == _RN[-4:]) if _EIG else not _ausgelagert(d.year)
         nach = 0; mitt = lambda d: int(_dt.datetime(d.year, d.month, d.day, tzinfo=_dt.timezone.utc).timestamp())
         for w in (1, 2, 3):
             a_, e_ = today - _dt.timedelta(days=7 * (w + 1) - (1 if w == 3 else 0)), today - _dt.timedelta(days=7 * w)
-            weg = [d for d in (a_ + _dt.timedelta(days=i) for i in range((e_ - a_).days)) if d.weekday() < 5 and (d.month, d.day) not in ((12, 25), (1, 1)) and meins(d) and d not in days and not _has(f"{base}/{d.year}/{d:%m}/{d}.csv.gz")]
+            weg = [d for d in (a_ + _dt.timedelta(days=i) for i in range((e_ - a_).days)) if d.weekday() < 5 and (d.month, d.day) not in ((12, 25), (1, 1)) and d not in days and not _has(f"{base}/{d.year}/{d:%m}/{d}.csv.gz")]
             if not weg: continue
             for sym in syms:
                 try:
@@ -404,7 +569,6 @@ if len(_sys.argv) > 2 and _sys.argv[1] == "--archiv":
                 _tm.sleep(0.25)
         if nach: _ST["nachgeholt"] = nach
         for d, rows in sorted(days.items()):
-            if not meins(d): continue
             p = f"{base}/{d.year}/{d:%m}/{d}.csv.gz"
             if not _has(p): _write(p, _csv(sorted(rows, key=lambda x: (x[0], x[1]))))
         _ST["syms"] = len(syms); _flush()
@@ -412,7 +576,7 @@ if len(_sys.argv) > 2 and _sys.argv[1] == "--archiv":
         #   tag/JJJJ/WERT.csv.gz   Tageskurse samt Dividenden und Splits: einmal die ganze Historie, dann jedes Jahr die letzten 2 Jahre dazu (verschwindet ein Wert von der Börse, löscht Yahoo ihn)
         #   kurz/1h, kurz/5m       einmalig die Stunden- (2 Jahre) und 5-Minuten-Kerzen (60 Tage) der Werte, für die es keine Alpaca-Historie gibt
         #   sammlung/NAME/JJJJ/…   Kennzahlen, Bewertungen, Meldetage, Wirtschaftsdaten, COT: je Lauf nur, was sich geändert hat (Stand eines Tages = jeweils letzter Eintrag je Schlüssel)
-        if not _EIG:
+        if True:
             fnm = lambda s: s.replace("^", "INDEX_").replace("=", "_")
             Y_ = "https://query1.finance.yahoo.com/v8/finance/chart/"; T9 = _tm.time(); lim9 = 40 * 60; S9 = {"tag": 0, "kurz": 0, "sammlung": 0}
             for sym in syms:
@@ -431,7 +595,7 @@ if len(_sys.argv) > 2 and _sys.argv[1] == "--archiv":
                             if len(L) > 5: _write(p, ("\n".join(L) + "\n").encode()); S9["tag"] += 1
                     except Exception as e:
                         _err(f"tag {sym}: {e}")
-                if not any(ch in sym for ch in "^=.") and any(k.startswith(f"a1m/{sym}/") for k in _AHAVE.get(sym[:1], ())): continue
+                if not any(ch in sym for ch in "^=.") and sym in _AHAVE.get(sym[:1], ()): continue
                 for iv, rg, dn in (("1h", "730d", "1h"), ("5m", "60d", "5m")):
                     p = f"kurz/{dn}/{fnm(sym)}.csv.gz"
                     if _has(p): continue
@@ -450,7 +614,7 @@ if len(_sys.argv) > 2 and _sys.argv[1] == "--archiv":
                 sp_ = _os.path.join(_OUT, "sammlung", "stand.json"); alt = None
                 if _os.path.exists(sp_): alt = _js.load(open(sp_, encoding="utf-8"))
                 elif "sammlung/stand.json" in _HAVE: raise RuntimeError("stand.json nicht lesbar")      # nichts überschreiben
-                alt = alt or {}; dmp = lambda x: _js.dumps(x, separators=(",", ":"), ensure_ascii=False, sort_keys=True); seite = f"https://{_OWN.lower()}.github.io/{_QRN}/data/"
+                alt = alt or {}; dmp = lambda x: _js.dumps(x, separators=(",", ":"), ensure_ascii=False, sort_keys=True); seite = f"https://{_OWN.lower()}.github.io/{_RN}/data/"
                 for nm, teil in (("fund", "f"), ("earn", None), ("valhist", None), ("baro_src", None), ("extra", None), ("cot", "m")):
                     try:
                         raw = _get(seite + nm + ".json")
@@ -476,11 +640,16 @@ if len(_sys.argv) > 2 and _sys.argv[1] == "--archiv":
             except Exception as e:
                 _err(f"Sammlung: {str(e)[:80]}")
             _ST["dauer"] = S9; _flush()
+        if _NEU:      # v95
+            try: _umzug()
+            except Exception as e: _err(f"Umzug: {str(e)[:90]}")
+            _flush()
         # ---- Alpaca: US-Minutenhistorie ab 2016 (einmalig, in Portionen über mehrere Läufe)
-        ak, asec = (_os.environ.get("ALPACA_KEY", "").strip(), _os.environ.get("ALPACA_SECRET", "").strip()) if not _EIG else ("", "")
+        ak, asec = (_os.environ.get("ALPACA_KEY", "").strip(), _os.environ.get("ALPACA_SECRET", "").strip())
         A = _ALP; A.update({"syms": 0, "done": 0, "months": 0})
+        if _FEHLT: ak = ""      # v95: Historie liegt im Daten-Repo, das gerade nicht erreichbar ist – nicht alles neu laden
         if not (ak and asec):
-            A["info"] = "keine Secrets ALPACA_KEY / ALPACA_SECRET"
+            A["info"] = "keine Secrets ALPACA_KEY / ALPACA_SECRET" if asec == "" else "pausiert, Daten-Repo nicht erreichbar"
         else:
             from zoneinfo import ZoneInfo
             NY = ZoneInfo("America/New_York"); H = {"APCA-API-KEY-ID": ak, "APCA-API-SECRET-KEY": asec}
@@ -550,9 +719,9 @@ if len(_sys.argv) > 2 and _sys.argv[1] == "--archiv":
             for p in todo: bysym.setdefault(p.split("/")[1], []).append(p)
             for sym_, L in bysym.items():
                 if _tm.time() - T5 > lim or _tm.time() - _T0 > _BUDGET + 20 * 60: break
-                if _GIT: _sp.run(["git", "-C", _OUT, "checkout", "HEAD", "--"] + [p for p in L if not _os.path.exists(_os.path.join(_OUT, p))], capture_output=True)
+                if _GIT: _hol(L)
                 for p in L:
-                    full = _os.path.join(_OUT, p)
+                    full = _voll(p)
                     if not _os.path.exists(full): continue
                     try:
                         Ls = _xz.decompress(open(full, "rb").read()).decode().split("\n"); _, t, p0 = Ls[0][1:].split(","); t = int(t); pc = round(float(p0) * 100)
@@ -638,8 +807,10 @@ if len(_sys.argv) > 2 and _sys.argv[1] == "--archiv":
             except Exception:
                 pass
         _wk = _NOW.weekday() == 6 or not (_old and _old.get("syms") and any((v or {}).get("hc") for v in _old["syms"].values()))   # v89: sonntags neu – oder sofort, wenn noch keine Kurven da sind
-        if not _EIG and not _skip and _wk and _tm.time() - _T0 < _BUDGET + 30 * 60:   # v76/v138 gestrichen, v89: einmal pro Woche wieder (für die Kurven im Trading-Chart)
-            _r = _sp.run([_sys.executable, _os.path.abspath(__file__), "--itest", _OUT], capture_output=True, text=True, timeout=45 * 60)
+        if not (_AKT and _FEHLT) and not _skip and _wk and _tm.time() - _T0 < _BUDGET + 30 * 60:   # v76/v138 gestrichen, v89: einmal pro Woche wieder (für die Kurven im Trading-Chart)
+            _iq = _NEU["Aktien-Kurse"]["dir"] if any(_WO.get(k) for k in _HAVE if k.startswith("a1m/QQQ/")) else _OUT      # v95: Minutenkurse aus dem Daten-Repo
+            _r = _sp.run([_sys.executable, _os.path.abspath(__file__), "--itest", _iq], capture_output=True, text=True, timeout=45 * 60)
+            if _r.returncode == 0 and _iq != _OUT: __import__("shutil").copyfile(_os.path.join(_iq, _b, "itest.json"), _itp)
             if _r.returncode != 0: _err("Intraday-Test: " + ((_r.stderr or "")[-160:] or f"Abbruch (Code {_r.returncode})"))
             elif _GIT: _sp.run(["git", "-C", _OUT, "add", "--", f"{_b}/itest.json"])
     except Exception as e:
@@ -647,7 +818,7 @@ if len(_sys.argv) > 2 and _sys.argv[1] == "--archiv":
     # Gesamtgröße und Status
     _flush(final=True)
     nf = sum(1 for k in _HAVE if k.endswith((".gz", ".xz")))
-    _ST["files"] = nf; _ST["mb"] = _mb("", _ALT.get("mb")); _ST["ordner"] = _ordner(); _ST["min"] = round((_tm.time() - _T0) / 60, 1)
+    _ST["files"] = nf; _ST["mb"] = _mb("", _ALT.get("mb")); _ST["ordner"] = _ordner(); _ST["orte"] = _orte(); _ST.update({"tage": _tage()} if _AKT else {}); _ST["fertig"] = f"{_dt.datetime.now(_dt.timezone.utc):%Y-%m-%d %H:%M} UTC"; _ST["umzug"] = _UMZ or None; _ST["min"] = round((_tm.time() - _T0) / 60, 1)
     if "alpaca" in _ST:
         _ST["alpaca"]["mb"] = _mb("a1m/", _ORD0.get("a1m"))
     _os.makedirs(_os.path.join(_OUT, base), exist_ok=True)
@@ -2264,9 +2435,9 @@ def ds_main():
 
 # v94: Quellen-Liste (Anzeige unter „Mehr“ und in Paket 4): was, später noch kostenlos abrufbar?, wo gesammelt
 QUELLEN = [
-    ["Minutenkurse aller Werte (Yahoo)", "nein, nur etwa 4 Wochen", "Zweig kurse, Ordner m1, täglich"],
+    ["Minutenkurse aller Werte (Yahoo)", "nein, nur etwa 4 Wochen", "Repo Aktien-Kurse, Ordner m1, täglich (ohne eigenes Daten-Repo: Zweig kurse)"],
     ["5-Minuten- und Stundenkurse ohne Alpaca (Yahoo)", "nein, 60 Tage bzw. 2 Jahre", "neu ab v94: Ordner kurz, einmalig als Vorgeschichte, danach reichen die Minutenkurse"],
-    ["Minutenkurse US-Aktien ab 2016 (Alpaca)", "unsicher", "Ordner a1m, monatlich, dazu 5-Minuten-Fassung a5m für den Chart"],
+    ["Minutenkurse US-Aktien ab 2016 (Alpaca)", "unsicher", "Repo Aktien-Kurse, Ordner a1m, monatlich; die 5-Minuten-Fassung a5m für den Chart bleibt im Zweig kurse"],
     ["Tageskurse, Dividenden, Splits (Yahoo, Ersatz Stooq)", "ja, aber nicht nach einem Börsen-Abgang", "neu ab v94: Ordner tag, einmal die ganze Historie, dann jedes Jahr die letzten 2 Jahre dazu"],
     ["Geschäftszahlen Yahoo (Europa, Asien)", "nein, nur die letzten Jahre", "neu ab v94: Ordner sammlung/fund, täglich jede Änderung"],
     ["Geschäftszahlen und Meldetage der US-Aufsicht SEC", "ja", "neu ab v94: sammlung/fund und sammlung/earn, jede Änderung"],
@@ -7570,7 +7741,7 @@ button:active, .obtn:active, .chip:active, [role="button"]:active { filter: brig
   const etaTxt = j => { if (!['run', 'rwait'].includes(j.st) || !j.dur || !j.rs) return ''; const left = (j.dur * 1000 - (j.st === 'run' ? Date.now() - j.rs : 0)) / 60000;
     return left > 0 ? `noch ca. ${Math.max(1, Math.round(left))} Min.` : 'dauert länger als sonst'; };
   // v62/130/45: Kursarchiv – eigene Steuerdatei kurse.yml in beiden Repos, sammelt täglich Minutenkurse in den Zweig „kurse“
-  const KURSE_YML = "# Kursarchiv – Minutenkurse sammeln (eigener kleiner Lauf, getrennt vom großen) – Stand v63/v131 · Finanzen 46: macht von selbst weiter, bis die Historie komplett ist · Finanzen 55: 240 Min statt 300, damit GitHub den Lauf nicht abbricht · Aktien 94: Liste ohne Dateigrößen (sonst lädt git jede Datei einzeln und der Lauf hängt stundenlang)\nname: Kursarchiv\n\non:\n  schedule:\n    - cron: \"41 6 * * *\"   # täglich früh (UTC), nach US-Börsenschluss\n  workflow_dispatch:\n\npermissions:\n  contents: write\n  actions: write      # nur um sich selbst noch einmal zu starten, solange Historie fehlt\n\nconcurrency:\n  group: kurse\n  cancel-in-progress: false\n\njobs:\n  archiv:\n    runs-on: ubuntu-latest\n    timeout-minutes: 340\n    steps:\n      - name: Code holen\n        uses: actions/checkout@v4\n        with:\n          path: code\n      - name: Archiv-Zweig vorbereiten (nur die Liste, ohne die Dateien herunterzuladen)\n        env:\n          TOKEN: ${{ github.token }}\n        run: |\n          URL=\"https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}\"\n          if git ls-remote --exit-code --heads \"$URL\" kurse >/dev/null 2>&1; then\n            git clone -q --depth 1 --filter=blob:none --no-checkout --branch kurse \"$URL\" data\n            cd data && git reset -q\n            git ls-tree -r HEAD > ../vorhanden.txt\n            git checkout HEAD -- m1/status.json 2>/dev/null || true\n            git checkout HEAD -- k1m/status.json 2>/dev/null || true\n          else\n            mkdir data && cd data && git init -q -b kurse && git remote add origin \"$URL\" && : > ../vorhanden.txt\n          fi\n          git config user.name \"Kursarchiv\"\n          git config user.email \"kursarchiv@users.noreply.github.com\"\n      - name: Minutenkurse holen und speichern\n        env:\n          ALPACA_KEY: ${{ secrets.ALPACA_KEY }}\n          ALPACA_SECRET: ${{ secrets.ALPACA_SECRET }}\n          ARCHIV_MIN: \"240\"\n        run: python3 code/update.py --archiv data\n      - name: Weitermachen, falls noch Historie fehlt\n        env:\n          GH_TOKEN: ${{ github.token }}\n        run: |\n          python3 -c \"import json,os,sys;L=[json.load(open(p)) for p in ('data/m1/status.json','data/k1m/status.json') if os.path.exists(p)];s=L[0] if L else {};m=s.get('more') or (s.get('alpaca') or {}).get('more');sys.exit(0 if m and s.get('new',0)>0 else 1)\" && gh workflow run kurse.yml --ref main -R \"$GITHUB_REPOSITORY\" && echo \"nächster Lauf gestartet\" || echo \"fertig – kein weiterer Lauf nötig\"\n";
+  const KURSE_YML = "# Kursarchiv – Minutenkurse sammeln (eigener kleiner Lauf, getrennt vom großen) – Stand v63/v131 · Finanzen 46: macht von selbst weiter, bis die Historie komplett ist · Finanzen 55: 240 Min statt 300, damit GitHub den Lauf nicht abbricht · Aktien 94: Liste ohne Dateigrößen (sonst lädt git jede Datei einzeln und der Lauf hängt stundenlang) · Aktien 95: Secret DATEN_KEY für das eigene Daten-Repo, Vorbereiten höchstens 20 Minuten\nname: Kursarchiv\n\non:\n  schedule:\n    - cron: \"41 6 * * *\"   # täglich früh (UTC), nach US-Börsenschluss\n  workflow_dispatch:\n\npermissions:\n  contents: write\n  actions: write      # nur um sich selbst noch einmal zu starten, solange Historie fehlt\n\nconcurrency:\n  group: kurse\n  cancel-in-progress: false\n\njobs:\n  archiv:\n    runs-on: ubuntu-latest\n    timeout-minutes: 340\n    steps:\n      - name: Code holen\n        uses: actions/checkout@v4\n        with:\n          path: code\n      - name: Archiv-Zweig vorbereiten (nur die Liste, ohne die Dateien herunterzuladen)\n        timeout-minutes: 20\n        env:\n          TOKEN: ${{ github.token }}\n        run: |\n          URL=\"https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}\"\n          if git ls-remote --exit-code --heads \"$URL\" kurse >/dev/null 2>&1; then\n            git clone -q --depth 1 --filter=blob:none --no-checkout --branch kurse \"$URL\" data\n            cd data && git reset -q\n            git ls-tree -r HEAD > ../vorhanden.txt\n            git checkout HEAD -- m1/status.json 2>/dev/null || true\n            git checkout HEAD -- k1m/status.json 2>/dev/null || true\n          else\n            mkdir data && cd data && git init -q -b kurse && git remote add origin \"$URL\" && : > ../vorhanden.txt\n          fi\n          git config user.name \"Kursarchiv\"\n          git config user.email \"kursarchiv@users.noreply.github.com\"\n      - name: Minutenkurse holen und speichern\n        env:\n          ALPACA_KEY: ${{ secrets.ALPACA_KEY }}\n          ALPACA_SECRET: ${{ secrets.ALPACA_SECRET }}\n          DATEN_KEY: ${{ secrets.DATEN_KEY }}\n          ARCHIV_MIN: \"240\"\n        run: python3 code/update.py --archiv data\n      - name: Weitermachen, falls noch Historie fehlt\n        env:\n          GH_TOKEN: ${{ github.token }}\n        run: |\n          python3 -c \"import json,os,sys;L=[json.load(open(p)) for p in ('data/m1/status.json','data/k1m/status.json') if os.path.exists(p)];s=L[0] if L else {};m=s.get('more') or (s.get('alpaca') or {}).get('more');sys.exit(0 if m and s.get('new',0)>0 else 1)\" && gh workflow run kurse.yml --ref main -R \"$GITHUB_REPOSITORY\" && echo \"nächster Lauf gestartet\" || echo \"fertig – kein weiterer Lauf nötig\"\n";
   let arcMsg = '', arcSt = {};
   async function arcSetup(){ arcMsg = 'richte ein …'; paint(); const out = [];
     for (const app of ['Aktien', 'Krypto']) { const repo = REPOS[app], path = '.github/workflows/kurse.yml';
@@ -7585,12 +7756,22 @@ button:active, .obtn:active, .chip:active, [role="button"]:active { filter: brig
     arcMsg = out.join(' · '); paint(); }
   async function arcLoad(){ if (!tok()) return;
     for (const [app, base] of [['Aktien', 'm1'], ['Krypto', 'k1m']]) { try { const j = await gh(`/repos/${OW}/${REPOS[app]}/contents/${base}/status.json?ref=kurse`); arcSt[app] = JSON.parse(ub64(j.content)); }
-      catch (e) { arcSt[app] = e.status === 404 ? {none: 1} : {e: errTxt(e)}; } }
+      catch (e) { arcSt[app] = e.status === 404 ? {none: 1} : {e: errTxt(e)}; }
+      // v95: Daten-Repo der App (Krypto führt dort einen eigenen Stand, bei Aktien steht alles im Stand oben)
+      if (!arcSt[app].orte) { try { const j = await gh(`/repos/${OW}/${app}-Kurse/contents/${base}/status.json?ref=kurse`); arcSt[app].zwei = JSON.parse(ub64(j.content)); } catch (e) {} } }
     paint(); }
-  const arcLine = app => { const s = arcSt[app]; if (!s) return 'lädt …'; if (s.none) return 'noch nichts gesammelt'; if (s.e) return s.e;
-    const a = s.alpaca, al = !a ? '' : a.info ? ' · Alpaca: ' + a.info : ` · Alpaca-Historie: ${a.done} von ${a.syms} Werten${a.more ? ' (läuft weiter)' : ' ✓'}, ${String(a.mb || 0).replace('.', ',')} MB`;
-    const ageD = s.run ? (Date.now() - Date.parse(String(s.run).replace(' UTC', 'Z').replace(' ', 'T'))) / 864e5 : 0, stale = ageD > 2 ? `⚠ seit ${Math.floor(ageD)} Tagen kein Lauf mehr fertig geworden – bei GitHub unter Actions → Kursarchiv nachsehen (grau = abgebrochen) · ` : '';
-    return `${stale}zuletzt ${s.run} · ${s.files} Dateien, ${String(s.mb).replace('.', ',')} MB${s.more ? ' · holt noch Historie nach' : ''}${al}${s.err && s.err.length ? ' · ' + s.err.length + ' Hinweis(e): ' + s.err.slice(0, 2).join(' / ') : ''}`; };
+  // v95: Kursarchiv – letzter fertiger Lauf, Größe je Speicherort, Warnung ab 800 MB, Umzug ins Daten-Repo. Für Aktien und Krypto gleich aufgebaut.
+  const arcT = x => { const t = Date.parse(String(x || '').replace(' UTC', 'Z').replace(' ', 'T')); return isNaN(t) ? 0 : t; }, arcD = x => { const t = arcT(x); return t ? new Date(t).toLocaleString('de-DE', {day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'}) + ' Uhr' : '–'; }, arcN = v => Math.round(v || 0).toLocaleString('de-DE');
+  const arcOrte = (app, s) => Object.entries(s.orte || Object.assign({[REPOS[app]]: [s.mb, s.files]}, s.zwei ? {[app + '-Kurse']: [s.zwei.mb, s.zwei.files]} : {}));
+  function arcHtml(app){ const s = arcSt[app], L = [], P = (t, w) => L.push(`<small${w ? ' style="color:#f59e0b"' : ''}>${E(t)}</small>`); if (!s || s.none || s.e) { P(!s ? 'lädt …' : s.e || 'noch nichts gesammelt'); return L.join(''); }
+    const st = s.laeuft ? arcT(s.laeuft === 1 ? s.run : s.laeuft) : 0, ja = st && Date.now() - st < 6 * 36e5, fe = s.fertig || (s.laeuft ? null : s.run), alt = (Date.now() - arcT(fe || s.run)) / 864e5;
+    P('Letzter fertiger Lauf: ' + (fe ? arcD(fe) : 'unbekannt'), alt > 2); if (ja) P(`Läuft gerade, seit ${arcD(s.laeuft === 1 ? s.run : s.laeuft)}`); else if (st) P(`⚠ Der Lauf vom ${arcD(s.laeuft === 1 ? s.run : s.laeuft)} ist abgebrochen.`, 1);
+    if (alt > 2 && !ja) P(`⚠ Seit ${Math.floor(alt)} Tagen kein Lauf mehr fertig. Bei GitHub unter Actions → Kursarchiv nachsehen (grau = abgebrochen).`, 1);
+    arcOrte(app, s).forEach(([r, v]) => { P(`Speicher ${r}: ${arcN(v[0])} MB, ${arcN(v[1])} Dateien`, v[0] >= 800); if (v[0] >= 800) P(`⚠ ${r} ist bald voll (Richtwert 1.000 MB).${r === 'Aktien-Kurse' ? ` Bitte öffentliches Repo „Aktien-Kurse-${new Date().getFullYear() + (new Date().getMonth() > 10 ? 1 : 0)}“ leer anlegen und im Daten-Key erlauben.` : ''}`, 1); });
+    const a = s.alpaca; if (a) P(a.info ? 'Alpaca: ' + a.info : `Alpaca-Historie: ${a.done} von ${a.syms} Werten${a.more ? ' (läuft weiter)' : ' ✓'}`); if (s.more) P('Holt noch Historie nach');
+    const u = s.umzug; if (u) P(u.gesamt ? `Umzug nach Aktien-Kurse fertig am ${u.gesamt.am.split('-').reverse().join('.')}: ${arcN(u.gesamt.dateien[1])} Dateien, ${arcN(u.gesamt.zeilen[1])} Zeilen, nichts verloren ✓` : u.ok ? `Umzug nach Aktien-Kurse: alles kopiert und geprüft (${arcN(u.dateien[1])} Dateien, ${arcN(u.zeilen[1])} Zeilen) ✓. Aufgeräumt wird beim nächsten Lauf ab morgen.` : u.streit ? `⚠ Umzug nach Aktien-Kurse: ${arcN(u.streit)} Dateien passen nicht zusammen. Es wurde nichts gelöscht, bitte Claude Bescheid sagen.` : `Umzug nach Aktien-Kurse läuft: noch ${arcN(u.offen)} Dateien. Es wird nichts gelöscht, bevor alles geprüft ist.`);
+    if (s.daten && s.daten !== 'ok') P(s.daten === 'kein Schlüssel' ? 'Hinweis: Noch kein eigenes Daten-Repo. Öffentliches Repo „Aktien-Kurse“ leer anlegen, im Daten-Key erlauben (Contents: Read and write) und den Schlüssel im Aktien-Dashboard als Secret DATEN_KEY speichern. Bis dahin läuft alles wie bisher.' : `⚠ Daten-Repo Aktien-Kurse: ${s.daten}. Bitte prüfen, ob es das Repo gibt und ob der Daten-Key es mit „Contents: Read and write“ erlaubt. Bis dahin läuft alles wie bisher.`, s.daten !== 'kein Schlüssel');
+    if (s.err && s.err.length) P(`${s.err.length} Hinweis(e): ${s.err.slice(0, 2).join(' / ')}`); return L.join(''); }
   window.OPS_ETA = etaTxt;
   function jobRow(j){ const s0 = ST[j.st] || ['', ''], et = etaTxt(j), s = s0; const age = Math.round((Date.now() - (j.te || j.t)) / 60000);
     return `<div class="orow"><div class="grow"><b>${E(j.app)}</b> · ${E(j.what)}<small>${new Date(j.t).toLocaleString('de-DE', {day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'})}${et ? ` · <b>${et}</b>` : ''}${j.msg ? ' · ' + E(j.msg) : ''}${j.url ? ` · <a href="${E(j.url)}" target="_blank" rel="noopener">Lauf ansehen</a>` : ''}</small></div><span class="ost ${s[1]}">${s[0]}</span></div>`; }
@@ -7634,8 +7815,8 @@ button:active, .obtn:active, .chip:active, [role="button"]:active { filter: brig
           <div class="obar"><button class="obtn" data-opyml>Steuerdateien ergänzen</button></div>${ymlMsg ? `<p class="note">${E(ymlMsg)}</p>` : ''}
           <p class="note">Android kann App-Benachrichtigungen im Stromsparmodus verzögern – Telegram läuft deshalb vorerst parallel weiter.</p>` : ''}`}
     </div>`;
-    const arc = has ? `<h2>Kursarchiv</h2><div class="card ops"><p class="note" style="margin-top:0">Sammelt jeden Tag Minutenkurse in einem eigenen kleinen Lauf – Aktien täglich über Yahoo, US-Aktien zusätzlich ab 2016 über Alpaca nachgeholt (Secrets ALPACA_KEY und ALPACA_SECRET im Aktien-Repo), Bitcoin und Ethereum ab 2017, die 10 größten Coins ab jetzt. Liegt im Zweig „kurse“ der Repos, der große Lauf wird dadurch nicht langsamer. Nur öffentliche Kurse.</p>
-      <div class="orow"><div class="grow"><b>Aktien</b><small>${E(arcLine('Aktien'))}</small></div></div><div class="orow"><div class="grow"><b>Krypto</b><small>${E(arcLine('Krypto'))}</small></div></div>
+    const arc = has ? `<h2>Kursarchiv</h2><div class="card ops"><p class="note" style="margin-top:0">Sammelt jeden Tag Minutenkurse in einem eigenen kleinen Lauf – Aktien täglich über Yahoo, US-Aktien zusätzlich ab 2016 über Alpaca nachgeholt (Secrets ALPACA_KEY und ALPACA_SECRET im Aktien-Repo), Bitcoin und Ethereum ab 2017, die 10 größten Coins ab jetzt. Liegt im Zweig „kurse“ der Repos und in den Daten-Repos Aktien-Kurse und Krypto-Kurse, der große Lauf wird dadurch nicht langsamer. Nur öffentliche Kurse.</p>
+      ${['Aktien', 'Krypto'].map(a => `<div class="orow"><div class="grow"><b>${a}</b>${arcHtml(a)}</div></div>`).join('')}
       <div class="obar"><button class="obtn pri" data-oparc>Einrichten</button><button class="obtn" data-oparcrun>Jetzt sammeln</button></div>${arcMsg ? `<p class="note">${E(arcMsg)}</p>` : ''}</div>` : '';
     if (has && !arcSt.Aktien && !arcLoad._t) { arcLoad._t = 1; setTimeout(arcLoad, 300); }
     return `<div id="opsbox">${up}${no}${arc}</div>`; }
@@ -8160,7 +8341,7 @@ const quText = () => '\n== DATENQUELLEN: WAS WIRD DAUERHAFT GESAMMELT? (v94) ==\
 let SPST = null;
 async function spLoad(){ if (SPST) return; SPST = {}; try { const own = location.hostname.split('.')[0], rp = D.repo || (own + '/Aktien-Dashboard'); SPST = await (await fetch(`https://raw.githubusercontent.com/${rp}/kurse/m1/status.json?t=${Date.now()}`)).json(); } catch (e) { SPST = {e: 1}; } const b = $('spbox'); if (b) b.innerHTML = spHtml(); }
 function spHtml(){ const s = SPST || {}; if (!s.ordner) return `<p class="note" style="margin-top:0">${s.e ? 'Speicherstand gerade nicht lesbar.' : s.run ? 'Speicherstand je Ordner kommt mit dem nächsten Kursarchiv-Lauf.' : 'lädt …'}</p>`; const N = {m1: 'Minutenkurse alle Werte', a1m: 'US-Minutenkurse ab 2016', a5m: 'US-Kurse, 5 Minuten', tag: 'Tageskurse', kurz: 'Vorgeschichte', sammlung: 'Kennzahlen, COT'};
-  return Object.entries(s.ordner).map(([k, v]) => `<div class="ctl" style="margin-top:6px"><span>${N[k] || esc(k)}</span><b>${Math.round(v).toLocaleString('de-DE')} MB</b></div>`).join('') + `<div class="ctl" style="margin-top:8px;border-top:1px solid var(--line);padding-top:8px"><b>zusammen</b><b>${Math.round(s.mb).toLocaleString('de-DE')} MB</b></div><p class="note">Richtwert je Repo: etwa 1.000 MB.${s.mb > 900 ? ' Der ist fast erreicht. Für die Minutenkurse ist ein eigenes öffentliches Daten-Repo je Jahr vorbereitet.' : ''} Letzte Sammlung: ${esc(s.run)}</p>`; }
+  return Object.entries(s.ordner).map(([k, v]) => `<div class="ctl" style="margin-top:6px"><span>${N[k] || esc(k)}</span><b>${Math.round(v).toLocaleString('de-DE')} MB</b></div>`).join('') + `<div class="ctl" style="margin-top:8px;border-top:1px solid var(--line);padding-top:8px"><b>zusammen</b><b>${Math.round(s.mb).toLocaleString('de-DE')} MB</b></div>${Object.entries(s.orte || {}).map(([k, v]) => `<div class="ctl" style="margin-top:6px"><span>Repo ${esc(k)}</span><b class="${v[0] >= 800 ? 'neg' : ''}">${Math.round(v[0]).toLocaleString('de-DE')} MB</b></div>`).join('')}<p class="note">Richtwert je Repo: etwa 1.000 MB, ab 800 MB kommt eine Warnung. Letzte Sammlung: ${esc(s.fertig || s.run)}</p>`; }
 const quHtml = () => { setTimeout(spLoad, 0); return `<h2>Gesammelte Daten</h2><div class="card"><div id="spbox">${spHtml()}</div><details style="margin-top:8px"><summary>Alle Quellen (${(D.quellen || []).length})</summary>${(D.quellen || []).map(q => `<p class="note" style="margin:10px 0 0"><b>${esc(q[0])}</b><br>Später noch kostenlos abrufbar: ${esc(q[1])}<br>${esc(q[2])}</p>`).join('')}</details></div>`; };
 function stratListHtml(){ if (!STR) { strLoad().then(() => { if (tab === 'strat') render(); }); return '<div class="card note">lädt …</div>'; }
   const LT = rowsX('lt'); if (!LT.R.length) return '<div class="card">Noch keine Daten.</div>'; const best = LT.R[0], AVX = rowsX('av'), TRX = tradeX();
