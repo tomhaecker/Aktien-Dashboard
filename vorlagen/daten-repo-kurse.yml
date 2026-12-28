@@ -1,0 +1,44 @@
+# Kursarchiv im eigenen Daten-Repo (aktien-daten-JJJJ) – Vorlage, Aktien 94
+# Gehört dort nach .github/workflows/kurse.yml. Braucht keinen Schlüssel: Der Lauf holt den Code aus dem öffentlichen Aktien-Dashboard
+# und speichert die Minutenkurse des Jahres JJJJ (aus dem Repo-Namen) in den Zweig „kurse“ des Daten-Repos. Nur öffentliche Kurse.
+name: Kursarchiv
+
+on:
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: kurse
+  cancel-in-progress: false
+
+jobs:
+  archiv:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Code holen
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/Aktien-Dashboard
+          path: code
+      - name: Archiv-Zweig vorbereiten (nur die Liste)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          URL="https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}"
+          if git ls-remote --exit-code --heads "$URL" kurse >/dev/null 2>&1; then
+            git clone -q --depth 1 --filter=blob:none --no-checkout --branch kurse "$URL" data
+            cd data && git reset -q
+            git ls-tree -r HEAD > ../vorhanden.txt
+            git checkout HEAD -- m1/status.json 2>/dev/null || true
+          else
+            mkdir data && cd data && git init -q -b kurse && git remote add origin "$URL" && : > ../vorhanden.txt
+          fi
+          git config user.name "Kursarchiv"
+          git config user.email "kursarchiv@users.noreply.github.com"
+      - name: Minutenkurse holen und speichern
+        run: python3 code/update.py --archiv data

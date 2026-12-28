@@ -1,4 +1,4 @@
-# Kursarchiv – Minutenkurse sammeln (eigener kleiner Lauf, getrennt vom großen) – Stand v63/v131 · Finanzen 46: macht von selbst weiter, bis die Historie komplett ist · Finanzen 55: 240 Min statt 300, damit GitHub den Lauf nicht abbricht
+# Kursarchiv – Minutenkurse sammeln (eigener kleiner Lauf, getrennt vom großen) – Stand v63/v131 · Finanzen 46: macht von selbst weiter, bis die Historie komplett ist · Finanzen 55: 240 Min statt 300, damit GitHub den Lauf nicht abbricht · Aktien 94: Liste ohne Dateigrößen (sonst lädt git jede Datei einzeln und der Lauf hängt stundenlang)
 name: Kursarchiv
 
 on:
@@ -31,7 +31,7 @@ jobs:
           if git ls-remote --exit-code --heads "$URL" kurse >/dev/null 2>&1; then
             git clone -q --depth 1 --filter=blob:none --no-checkout --branch kurse "$URL" data
             cd data && git reset -q
-            git ls-tree -r -l HEAD > ../vorhanden.txt
+            git ls-tree -r HEAD > ../vorhanden.txt
             git checkout HEAD -- m1/status.json 2>/dev/null || true
             git checkout HEAD -- k1m/status.json 2>/dev/null || true
           else
