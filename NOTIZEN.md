@@ -1,13 +1,12 @@
 # Notizen – offene Punkte (Aktien-Dashboard)
 
-Stand: 28.12.2026, Version 97
+Stand: 28.12.2026, Version 98
 
-## Beim nächsten Update in Krypto und Finanzen
-- Meldungs-Schalter `cot` in die gemeinsame Schalterliste (`NT`, Gruppe Aktien) genauso eintragen, Standard aus.
-- Korrigierte Steuerdatei `kurse.yml` und die gleiche Konstante `KURSE_YML` übernehmen (Liste ohne Dateigrößen). Bis dahin dort nicht „Kursarchiv → Einrichten“ drücken, sonst kommt die alte, hängende Fassung zurück.
-
-- Neue Kursarchiv-Anzeige (`arcHtml`, `arcLoad`) aus Version 95 übernehmen. Der Stand in `status.json` sollte auch dort `laeuft` = Startzeit und `fertig` = letztes Ende enthalten.
-- Krypto holt die Dateiliste des Daten-Repos in `hyperliquid.yml` noch mit `ls-tree -r -l`. Auch dort das `-l` weglassen und die Größen mitzählen, sonst hängt der Lauf, sobald viele Dateien da sind.
+## Version 98
+- ✅ erledigt: Scalable- und Trade-Republic-Datei ersetzen Handeinträge in ihrem Zeitraum (Vorschau mit Haken, Bestätigung). Verkäufe verbrauchen zuerst Stücke beim selben Anbieter.
+- ✅ erledigt: Höhe-Zoom am Handy (zwei Finger übereinander), gemeinsamer Teil und Abgleich wortgleich mit Finanzen 61 und Krypto 156.
+- ✅ erledigt in Krypto 156 und Finanzen: `cot`-Schalter, neue `kurse.yml`, Kursarchiv-Anzeige, `laeuft`/`fertig`, `hyperliquid.yml` ohne `-l`.
+- Offen: Das Einlesen ist nur mit nachgebauten Dateien getestet, noch nicht mit echten.
 
 ## Speicherplatz
 - Ab Version 95: US-Minutenkurse (`a1m`) und Minutenkurse aller Werte (`m1`) ziehen ins öffentliche Repo `Aktien-Kurse` (Secret `DATEN_KEY`). Im Zweig `kurse` bleiben die 5-Minuten-Fassung für den Chart, Tageskurse, Vorgeschichte und Sammlung.
