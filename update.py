@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 96 – 28.12.2026 19:54
-APP_VERSION = "96 (28.12.2026 19:54)"
+# Aktien-Dashboard – Version 97 – 28.12.2026 20:03
+APP_VERSION = "97 (28.12.2026 20:03)"
 
 # ------------------------------------------------------------------ Kursarchiv (Minutenkurse) – eigener kleiner Lauf, nur Python-Bordmittel (v62/v130, v63/v131: Alpaca + schlanker Abruf)
 #   Aufruf: python3 update.py --archiv <ordner>   (Steuerdatei .github/workflows/kurse.yml, einmal täglich)
@@ -615,7 +615,7 @@ if len(_sys.argv) > 2 and _sys.argv[1] == "--archiv":
                 if _os.path.exists(sp_): alt = _js.load(open(sp_, encoding="utf-8"))
                 elif "sammlung/stand.json" in _HAVE: raise RuntimeError("stand.json nicht lesbar")      # nichts überschreiben
                 alt = alt or {}; dmp = lambda x: _js.dumps(x, separators=(",", ":"), ensure_ascii=False, sort_keys=True); seite = f"https://{_OWN.lower()}.github.io/{_RN}/data/"
-                for nm, teil in (("fund", "f"), ("earn", None), ("valhist", None), ("baro_src", None), ("extra", None), ("cot", "m"), ("kgv", "m")):
+                for nm, teil in (("fund", "f"), ("earn", None), ("valhist", None), ("baro_src", None), ("extra", None), ("cot", "m"), ("kgv", "m"), ("weltidx", "m")):
                     try:
                         raw = _get(seite + nm + ".json")
                         if not raw: continue
@@ -1986,6 +1986,59 @@ def idx_load():
             log(f"Index mit Volumen {sym}: {str(e)[:100]}")
 
 
+WELT_DIV = 0.25      # Dividende des Weltindex je Jahr über der des S&P 500, in Prozentpunkten: so gemessen am ETF „ACWI“ 2008–2026 (dessen Kosten und Quellensteuer sind darin schon abgezogen)
+
+
+def welt_laden():
+    """v97: Weltindex als Tageskurs in US-Dollar ohne Dividenden: MSCI ACWI (All-World) ab 1988, MSCI World (nur Industrieländer) ab 1972. Wird bei jedem Lauf gespeichert (data/weltidx.json)."""
+    alt = (prev_site("weltidx.json") or {}).get("m") or {}; out = {}; M = dict(alt)
+    for k, sym, seed in (("aw", "^892400-USD-STRD", 97), ("wo", "^990100-USD-STRD", 98)):
+        try:
+            if OFFLINE:
+                ix = pd.date_range("1988-01-01" if k == "aw" else "1972-01-03", pd.Timestamp.now().normalize(), freq="B"); c = pd.Series(100 * np.exp(np.cumsum(np.random.default_rng(seed).normal(.00025, .009, len(ix)))), index=ix)
+            else:
+                j = get(f"https://query1.finance.yahoo.com/v8/finance/chart/{sym}", {"period1": 0, "period2": int(time.time()) + 86400, "interval": "1d"}, timeout=40)["chart"]["result"][0]
+                c = pd.Series(j["indicators"]["quote"][0]["close"], index=pd.to_datetime(j["timestamp"], unit="s").normalize(), dtype="float64"); c = c[~c.index.duplicated(keep="last")].dropna(); c = c[c > 0].sort_index()
+            if len(c) < 5000 or c.index[0].year > 1990: raise ValueError(f"zu kurz ({len(c)} Tage)")
+            for ym, g in c.groupby(c.index.strftime("%Y-%m")): M[f"{k}-{ym}"] = [[int(d.day), round(float(v), 3)] for d, v in g.items()]
+        except Exception as e:
+            log(f"Weltindex {sym}: {str(e)[:100]}")
+            z = {pd.Timestamp(f"{q[3:]}-{d:02d}"): v for q, L in alt.items() if q.startswith(k + "-") for d, v in L}; c = pd.Series(z, dtype="float64").sort_index() if z else None
+        if c is not None and len(c): out[k] = c
+    if M:
+        with open("site/data/weltidx.json", "w") as f: json.dump({"stand": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC"), "m": M}, f, separators=(",", ":"))
+    return out
+
+
+def welt_lang(idx, US, J, dy, rs, rq):
+    """v97: alle prüfbaren Strategien gegen All-World halten im selben langen Zeitraum ab 1989 (nur Auswertung, zählt nicht zum Ehrlichkeits-Check).
+    Gleiche Rechnung wie dort: Handel am Folgetag, 0,1 % je Kauf/Verkauf, nach Steuern. „Drei Stufen“ hält auf der mittleren Stufe hier den echten Weltindex statt des S&P 500."""
+    W = welt_laden(); aw = W.get("aw")
+    if aw is None: return {"err": "Weltindex nicht erreichbar"}
+    n = len(idx); w = aw.reindex(aw.index.union(idx)).ffill().reindex(idx).values.astype(float); i0 = int(np.argmax(np.isfinite(w))); a = int(np.searchsorted(idx, pd.Timestamp("1989-01-01"))) - 1; e = n - 1; mid = (a + e) // 2; yr = US["yr"]
+    with np.errstate(all="ignore"): rw = np.nan_to_num(np.r_[0.0, w[1:] / w[:-1] - 1]) + dy + WELT_DIV / 100 / 252
+    rw[:i0 + 1] = 0.0; RU = [None] + [US["R"][i] for i in range(1, 5)]; RW = [None, rw] + RU[2:]; full = lambda c: np.full(n, c, np.int8); HP = lambda k: HAUPT[J[k][1]]
+    m10 = np.zeros(n, np.int8); m10[i0:] = rule_state("m10", w[i0:], idx[i0:], HAUPT["m10"])
+    Z = {"allw": (full(1), RW), "holdsp": (full(1), RU), "holdnq": (full(2), RU), "crash": (m10, RW)}
+    for k, v in J.items():
+        if v[0] is US and k not in Z: Z[k] = (v[4](HP(k)), RW if k in ("drei", "dreiu") else RU)
+    me = [j for j in range(a, e) if idx[j].month != idx[j + 1].month]; C = {}; out = {}; KR = [k for k in KRISEN if k[1] > "1999"]
+    for k, (st, R) in Z.items():
+        pl = late(np.asarray(st), 1); g, c = lev_sim(R, US["rf"], pl, yr, a, e, tfs=US["tf"], curve=True); C[k] = c; h = [lev_sim(R, US["rf"], pl, yr, x, y, tfs=US["tf"])["cagr"] for x, y in ((a, mid), (mid, e))]
+        kr = []
+        for _, d1, d2 in KR:
+            x = c[max(0, int(np.searchsorted(idx, pd.Timestamp(d1))) - a):int(np.searchsorted(idx, pd.Timestamp(d2))) - a + 1]; kr.append(round(float((x / np.maximum.accumulate(x) - 1).min()) * 100))
+        z = [C[k][j2 - a] / C[k][j1 - a] > C["allw"][j2 - a] / C["allw"][j1 - a] for j1, j2 in zip(me, me[120:])]
+        out[k] = {"g": g["cagr"], "dd": g["dd"], "sw": g["swy"], "h1": h[0], "h2": h[1], "kr": kr, "v10": None if k == "allw" else round(100 * float(np.mean(z)))}
+    o = {"div": WELT_DIV, "von": str(idx[a].date()), "bis": str(idx[e].date()), "mit": int(yr[mid]), "kr": [x[0] for x in KR], "s": out}
+    wo = W.get("wo")
+    if wo is not None:      # noch weiter zurück geht es nur ohne Schwellenländer
+        x = wo.reindex(wo.index.union(idx)).ffill().reindex(idx).values.astype(float); b = int(np.searchsorted(idx, pd.Timestamp("1973-01-01"))) - 1
+        with np.errstate(all="ignore"): rx = np.nan_to_num(np.r_[0.0, x[1:] / x[:-1] - 1]) + dy + WELT_DIV / 100 / 252
+        o["wo"] = {"von": str(idx[b].date()), "w": [lev_sim([None, rx], US["rf"], full(1), yr, b, e)[q] for q in ("cagr", "dd")], "s": [lev_sim([None, rs], US["rf"], full(1), yr, b, e)[q] for q in ("cagr", "dd")]}
+    return o
+
+
 def vwap_line(c, v, N=252):
     """Summe Kurs × Volumen ÷ Summe Volumen über N Handelstage. Leer, solange nicht mindestens 90 % der Tage ein Volumen haben."""
     c = np.asarray(c, float); v = np.nan_to_num(np.asarray(v, float)); v = np.where((v > 0) & (c > 0), v, 0.0); S = lambda x: pd.Series(x).rolling(N, min_periods=N).sum().values
@@ -2257,7 +2310,9 @@ def hc_run(cal, P, rfd):
         except Exception as ex:
             log(f"Ehrlichkeits-Check {key}: {str(ex)[:120]}")
     first = lambda d: str(d.index[int(np.argmax(d["v"].values > 0))].date())
-    return {"day": str(dt.datetime.now(dt.timezone.utc).date()), "ver": APP_VERSION, "N": N, "Ne": round(Ne), "runs": 1000, "vsp": first(sp), "vnq": first(nq), "s": out}
+    try: WL = welt_lang(idx, US, J, dy, rs, rq)      # v97
+    except Exception as ex: WL = {"err": str(ex)[:120]}; log(f"Langer Weltvergleich: {str(ex)[:120]}")
+    return {"welt": WL, "day": str(dt.datetime.now(dt.timezone.utc).date()), "ver": APP_VERSION, "N": N, "Ne": round(Ne), "runs": 1000, "vsp": first(sp), "vnq": first(nq), "s": out}
 
 
 def hc_main(cal, P, rfd):
@@ -2444,6 +2499,7 @@ QUELLEN = [
     ["Bewertung je Aktie (KGV je Tag)", "nein, eigene Rechnung", "neu ab v94: sammlung/valhist, täglich (vorher nur auf der Webseite)"],
     ["FRED: Zinsen, Kredit, Arbeitslosigkeit, BIP", "ja, wird aber nachträglich geändert", "neu ab v94: sammlung/baro_src, jede Änderung"],
     ["Shiller-KGV je Monat („datasets“)", "ja, wird aber nachträglich geändert", "neu ab v96: sammlung/kgv, jede Änderung"],
+    ["Weltindex MSCI ACWI ab 1988 und MSCI World ab 1972, Tageskurse (Yahoo)", "unsicher", "neu ab v97: sammlung/weltidx, jede Änderung"],
     ["COT-Bericht (CFTC)", "ja", "neu ab v94: sammlung/cot, wöchentlich"],
     ["Live-Mitschrift und Papierdepot", "nein, eigene Rechnung", "neu ab v94: sammlung/live und sammlung/paper, wöchentliche Sicherung (vorher nur auf der Webseite)"],
     ["Wunschliste und Depot-Werte: Kürzel zur ISIN", "ja", "neu ab v94: sammlung/extra"],
@@ -8321,6 +8377,19 @@ function hcHtml(R){ const H = D.hc || {}, L = R.filter(r => HCOF(r.k)); if (!L.l
     <p class="note">Fünf Prüfungen gegen Glück und Schönrechnen. <b>Bestanden</b>: nichts durchgefallen und mindestens drei bestanden. <b>Durchgefallen</b>: mindestens zwei durchgefallen. Sonst <b>knapp</b>. Ausprobiert wurden ${H.N} Varianten (viele ähneln sich, das entspricht etwa ${H.Ne} unabhängigen). Auch „bestanden“ ist keine Garantie. Das Altersvorsorgedepot und die Trading-Tests sind hier nicht enthalten.</p>
     ${L.map(r => `<details class="hcd" style="border-top:1px solid var(--line);padding:8px 0"><summary><span style="display:inline-flex;justify-content:space-between;gap:8px;width:calc(100% - 22px);vertical-align:middle;align-items:center"><span>${esc(PS[r.k])}</span>${hcPill(HCOF(r.k).g)}</span></summary><div style="padding-top:8px">${hcDetail(r.k)}</div></details>`).join('')}
     <p class="note">Stand ${dstr(Date.parse(H.day) / 864e5)}, einmal am Tag gerechnet. Handelsmengen: S&amp;P 500 ab ${dstr(Date.parse(H.vsp) / 864e5)}, Nasdaq 100 ab ${dstr(Date.parse(H.vnq) / 864e5)}.</p></div>`; }
+// v97: alle prüfbaren Strategien gegen All-World halten im selben langen Zeitraum
+const wlRows = () => { const S = ((D.hc || {}).welt || {}).s || {}, M = ['allw', 'holdsp', 'holdnq'].filter(k => S[k]); return [...M, ...Object.keys(S).filter(k => !M.includes(k) && PS[k]).sort((a, b) => S[b].g - S[a].g)]; };
+const wlN = k => ({allw: 'All-World halten', holdsp: 'S&P 500 halten', holdnq: 'Nasdaq 100 halten'})[k] || PS[k];
+function wlHtml(){ const W = (D.hc || {}).welt, p1 = v => v == null ? '–' : hcDe((Math.round(v * 10) / 10).toFixed(1)) + ' %'; if (!W) return ''; if (!W.s) return `<h2>Langer Vergleich mit dem All-World</h2><div class="card note">Noch kein Ergebnis: ${esc(W.err || '')}</div>`; const p = v => v == null ? '–' : hcDe(v) + ' %', B = W.s.allw, kd = [W.kr.indexOf('Dotcom 2000–02'), W.kr.indexOf('Finanzkrise 2007–09')];
+  const z = k => { const x = W.s[k], m = ['allw', 'holdsp', 'holdnq'].includes(k); return `<tr${m ? ' style="font-weight:600"' : ''}><td style="white-space:normal;min-width:118px;font-size:12.5px;line-height:1.35;padding-left:0">${esc(wlN(k))}</td><td class="v ${m ? '' : cls(x.g - B.g)}">${p1(x.g)}</td><td class="v">−${Math.round(x.dd)} %</td>${kd.map(i => `<td class="v">${p(x.kr[i])}</td>`).join('')}<td class="v">${p1(x.h1)}</td><td class="v">${p1(x.h2)}</td><td class="v">${x.v10 == null ? '–' : x.v10 + ' %'}</td></tr>`; };
+  const A = wlRows(), T = L => `<div class="tw"><table><tr><th></th><th class="v">pro Jahr</th><th class="v">Rückgang</th><th class="v">2000–02</th><th class="v">2007–09</th><th class="v">bis ${W.mit}</th><th class="v">ab ${W.mit}</th><th class="v">10 Jahre vorn</th></tr>${L.map(z).join('')}</table></div>`;
+  return `<h2>Langer Vergleich mit dem All-World</h2><div class="card"><p class="note" style="margin-top:0">Alle im selben Zeitraum ab ${dstr(Date.parse(W.von) / 864e5)}, also mit den Abstürzen 2000 und 2008. Nach Steuern und Kosten, in US-Dollar.</p>
+    ${T(A.slice(0, 15))}${A.length > 15 ? `<details class="hcd" style="padding:10px 0"><summary>Alle weiteren (${A.length - 15})</summary>${T(A.slice(15))}</details>` : ''}
+    <p class="note">„Rückgang“ = größter Absturz vom Hoch zum Tief. „10 Jahre vorn“ = in so vielen 10-Jahres-Abschnitten besser als All-World halten. Grün/rot = besser/schlechter als All-World halten. Der Weltindex (MSCI ACWI) kommt ohne Dividenden, sie sind geschätzt: Dividende des S&amp;P 500 plus ${hcDe(W.div)} Punkte im Jahr, so gemessen am echten ETF seit 2008. Einen kaufbaren All-World-ETF gab es erst ab 2008. <b>Vorsicht:</b> Ein großer Teil des Vorsprungs kommt nicht von den Regeln, sondern daher, dass US- und Technikwerte seit 1989 besser liefen als der Rest der Welt. Das muss nicht so bleiben. Maßgeblich bleibt der Ehrlichkeits-Check darüber.${W.wo ? ` Nur Industrieländer (MSCI World) seit ${W.wo.von.slice(0, 4) * 1 + 1}: ${p(W.wo.w[0])} pro Jahr, Rückgang ${p(W.wo.w[1])}. S&amp;P 500 im selben Zeitraum: ${p(W.wo.s[0])}, Rückgang ${p(W.wo.s[1])}.` : ''}</p></div>`; }
+function wlText(){ const W = (D.hc || {}).welt || {}; let o = '\n== LANGER VERGLEICH MIT DEM ALL-WORLD (v97, nur Auswertung) ==\n'; if (!W.s) return o + `Noch kein Ergebnis${W.err ? ': ' + W.err : ''}\n`;
+  o += `Alle ${W.von} bis ${W.bis}, US-Dollar, nach Steuern und Kosten. Weltindex MSCI ACWI ohne Dividenden, Dividenden geschätzt (S&P 500 plus 0,25 Punkte im Jahr, gemessen am ETF seit 2008). „Drei Stufen“ hält hier auf der mittleren Stufe den Weltindex statt des S&P 500.\nStrategie | pro Jahr | größter Rückgang | bis ${W.mit} | ab ${W.mit} | Rückgang in: ${W.kr.join(' | ')} | 10-Jahres-Abschnitte vor All-World | Wechsel/J.\n`;
+  o += wlRows().map(k => { const x = W.s[k]; return `${wlN(k)} | ${hcDe(x.g)} % | −${hcDe(x.dd)} % | ${hcDe(x.h1)} % | ${hcDe(x.h2)} % | ${x.kr.map(v => hcDe(v) + ' %').join(' | ')} | ${x.v10 == null ? '–' : x.v10 + ' %'} | ${hcDe(x.sw)}`; }).join('\n') + '\n';
+  return o + (W.wo ? `MSCI World (nur Industrieländer) ab ${W.wo.von}: ${hcDe(W.wo.w[0])} % p.a., Rückgang ${hcDe(W.wo.w[1])} % · S&P 500 im selben Zeitraum: ${hcDe(W.wo.s[0])} % p.a., Rückgang ${hcDe(W.wo.s[1])} %\n` : ''); }
 function rowsX(src){ const cv = k => src === 'av' ? curveAV(k) : curveA(k), B = scaleC(cv('allw')); if (!B.d.length) return {M: [], R: []}; const bret = (B.end / B.paid - 1) * 100;
   const mk = (k, i, mess) => { const c = cv(k); if (c.length < 2) return null; const X = scaleC(c), o = src === 'av' ? ((STR._avd || {})[k] || {}) : (sumOf(k, 'max') || {}), r5 = o.roll5 || [0, 0, null, null], ret = (X.end / X.paid - 1) * 100;
     return {k, i, mess, hc: src === 'av' ? null : (HCOF(k) || {}).g, live: (lvOf(src === 'av' ? 'av' : 'lt', k) || {}).r, nm: (PS[k] || k).replace(' (Messlatte)', ''), ret, end: X.end, paid: X.paid, bret, diff: ret - bret, mdd: mddOf(X.d.map(([t, v], j) => [t, c[j][1]])), ro5: r5, ...(i0 => ({mhi: i0.hi, mlo: i0.lo}))(mddInfo(c)), pa: paOf(X.d), p5: mess ? null : r5[1] ? r5[0] / r5[1] * 100 : null, a5: mess ? null : r5[2], tpy: src === 'av' ? (o.trades && c.length ? o.trades / ((c[c.length - 1][0] - c[0][0]) / 365.25 || 1) : null) : tpy(k), s: c[0][0],
@@ -8400,6 +8469,7 @@ function stratListHtml(){ if (!STR) { strLoad().then(() => { if (tab === 'strat'
     <div class="card" style="padding:6px 14px">${tblX('lt', LT.M, LT.R, moreOpen, 1)}
       <p class="note">Reihenfolge fest nach Langfrist-Wertung (5-Jahres-Abschnitte vor dem All-World, Vorsprung pro Jahr, 10 Jahre, Rückgang). Oben die Messlatten. Alles nach Steuern. Schalter vorn = Linie im Chart (mehrere möglich), Antippen der Zeile = Regeln, Trades und Bilanz. Rechts der heutigen Linie: Ausblick 30 Jahre aus der langen Geschichte seit 1929 (keine Vorhersage).${SPR() ? ' Mit Sparplan: Rendite = Endwert ÷ eingezahlt; Steuer beim Sparplan nur näherungsweise.' : ''}${lvNote}</p></div>
     ${hcHtml([...LT.R, ...rowsA(true)])}
+    ${wlHtml()}
     ${cotHtml()}
     ${AVX.R.length ? `<h2>Altersvorsorgedepot · Top 5</h2>${chartCard('av')}<div class="card" style="padding:6px 14px">${tblX('av', AVX.M, AVX.R.map(r => ({...r, tag: (localStorage.getItem('ak_avd_strat') || '') === r.k ? ' <span class="tag">gewählt</span>' : ''})), moreAV, 2)}
       <p class="note">So gerechnet, wie es im Altersvorsorgedepot läuft: <b>ohne Abgeltungsteuer</b> und nur ETF-Strategien <b>ohne Hebel</b>. Zulage nicht eingerechnet (bei jeder Strategie gleich). Welche Regel dein Altersvorsorgedepot fährt, stellst du im Depot unter „Altersvorsorge“ ein.</p></div>` : ''}
@@ -8807,7 +8877,7 @@ function rep3(){ const A = D.rows.filter(r => r.art === 'A'), W = A.filter(r => 
     if (!ALL.length) o += `Noch kein Ergebnis${H.err ? ': ' + H.err : ''}\n`;
     else { o += `Stand ${H.day} · getestete Varianten: ${H.N} (etwa ${H.Ne} unabhängige) · ${H.runs} Zufalls-Läufe je Strategie · Signal nach Börsenschluss, Handel am Folgetag, 0,1 % je Kauf/Verkauf, Steuer 26,4 % mit Teilfreistellung und 1.000 € Pauschbetrag.\nGesamt: bestanden = nichts durchgefallen und mindestens 3 von 5 bestanden · durchgefallen = 2 oder mehr durchgefallen · sonst knapp.\nGrenzen: Blind-Test bestanden ab Rendite von Halten (knapp: höchstens 1 Punkt darunter bei höchstens ¾ des Rückgangs) · Zufall und Glückstreffer-Abzug ab 95 % (knapp ab 80 %) · Rückgang höchstens 80 % des Rückgangs von Halten (knapp bis gleich) · Nachbarwerte höchstens 1 Punkt schlechter (knapp bis 2).\n`;
       ALL.forEach(k => { const x = S[k]; o += `\n${PS[k]}: ${W(x.g).toUpperCase()}${x.teil ? ' (nur zum Teil prüfbar)' : ''} · ${x.src} ${x.von} bis ${x.bis}\n${v5(k)}\n` + Object.keys(HCN).filter(t => (x.p || {})[t]).map(t => `  ${HCN[t]}: ${hcTxt(x, t)}`).join('\n') + '\n' + (x.net ? `  Nach Steuern: ${Q(x.net)} | Halten: ${Q(x.hold)}${x.l200 ? ` | 200-Tage-Linie: ${Q(x.l200)}` : ''} | Teilung ${x.mit}, investiert ${x.inv} % der Zeit\n` : ''); });
-      o += cotText() + dsText(); o += `\n== DURCHSCHNITTSPREIS NACH VOLUMEN (v93, 252 Handelstage) ==\nHandelsmengen reichen zurück bis: S&P 500 ${H.vsp}, Nasdaq 100 ${H.vnq} (Yahoo, kostenlos). Ergebnisse stehen oben bei den vier Regeln „Durchschnittspreis“. Grobe Schätzung, kein echter Einstandspreis.\n`; } }
+      o += wlText() + cotText() + dsText(); o += `\n== DURCHSCHNITTSPREIS NACH VOLUMEN (v93, 252 Handelstage) ==\nHandelsmengen reichen zurück bis: S&P 500 ${H.vsp}, Nasdaq 100 ${H.vnq} (Yahoo, kostenlos). Ergebnisse stehen oben bei den vier Regeln „Durchschnittspreis“. Grobe Schätzung, kein echter Einstandspreis.\n`; } }
   { const G = (D.live || {}).g || {}, z = v => (v > 0 ? '+' : '') + (Math.round(v * 100) / 100).toLocaleString('de-DE'), NM = {allw: 'All-World', holdsp: 'S&P 500', holdnq: 'Nasdaq 100'};   // v92
     o += `\n== LIVE-MITSCHRIFT ALLER STRATEGIEN (v92, ab ${dstr(LV0())}, ohne Rückblick, ohne Handeln) ==\nJede Strategie startet am Stichtag neu mit 10.000 € nach unveränderten Regeln; abgeschlossene Tage werden nie mehr geändert. Ergebnis seit Start · Unterschied zu Halten im selben Zeitraum (Prozentpunkte)\n`;
     const line = (nm, x) => `${nm}: ` + (x ? `${z(x.r)} % (${dstr(x.s)}–${dstr(x.d)})` + (Object.keys(x.h).length ? ' · ' + Object.keys(x.h).map(m => `gegen ${NM[m] || 'Halten'} ${z(x.r - x.h[m])}`).join(' · ') : '') : 'noch kein Stand') + '\n';

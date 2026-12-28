@@ -1,6 +1,6 @@
 # Notizen – offene Punkte (Aktien-Dashboard)
 
-Stand: 28.12.2026, Version 96
+Stand: 28.12.2026, Version 97
 
 ## Beim nächsten Update in Krypto und Finanzen
 - Meldungs-Schalter `cot` in die gemeinsame Schalterliste (`NT`, Gruppe Aktien) genauso eintragen, Standard aus.
@@ -18,3 +18,4 @@ Stand: 28.12.2026, Version 96
 ## Auswertung
 - Paket 3 vom 28.12.2026 (Version 94) angesehen: 0 von 56 Strategien bestehen den Ehrlichkeits-Check, 15 knapp, 41 durchgefallen. Alle COT-Regeln durchgefallen. Gegenprobe „datasets“ in Ordnung.
 - Ab Version 96 nutzt das Crash-Barometer das veröffentlichte Shiller-KGV aus „datasets“ statt der Schätzung ab 2023. Die Strategien rechnen unverändert mit ihrer eigenen Reihe.
+- Ab Version 97: „Langer Vergleich mit dem All-World“ ab 1989 unter den Strategien und in Paket 3 (Weltindex MSCI ACWI, Dividenden geschätzt).
