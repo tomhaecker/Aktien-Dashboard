@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 95 – 28.12.2026 19:12
-APP_VERSION = "95 (28.12.2026 19:12)"
+# Aktien-Dashboard – Version 96 – 28.12.2026 19:54
+APP_VERSION = "96 (28.12.2026 19:54)"
 
 # ------------------------------------------------------------------ Kursarchiv (Minutenkurse) – eigener kleiner Lauf, nur Python-Bordmittel (v62/v130, v63/v131: Alpaca + schlanker Abruf)
 #   Aufruf: python3 update.py --archiv <ordner>   (Steuerdatei .github/workflows/kurse.yml, einmal täglich)
@@ -615,7 +615,7 @@ if len(_sys.argv) > 2 and _sys.argv[1] == "--archiv":
                 if _os.path.exists(sp_): alt = _js.load(open(sp_, encoding="utf-8"))
                 elif "sammlung/stand.json" in _HAVE: raise RuntimeError("stand.json nicht lesbar")      # nichts überschreiben
                 alt = alt or {}; dmp = lambda x: _js.dumps(x, separators=(",", ":"), ensure_ascii=False, sort_keys=True); seite = f"https://{_OWN.lower()}.github.io/{_RN}/data/"
-                for nm, teil in (("fund", "f"), ("earn", None), ("valhist", None), ("baro_src", None), ("extra", None), ("cot", "m")):
+                for nm, teil in (("fund", "f"), ("earn", None), ("valhist", None), ("baro_src", None), ("extra", None), ("cot", "m"), ("kgv", "m")):
                     try:
                         raw = _get(seite + nm + ".json")
                         if not raw: continue
@@ -2415,7 +2415,7 @@ def ds_main():
             try: R[k] = ds_csv(path, col, dc)
             except Exception as e: DSX["err"].append(f"{path.split('/')[0]}: {str(e)[:80]}")
     F_ = BOT_IN.get("fredm"); sh = SHDF
-    alt = {"p": ("S&P 500 (Monatsmittel)", IDXV["sp"]["c"] if "sp" in IDXV else None, "Yahoo", 0), "d": ("S&P 500: Dividenden", sh["d"] if sh is not None and "d" in sh else None, "Shiller (Yale)", 0), "k": ("S&P 500: Shiller-KGV", BOT_IN.get("cape"), "Barometer der App, zuletzt fortgeschrieben", 0),
+    alt = {"p": ("S&P 500 (Monatsmittel)", IDXV["sp"]["c"] if "sp" in IDXV else None, "Yahoo", 0), "d": ("S&P 500: Dividenden", sh["d"] if sh is not None and "d" in sh else None, "Shiller (Yale)", 0), "k": ("S&P 500: Shiller-KGV", BOT_IN.get("cape"), "Yale, danach frühere Schätzung der App (seit v96 nicht mehr benutzt)", 0),
            "z10": ("Zins 10 Jahre USA", F_["GS10"].dropna() if F_ is not None and "GS10" in F_.columns else None, "FRED", 1), "vix": ("VIX (Monatsmittel)", BOT_IN.get("vix"), "Yahoo", 1), "g": ("Gold (Monatsmittel)", MET.get("gc"), "Yahoo", 0), "s": ("Silber (Monatsmittel)", MET.get("si"), "Yahoo", 0)}
     for k, (nm, a, q, pkt) in alt.items():
         if k not in R or a is None or not len(a): DSX["err"].append(f"{nm}: kein Vergleich möglich"); continue
@@ -2443,6 +2443,7 @@ QUELLEN = [
     ["Geschäftszahlen und Meldetage der US-Aufsicht SEC", "ja", "neu ab v94: sammlung/fund und sammlung/earn, jede Änderung"],
     ["Bewertung je Aktie (KGV je Tag)", "nein, eigene Rechnung", "neu ab v94: sammlung/valhist, täglich (vorher nur auf der Webseite)"],
     ["FRED: Zinsen, Kredit, Arbeitslosigkeit, BIP", "ja, wird aber nachträglich geändert", "neu ab v94: sammlung/baro_src, jede Änderung"],
+    ["Shiller-KGV je Monat („datasets“)", "ja, wird aber nachträglich geändert", "neu ab v96: sammlung/kgv, jede Änderung"],
     ["COT-Bericht (CFTC)", "ja", "neu ab v94: sammlung/cot, wöchentlich"],
     ["Live-Mitschrift und Papierdepot", "nein, eigene Rechnung", "neu ab v94: sammlung/live und sammlung/paper, wöchentliche Sicherung (vorher nur auf der Webseite)"],
     ["Wunschliste und Depot-Werte: Kürzel zur ISIN", "ja", "neu ab v94: sammlung/extra"],
@@ -3270,6 +3271,37 @@ def tv_report(c, days, rf_day, teuer=None, which="epbt", monthly_idx=None, split
     return {"from": int(days[st]), "mid": int(days[mid]), "to": int(days[-1]), "res": res}
 
 
+def kgv_laden(yale):
+    """v96: veröffentlichtes Shiller-KGV je Monat aus der offenen Sammlung „datasets“ (nur fürs Barometer; die Strategien rechnen unverändert mit ihrer eigenen Reihe).
+    Jeder Lauf speichert die Werte in data/kgv.json, das Kursarchiv hebt jede Änderung mit Datum auf (sammlung/kgv). Fällt die Quelle aus, gelten die gespeicherten Werte."""
+    alt = (prev_site("kgv.json") or {}).get("m") or {}; s, q = None, ""
+    try:
+        s = ds_csv("s-and-p-500/main/data/data.csv", "PE10"); s = s[s > 0]
+        if len(s) < 1500 or not 5 < float(s.iloc[-1]) < 80: raise ValueError("Werte unplausibel")
+        if yale is not None and len(yale):      # Gegenprobe mit Yale, wo es beide gibt
+            a, b = s.groupby(s.index.to_period("M")).last().align(yale.groupby(pd.DatetimeIndex(yale.index).to_period("M")).last(), join="inner")
+            if len(a) < 500 or float((a / b - 1).abs().median()) > 0.02: raise ValueError("passt nicht zu den Yale-Werten")
+        q = "datasets (GitHub)"
+    except Exception as e:
+        log(f"Shiller-KGV datasets: {str(e)[:100]}"); s = None
+    if alt:
+        o = pd.Series({pd.Timestamp(k + "-01"): float(v) for k, v in alt.items()}).sort_index()
+        s, q = (s.combine_first(o), q) if s is not None else (o, "datasets (gespeicherte Werte)")
+    if s is None: return None, ""
+    with open("site/data/kgv.json", "w") as f:
+        json.dump({"src": q, "stand": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC"), "m": {f"{d:%Y-%m}": round(float(v), 2) for d, v in s.items()}}, f, separators=(",", ":"))
+    return s, q
+
+
+def kgv_weiter(cape, pm, ab):
+    """v32: fortschreiben mit Kurs UND Gewinnwachstum: der 10-Jahres-Gewinn (Kurs ÷ Shiller-KGV) wächst im bisherigen Tempo der letzten 5 Jahre weiter"""
+    if pm is None or not len(pm) or pm.index[-1] <= cape.index[-1] + pd.Timedelta(days=ab): return None, 0
+    base = pm.reindex(cape.index, method="ffill"); e10 = (base / cape).dropna(); a5 = e10[e10.index <= e10.index[-1] - pd.Timedelta(days=1826)]
+    g5 = (e10.iloc[-1] / a5.iloc[-1]) ** (1 / 5) - 1 if len(a5) else 0.05
+    fut = pm[pm.index > cape.index[-1]]; yrs = np.array([(d - cape.index[-1]).days / 365.25 for d in fut.index])
+    return fut / (e10.iloc[-1] * (1 + g5) ** yrs), g5
+
+
 def crash_baro():
     """v31: Crash-Risiko-Barometer für den US-Gesamtmarkt (S&P 500), Rückblick bis 1929.
     Gruppen (je gleich gewichtet, nur Vorab-Signale): Bewertung (Shiller-KGV + Buffett-Indikator), Zinskurve, Kreditaufschläge,
@@ -3347,9 +3379,20 @@ def crash_baro():
         except Exception as e:
             log(f"Barometer Buffett-Ersatz: {str(e)[:120]}")
     S, raw = {}, {}
-    # --- Bewertung: Shiller-KGV (Yale; danach mit dem S&P 500 fortgeschrieben) + Buffett-Indikator
-    cape = None
+    # --- Bewertung: Shiller-KGV (v96: veröffentlichte Werte aus „datasets“; Ersatz: multpl, dann Yale mit dem S&P 500 fortgeschrieben) + Buffett-Indikator
+    cape = None; yale = SHDF["cape"].dropna() if SHDF is not None and "cape" in SHDF else None; ds_ok = False
+    if yale is not None and len(yale):      # frühere Schätzung nur noch für die Gegenprobe
+        try:
+            y_ = ME(yale); x_, _g = kgv_weiter(y_, pm, 40); BOT_IN["cape"] = pd.concat([y_, x_]) if x_ is not None else y_
+        except Exception as e:
+            log(f"Shiller-KGV Schätzung: {str(e)[:100]}")
     if not OFFLINE:
+        try:
+            cape, q_ = kgv_laden(yale)
+            if cape is not None: src.append("Shiller-KGV: " + q_); ds_ok = True
+        except Exception as e:
+            log(f"Shiller-KGV: {str(e)[:100]}"); cape = None
+    if not OFFLINE and cape is None:
         try:   # multpl.com führt das Shiller-KGV monatlich fort
             t = requests.get("https://www.multpl.com/shiller-pe/table/by-month", timeout=(10, 60), headers={"User-Agent": UA["User-Agent"], "Accept": "text/html,*/*"}).text
             rows = re.findall(r"<td>\s*([A-Z][a-z]{2} \d{1,2}, \d{4})\s*</td>\s*<td>\s*(?:&#x2002;|&#8194;|\s)*([\d.]+)", t)
@@ -3360,7 +3403,7 @@ def crash_baro():
     if cape is None and SHDF is not None and "cape" in SHDF:
         cape = SHDF["cape"].dropna(); src.append("Shiller (Yale)")
     guru = None; guru_src = ""
-    if not OFFLINE:
+    if not OFFLINE and not ds_ok:
         # v35: GuruFocus, YCharts und worldperatio sperren Abrufe von GitHub – nur noch multpl, sonst gilt die Schätzung
         HH = {"User-Agent": UA["User-Agent"], "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8", "Accept-Language": "en-US,en;q=0.9,de;q=0.8"}
         for nm_, url_, rx_ in (("multpl", "https://www.multpl.com/shiller-pe", r"Current Shiller PE Ratio[^0-9]{0,200}?(\d{1,2}\.\d{1,2})"),):
@@ -3381,19 +3424,15 @@ def crash_baro():
                 log(f"Barometer {nm_}: {str(e)[:100]}")
     if cape is not None and len(cape):
         cape = ME(cape)
-        if pm is not None and len(pm) and pm.index[-1] > cape.index[-1] + pd.Timedelta(days=40):
-            # v32: fortschreiben mit Kurs UND Gewinnwachstum: der 10-Jahres-Gewinn (Kurs ÷ Shiller-KGV) wächst im bisherigen Tempo der letzten 5 Jahre weiter
-            base = pm.reindex(cape.index, method="ffill"); e10 = (base / cape).dropna()
-            g5 = (e10.iloc[-1] / e10[e10.index <= e10.index[-1] - pd.Timedelta(days=1826)].iloc[-1]) ** (1 / 5) - 1 if len(e10[e10.index <= e10.index[-1] - pd.Timedelta(days=1826)]) else 0.05
-            fut = pm[pm.index > cape.index[-1]]; yrs = np.array([(d - cape.index[-1]).days / 365.25 for d in fut.index])
-            ext = fut / (e10.iloc[-1] * (1 + g5) ** yrs)
-            if guru:   # an den aktuellen GuruFocus-Wert anlehnen (Rest gleichmäßig verteilt)
+        ext, g5 = kgv_weiter(cape, pm, 20 if ds_ok else 40)      # mit „datasets“ höchstens die letzten, noch nicht veröffentlichten Monate
+        if ext is not None:
+            ab_ = ext.index[0].strftime('%m/%Y')
+            if guru:   # an den aktuellen Wert anlehnen (Rest gleichmäßig verteilt)
                 k = guru / float(ext.iloc[-1]); ext = ext * (1 + (k - 1) * np.linspace(0, 1, len(ext)))
-                notes.append(f"Shiller-KGV ab {cape.index[-1].strftime('%m/%Y')} geschätzt (Kurs und Gewinnwachstum), heute von {guru_src}: {f'{guru:.1f}'.replace('.', ',')}")
+                notes.append(f"Shiller-KGV ab {ab_} geschätzt (Kurs und Gewinnwachstum), heute von {guru_src}: {f'{guru:.1f}'.replace('.', ',')}")
             else:
-                notes.append(f"Shiller-KGV ab {cape.index[-1].strftime('%m/%Y')} geschätzt: Kurs und Gewinnwachstum ({f'{g5 * 100:.1f}'.replace('.', ',')} % pro Jahr) fortgeschrieben")
+                notes.append(f"Shiller-KGV ab {ab_} geschätzt: Kurs und Gewinnwachstum ({f'{g5 * 100:.1f}'.replace('.', ',')} % pro Jahr) fortgeschrieben")
             cape = pd.concat([cape, ext])
-        BOT_IN["cape"] = cape.copy()      # v94: für die Gegenprobe
         raw["cape"] = cape; S["cape"] = lin(cape, 15, 45)   # v32: bis 45 (Rekord 2000), damit 37 und 50 nicht gleich aussehen
     eq, gdp = col("NCBEILQ027S"), col("GDP")
     q = None
