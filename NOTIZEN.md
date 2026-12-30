@@ -1,6 +1,9 @@
 # Notizen – offene Punkte (Aktien-Dashboard)
 
-Stand: 28.12.2026, Version 99
+Stand: 30.12.2026, Version 100
+
+## Version 100
+- ✅ erledigt: Das Kursarchiv holt einzelne fehlende Werte der letzten 4 Wochen bei Yahoo nach. Vorhandene Dateien bleiben unverändert, Nachgeholtes liegt daneben (`m1/JJJJ/MM/JJJJ-MM-TT-nachtrag.csv.gz`). **Beim Auswerten eines Tages immer alle Dateien `JJJJ-MM-TT*.csv.gz` lesen.** Ergebnis in `kurse:m1/status.json` unter `nachtrag` (`leer` = an dem Tag nicht gehandelt).
 
 ## Version 99
 - ✅ erledigt: Preisalarme (Knopf „🔔 Preisalarm“ auf der Seite jedes Werts, Liste unter „Mehr“). Geprüft und verschickt wird in der Dauerschleife von Krypto 157, Kurse von Yahoo.
@@ -13,7 +16,7 @@ Stand: 28.12.2026, Version 99
 
 ## Speicherplatz
 - Ab Version 95: US-Minutenkurse (`a1m`) und Minutenkurse aller Werte (`m1`) ziehen ins öffentliche Repo `Aktien-Kurse` (Secret `DATEN_KEY`). Im Zweig `kurse` bleiben die 5-Minuten-Fassung für den Chart, Tageskurse, Vorgeschichte und Sammlung.
-- Nach dem Umzug: `Aktien-Kurse` etwa 765 MB, dazu rund 365 MB im Jahr. Darum bald auch `Aktien-Kurse-2027` anlegen: Die Minutenkurse 2027 gehen dann von selbst dorthin.
+- Nach dem Umzug: `Aktien-Kurse` etwa 765 MB, dazu rund 365 MB im Jahr. `Aktien-Kurse-2027` ist angelegt: Die Minutenkurse 2027 gehen von selbst dorthin.
 - `aktien-daten-JJJJ` aus Version 94 entfällt.
 - GitHub gibt den alten Platz erst frei, wenn es selbst aufräumt. Die App zählt nur, was im aktuellen Stand liegt.
 
