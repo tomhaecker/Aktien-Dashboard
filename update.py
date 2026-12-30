@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 100 – 30.12.2026 09:25
-APP_VERSION = "100 (30.12.2026 09:25)"
+# Aktien-Dashboard – Version 101 – 30.12.2026 13:05
+APP_VERSION = "101 (30.12.2026 13:05)"
 
 # ------------------------------------------------------------------ Kursarchiv (Minutenkurse) – eigener kleiner Lauf, nur Python-Bordmittel (v62/v130, v63/v131: Alpaca + schlanker Abruf)
 #   Aufruf: python3 update.py --archiv <ordner>   (Steuerdatei .github/workflows/kurse.yml, einmal täglich)
@@ -1622,6 +1622,7 @@ PSTRATS = {"mom10": "Momentum: die 10 stärksten Aktien", "etfrot": "ETF-Rotatio
            "tomsp": "S&P 500: nur rund um den Monatswechsel", "tomnq": "Nasdaq 100: nur rund um den Monatswechsel", "macsp": "S&P 500: MACD-Trendwechsel", "macnq": "Nasdaq 100: MACD-Trendwechsel",
            "abssp": "S&P 500: nur mit Plus über 12 Monate", "absnq": "Nasdaq 100: nur mit Plus über 12 Monate",
            "cotdg": "Gold: große Spekulanten drehen auf Kauf (COT)", "cotds": "Silber: große Spekulanten drehen auf Kauf (COT)", "cotxg": "Gold: Spekulanten extrem pessimistisch (COT)", "cotxs": "Silber: Spekulanten extrem pessimistisch (COT)",
+           "mixa": "Alle Sparten: jede nur im Aufwärtstrend (Krypto höchstens 10 %)", "mixb": "Alle Sparten: nur die 3 stärksten (Bitcoin und Ether je höchstens 10 %)",
            "allw": "All-World halten (Messlatte)", "holdsp": "S&P 500 halten (Messlatte)", "holdnq": "Nasdaq 100 halten (Messlatte)", "cash": "Tagesgeld"}
 PRULES = {
     "mom10": ["Einmal im Monat: alle Aktien nach ihrem Kursplus der letzten 12 Monate ordnen (der letzte Monat zählt nicht).", "Die 10 stärksten werden zu je 10 % gehalten. Wer aus den Top 10 fällt, wird verkauft."],
@@ -1698,6 +1699,8 @@ PRULES = {
     "cotxs": ["Gegen die Masse, mit dem wöchentlichen COT-Bericht: Sind die großen Spekulanten bei Silber so pessimistisch wie selten (unteres Fünftel der letzten 3 Jahre), alles in den Silber-ETC.", "Verkauft wird erst, wenn sie sehr optimistisch sind (oberes Fünftel). Dazwischen bleibt alles, wie es ist. Neue Regel (v94)."],
     "absnq": ["Einmal im Monat: hat der Nasdaq-100-ETF in den letzten 12 Monaten mehr gebracht als Tagesgeld, bleibt alles investiert, sonst Tagesgeld.", "Bekannt als absolutes Momentum. Neue Regel (v93)."],
     "dm": ["Einmal im Monat: S&P 500 und Nasdaq 100 nach ihrem Ertrag der letzten 12 Monate vergleichen. Der stärkere wird gehalten.", "Hat auch der stärkere weniger gebracht als Tagesgeld: alles aufs Tagesgeld. Bekannt als Dual Momentum (Gary Antonacci). Neue Regel (v93)."],
+    "mixa": ["Zehn Sparten: Welt, Nasdaq 100, Schwellenländer, Immobilien, US-Staatsanleihen, Gold, Silber, Rohstoffe, Bitcoin, Ether. Jede bekommt den gleichen Anteil, Bitcoin und Ether höchstens je 5 %.", "Einmal im Monat: Gehalten wird eine Sparte nur, wenn ihr Kurs über dem Schnitt der letzten 200 Tage liegt. Sonst liegt ihr Anteil auf dem Tagesgeld. Gewinne aus Gold und Krypto werden hier vorsichtig immer voll versteuert. Neue Regel (v101)."],
+    "mixb": ["Einmal im Monat: dieselben zehn Sparten nach ihrem Plus ordnen (Mittel aus 6 und 12 Monaten). Die drei stärksten bekommen je ein Drittel, Bitcoin und Ether höchstens je 10 %.", "Gehalten wird nur, was im Plus ist und über dem Schnitt der letzten 200 Tage liegt. Der Rest liegt auf dem Tagesgeld. Gewinne aus Gold und Krypto werden hier vorsichtig immer voll versteuert. Neue Regel (v101)."],
     "allw": ["Zum Start alles in den All-World-ETF und liegen lassen.", "Die Messlatte: so legt jemand an, der sich nicht kümmern will."],
     "holdsp": ["Zum Start alles in den S&P-500-ETF und liegen lassen.", "Messlatte für alle Regeln, die mit dem S&P handeln."],
     "holdnq": ["Zum Start alles in den Nasdaq-100-ETF und liegen lassen.", "Messlatte für alle Nasdaq-Regeln: lohnt sich das Umschalten überhaupt gegenüber einfach halten?"],
@@ -1709,7 +1712,7 @@ FV = {}           # Bewertung je Aktie auf dem gemeinsamen Kalender: pe, lo, hi,
 
 def hold_band(tl, eq, P, cal, step=5):
     """v84: wo lag das Geld? Wechselpunkte [Tag, Anlage] aus der Trade-Liste – Anlage = größter Anteil (ab 50 %), Aktien zusammengefasst, sonst Geldmarkt."""
-    ETFS = {"SXRV.DE", "ALLW", "SXR8.DE", "NQ2X", "SP2X", "EXS1.DE", "EXSA.DE", "IS3N.DE", "4GLD.DE", "PHAG.L", "DBXJ.DE", "XCS6.DE", "QDV5.DE"}
+    ETFS = {"SXRV.DE", "ALLW", "SXR8.DE", "NQ2X", "SP2X", "EXS1.DE", "EXSA.DE", "IS3N.DE", "4GLD.DE", "PHAG.L", "DBXJ.DE", "XCS6.DE", "QDV5.DE", "IQQ6.DE", "MXEM", "MXAN", "MXRO", "MXBTC", "MXETH"}
     u = {}; byd = {}; out = []; last = None
     for t_, sym, buy, amt, px_, _r in tl: byd.setdefault(t_, []).append((sym, buy, amt, px_))
     jx = {int(cal[j].timestamp() // 86400): j for j in range(len(cal))}
@@ -2017,7 +2020,110 @@ def portfolio(P, cal, meta, rfd, i0, key, budget=10000.0, log_trades=False):
         if m not in COT or u not in P: return None
         sg = np.r_[0, cot_state(kind, m, cal, HAUPT[kind])[:-1]]
         return port_run(P, cal, keys, tf_of, rfd, i0, lambda j: ({u: 1.0} if sg[j] else {}), lambda j: j == i0 or sg[j] != sg[j - 1], budget, tol=0.05, log_trades=log_trades)
+    if key in MISCH:      # v101: alle Sparten, Stand vom Vortag, gehandelt am ersten Handelstag des Monats
+        if any(k not in P for k in MIXE): return None
+        W = misch_w(key, np.column_stack([P[k] for k in MIXE]), MISCH[key])
+        return port_run(P, cal, keys, tf_of, rfd, i0, lambda j: {MIXE[i]: float(x) for i, x in enumerate(W[max(0, j - 1)]) if x > 0}, monthly, budget, tol=0.02, log_trades=log_trades)
     raise KeyError(key)
+
+
+# ------------------------------------------------------------------ v101: Mischung über alle Sparten (Trend je Sparte bzw. die drei stärksten)
+MIXN = ["Welt", "Nasdaq 100", "Schwellenländer", "Immobilien", "Staatsanleihen", "Gold", "Silber", "Rohstoffe", "Bitcoin", "Ether"]
+MIXE = ["ALLW", "SXRV.DE", "MXEM", "IQQ6.DE", "MXAN", "4GLD.DE", "PHAG.L", "MXRO", "MXBTC", "MXETH"]      # Rangliste, in Euro; die letzten beiden sind Krypto
+MIXL = {"MXEM": ("IQQE.DE", "Schwellenländer (iShares MSCI EM)", 0.7, 0.0), "MXAN": ("IUSM.DE", "US-Staatsanleihen 7–10 Jahre (iShares)", 1.0, 0.0), "MXRO": ("EXXY.DE", "Rohstoffe breit (iShares)", 1.0, 0.0),
+        "MXBTC": ("BTC-EUR", "Bitcoin (1 % Kosten im Jahr)", 1.0, 0.01), "MXETH": ("ETH-EUR", "Ether (1 % Kosten im Jahr)", 1.0, 0.01)}       # Kürzel, Name, steuerpflichtiger Teil, Kosten im Jahr
+MIXU = [("QQQ", 0.7, 0.0), ("VEIEX", 0.7, 0.0), ("VGSIX", 0.7, 0.0), ("VFITX", 1.0, 0.0), ("GC=F", 1.0, 0.004), ("SI=F", 1.0, 0.005), ("DBC", 1.0, 0.0), ("BTC-USD", 1.0, 0.01), ("ETH-USD", 1.0, 0.01)]     # lange Reihen in US-Dollar für den Check
+MISCH = {"mixa": (200, 0.05), "mixb": (3, 1.0)}       # Linie in Tagen, Deckel je Krypto-Wert | Zahl der Sparten, Länge der Rückschau (1,0 = 6 und 12 Monate)
+MISCHR = {"mixa": ([150, 175, 200, 225, 250], [0.025, 0.05, 0.1]), "mixb": ([2, 3, 4], [0.75, 1.0, 1.25])}
+
+
+def misch_w(key, X, p):
+    """Zielanteile je Tag und Sparte, nur mit Daten bis zu diesem Tag. Eine Sparte zählt mit, sobald sie ein Jahr Kurse hat."""
+    D = pd.DataFrame(X); da = (D.notna().cumsum() > 252).values; kr = np.arange(X.shape[1]) >= 8
+    with np.errstate(all="ignore"):
+        ue = X > D.rolling(p[0] if key == "mixa" else 200).mean().values
+        if key == "mixa":
+            w = 1.0 / np.maximum(1, da.sum(1))[:, None]; return np.where(da & ue, np.where(kr, np.minimum(w, p[1]), w), 0.0)
+        s = sum((D / D.shift(int(round(m * p[1]))) - 1).values for m in (126, 252)) / 2
+    s = np.where(da & np.isfinite(s), s, -np.inf); rang = (-s).argsort(1, kind="stable").argsort(1, kind="stable")
+    return np.where((rang < p[0]) & (s > 0) & ue, np.where(kr, min(1 / p[0], 0.10), 1 / p[0]), 0.0)
+
+
+def misch_laden(P, meta, cal):
+    """Fehlende Sparten für die Rangliste laden (Euro). Fehlt eine, setzen die beiden Mischungen in diesem Lauf aus."""
+    for k, (sym, nm, tf, ko) in MIXL.items():
+        try:
+            s, cur, _ = prices(sym); s = to_eur(s, cur)
+            if len(s) < 1500: raise RuntimeError("zu wenige Kurse")
+            x = s.reindex(s.index.union(cal)).ffill().reindex(cal).where(lambda v: v.index >= s.index[0]).values.astype(float)
+            P[k] = x * (1 - ko) ** (np.arange(len(cal)) / 261); meta[k] = {"n": nm, "isin": "", "wkn": "", "art": "E", "tf": tf, "tile": "mix", "cur": "EUR"}
+        except Exception as e:
+            log(f"Mischung {sym}: {str(e)[:100]}")
+        if not OFFLINE: time.sleep(0.35)
+
+
+def misch_daten(rf_us):
+    """Lange Reihen in US-Dollar mit Ausschüttungen ab 2000. Welt bis 2008 aus 55 % S&P-500-Fonds und 45 % Fonds „Welt ohne USA“, danach der Welt-ETF VT."""
+    L = {s: prices(s)[0] for s in ["VFINX", "VGTSX", "VT"] + [m[0] for m in MIXU]}; ix = L["VFINX"].index; ix = ix[ix >= "2000-01-03"]
+    g = lambda s: L[s].reindex(ix.union(L[s].index)).ffill(limit=5).reindex(ix); c = lambda s: g(s).pct_change(fill_method=None)
+    w = c("VT"); w = w.where(w.notna(), 0.55 * c("VFINX") + 0.45 * c("VGTSX")).fillna(0); n = len(ix); jahr = np.arange(n) / 252
+    X = np.column_stack([(1 + w).cumprod().values * 100] + [g(s).values * (1 - ko) ** jahr for s, _, ko in MIXU]); X = pd.DataFrame(X).ffill().values
+    with np.errstate(all="ignore"): R = np.nan_to_num(np.vstack([np.zeros(X.shape[1]), X[1:] / X[:-1] - 1]))
+    m = ix.month.values; me = np.r_[m[1:] != m[:-1], False]
+    return {"idx": ix, "X": X, "R": R, "me": me, "rf": rf_us.reindex(ix, method="ffill").fillna(0).values, "a": int(np.searchsorted(ix, pd.Timestamp("2002-01-01")))}
+
+
+def misch_plan(DS, W):
+    """Anteile vom Monatsende, gültig ab dem Schluss des Folgetags; Tagesrendite nach Gebühr."""
+    n = len(W); mon = np.maximum.accumulate(np.where(DS["me"], np.arange(n), 0)); H = W[mon]; H = np.vstack([H[:1], H[:1], H[:-2]])
+    return H, (H * DS["R"]).sum(1) + (1 - H.sum(1)) * DS["rf"] - FEE * np.abs(np.diff(H, axis=0, prepend=H[:1])).sum(1)
+
+
+def misch_sim(DS, W, a, b, jahr=False, einmal=False):
+    """Wie in der Rangliste: Steuern, Gebühr, Tagesgeld. W = Zielanteile je Tag."""
+    K = [str(i) for i in range(DS["X"].shape[1])]; P = {k: DS["X"][a:b + 1, i] for i, k in enumerate(K)}; cal = DS["idx"][a:b + 1]; tf = dict(zip(K, [0.7] + [m[1] for m in MIXU])); me = DS["me"]; mo = cal.month
+    r = port_run(P, cal, K, tf, DS["rf"][a:b + 1] * 25200, 0, lambda j: {k: float(W[a + j - 1][i]) for i, k in enumerate(K) if W[a + j - 1][i] > 0}, lambda j: j == 0 or (not einmal and bool(me[a + j - 1]) and (not jahr or mo[j] == 1)), 10000.0, tol=0.02, log_trades=True)
+    y = (b - a) / 252; return [round(((r["net"] / 10000.0) ** (1 / y) - 1) * 100, 2), round(-r["mdd"], 1), round(len({t[0] for t in r["tl"]}) / y, 1)]
+
+
+def misch_zufall(DS, W, a, rng, runs=1000):
+    """Zufallsvergleich: je Sparte dieselben Halte- und Pausenlängen in zufälliger Reihenfolge, gleiche Anteile. Kosten sind auf beiden Seiten gleich und bleiben weg."""
+    H, _ = misch_plan(DS, W); H = H[a:]; Z = DS["R"][a:] - DS["rf"][a:, None]; n, K = H.shape; da = (pd.DataFrame(DS["X"]).notna().cumsum() > 252).values[a:]; T = []; nt = 0
+    for k in range(K):
+        s = int(np.argmax(da[:, k])); on = H[s:, k] > 0
+        if not da[:, k].any() or not on.any(): continue
+        cut = np.flatnonzero(np.r_[True, on[1:] != on[:-1]]); ln = np.diff(np.r_[cut, len(on)]); lab = on[cut]; g = pd.Series(np.where(on, H[s:, k], np.nan)).ffill().bfill().values; T.append((k, s, ln, lab, g)); nt += int(lab.sum())
+    def wert(misch):
+        G = np.zeros((n, K))
+        for k, s, ln, lab, g in T:
+            L = ln.copy()
+            if misch:
+                for v in (True, False): L[lab == v] = rng.permutation(ln[lab == v])
+            G[s:, k] = np.repeat(lab, L) * g
+        su = G.sum(1); return float(np.log1p(np.maximum((G * Z).sum(1) / np.maximum(1.0, su) + DS["rf"][a:], -0.999)).sum())
+    own = wert(False); return round(sum(wert(True) < own for _ in range(runs)) / runs * 100, 1), nt
+
+
+def misch_check(key, DS, X, Ne, var):
+    """Dieselben fünf Prüfungen und Grenzen wie bei den anderen Strategien. Messlatte: Welt halten."""
+    rng = np.random.default_rng(20261230); a = DS["a"]; e = len(DS["idx"]) - 1; mid = (a + e) // 2; I = DS["idx"]; hp = MISCH[key]; W, r = X[key][hp]; amp = lambda x, g, k: 2 if x >= g else 1 if x >= k else 0
+    q3 = lambda w, **kw: {k: misch_sim(DS, w, x, y, **kw) for k, x, y in (("g", a, e), ("h1", a, mid), ("h2", mid, e))}
+    welt = np.zeros_like(W); welt[:, 0] = 1.0; da = (pd.DataFrame(DS["X"]).notna().cumsum() > 252).values; nk = da[:, 8:].sum(1); cap = 0.05
+    alle = np.where(da, 1.0, 0.0); alle[:, :8] *= ((1 - cap * nk) / np.maximum(1, da[:, :8].sum(1)))[:, None]; alle[:, 8:] *= cap; ok = np.array(DS["X"]); ok[:, 8:] = np.nan
+    o = {"src": "Fonds und Kurse in US-Dollar", "von": str(I[a].date()), "bis": str(I[e].date()), "mit": str(I[mid].year), "par": list(hp), "net": q3(W), "hold": q3(welt, einmal=True), "alle": q3(alle, jahr=True), "ohnek": q3(misch_w(key, ok, hp))}
+    H = misch_plan(DS, W)[0][a:]; o["inv"] = round(float(H.sum(1).mean()) * 100); P5 = {}
+    tr, te = 1260, 504; PL = W.copy(); wahl = []; j = a + tr
+    while j < e - 60:
+        k2 = min(e + 1, j + te); best = max(X[key], key=lambda p: float(np.log1p(np.maximum(X[key][p][1][j - tr:j], -0.999)).sum())); wahl.append(best); PL[j - 1:k2 - 1] = X[key][best][0][j - 1:k2 - 1]; j = k2
+    w = misch_sim(DS, PL, a + tr, e); h = misch_sim(DS, welt, a + tr, e, einmal=True)
+    P5["wf"] = {"v": 2 if w[0] >= h[0] else 1 if w[0] >= h[0] - 1 and w[1] <= 0.75 * h[1] else 0, "c": w[0], "h": h[0], "dd": w[1], "hdd": h[1], "n": len(wahl), "gl": round(sum(x == hp for x in wahl) / len(wahl) * 100), "ab": str(I[a + tr].year)}
+    z, nt = misch_zufall(DS, W, a, rng); P5["zu"] = {"v": amp(z, 95, 80), "p": z, "n": nt}
+    m, x95 = hc_dd(r[a:], rng); h95 = hc_dd(DS["R"][a:, 0], rng)[1]; P5["mc"] = {"v": 2 if x95 <= 0.8 * h95 else 1 if x95 <= h95 else 0, "m": m, "x": x95, "h": h95}
+    D = MISCHR[key]; near = [p for p in X[key] if p != hp and all(abs(D[i].index(p[i]) - D[i].index(hp[i])) <= 1 for i in range(2))]; c0 = cagr_of(r[a:]); cn = [cagr_of(X[key][p][1][a:]) for p in near]
+    P5["st"] = {"v": amp(min(cn) - c0, -1.0, -2.0), "c": round(c0, 1), "lo": round(min(cn), 1), "hi": round(max(cn), 1), "n": len(cn)}
+    al = alpha_ret(r[a:], DS["R"][a:, 0], DS["rf"][a:]); d = hc_dsr(al, Ne, var)
+    if d is not None: P5["ds"] = {"v": amp(d, 95, 80), "p": d, "a": round(float(al.mean()) * 25200, 1)}
+    o["p"] = P5; o["g"] = hc_total({k: P5.get(k) for k in ("wf", "zu", "mc", "st", "ds")}); return o
 
 
 # ------------------------------------------------------------------ v93: neue Regeln (Durchschnittspreis nach Volumen, bekannte Ideen) und Ehrlichkeits-Check
@@ -2324,9 +2430,19 @@ def hc_run(cal, P, rfd):
         T[key] = X
     EQ = {}
     for k, e in EQF.items():      # Strategien ohne einzelnes Schalt-Signal: nur Prüfung c und e, auf der Kurve der Rangliste
-        if k in J or k in ("allw", "holdsp", "holdnq", "cash"): continue
+        if k in J or k in MISCH or k in ("allw", "holdsp", "holdnq", "cash"): continue
         e = np.asarray(e, float); a = int(np.argmax(e > 0)); r = chg(e[a:]); h = chg(np.asarray(EQF["allw"], float)[a:]); al = alpha_ret(r[1:], h[1:], rfe[a + 1:]); EQ[k] = (r[1:], h[1:], al, a + 1)
         trials.append((float(al.mean()) / (float(al.std()) or 1.0), pd.Series(al, index=cal[a + 1:])))
+    MXD = None; MXX = {}      # v101: Mischungen über alle Sparten
+    try:
+        MXD = misch_daten(pd.Series(rf, index=idx)); a_ = MXD["a"]
+        for k in MISCH:
+            MXX[k] = {}
+            for p in itertools.product(*MISCHR[k]):
+                w_ = misch_w(k, MXD["X"], p); r = misch_plan(MXD, w_)[1]; al = alpha_ret(r[a_:], MXD["R"][a_:, 0], MXD["rf"][a_:]); MXX[k][p] = (w_, r)
+                trials.append((float(al.mean()) / (float(al.std()) or 1.0), pd.Series(al, index=MXD["idx"][a_:])))
+    except Exception as ex:
+        MXX = {}; log(f"Ehrlichkeits-Check Mischung: {str(ex)[:120]}")
     N = len(trials); var = float(np.var([t for t, _ in trials]))
     M = pd.DataFrame({i: x[x.index >= idx[aq]].groupby([x[x.index >= idx[aq]].index.year, x[x.index >= idx[aq]].index.month]).sum() for i, (_, x) in enumerate(trials)}); C = M.corr(min_periods=60).values
     rho = float(np.nanmean(np.abs(C[np.triu_indices(len(C), 1)]))) if len(C) > 1 else 0.0; Ne = rho + (1 - rho) * N      # viele Varianten ähneln sich: wirksame Anzahl
@@ -2373,6 +2489,9 @@ def hc_run(cal, P, rfd):
             out[key] = {"teil": 1, "src": "Kurve der Rangliste (Euro)", "von": str(cal[a].date()), "bis": str(cal[-1].date()), "p": P5, "g": hc_total(P5)}
         except Exception as ex:
             log(f"Ehrlichkeits-Check {key}: {str(ex)[:120]}")
+    for key in MXX:
+        try: out[key] = misch_check(key, MXD, MXX, Ne, var)
+        except Exception as ex: log(f"Ehrlichkeits-Check {key}: {str(ex)[:120]}")
     first = lambda d: str(d.index[int(np.argmax(d["v"].values > 0))].date())
     try: WL = welt_lang(idx, US, J, dy, rs, rq)      # v97
     except Exception as ex: WL = {"err": str(ex)[:120]}; log(f"Langer Weltvergleich: {str(ex)[:120]}")
@@ -6632,6 +6751,7 @@ def main():
             P["SP2X"] = np.where(np.isnan(q_), np.nan, np.cumprod(f_) * 100); meta["SP2X"] = {"n": "S&P 500 2× (nachgebildet)", "isin": "", "wkn": "", "art": "E", "tf": 1.0, "tile": "lev", "cur": "EUR"}
     except Exception as e:
         log(f"NQ2X: {e}")
+    misch_laden(P, meta, cal)      # v101
     # ---- Bewertung je Aktie (Kurs ohne Dividendenbereinigung in Originalwährung, Splits zurückgerechnet)
     stocks = [(sym, meta[sym]["tile"], meta[sym]["cur"]) for sym in S if sym != "ALLW" and meta[sym]["art"] == "A"]
     try:   # v62: Werteliste für das Kursarchiv (Minutenkurse, eigener Lauf)
@@ -8460,8 +8580,8 @@ function tvHtml(){ const V = D.tv || {}, I = V.idx || {}, S = V.stk || {}, X = V
 const MESS = ['allw', 'holdsp', 'holdnq'], MCOL = {allw: '#eab308', holdsp: '#fb7185', holdnq: '#38bdf8'};
 const KPAL = ['#0f9d8a', '#6366f1', '#f59e0b', '#ec4899', '#0ea5e9', '#84cc16', '#a855f7', '#f97316', '#14b8a6', '#ef4444', '#22c55e', '#8b5cf6', '#06b6d4', '#d946ef', '#facc15', '#10b981', '#f43f5e', '#3b82f6', '#a3e635', '#fb923c', '#c084fc', '#2dd4bf', '#e11d48', '#65a30d'];
 const KCOL = k => MCOL[k] || (k.startsWith('tt:') || k.startsWith('it:') ? KPAL[[...k].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7) % KPAL.length] : KPAL[Math.max(0, Object.keys(D.pstrats || {}).filter(x => !MESS.includes(x)).indexOf(k)) % KPAL.length]);
-const ACOL = {'SXRV.DE': '#60a5fa', ALLW: '#34d399', 'SXR8.DE': '#a78bfa', NQ2X: '#1d4ed8', SP2X: '#7c3aed', 'EXS1.DE': '#f59e0b', 'EXSA.DE': '#f472b6', 'IS3N.DE': '#fb923c', '4GLD.DE': '#eab308', 'PHAG.L': '#cbd5e1', cash: '#94a3b8', Aktien: '#14b8a6', mix: '#e879f9'};
-const ANM = {'SXRV.DE': 'Nasdaq 100', ALLW: 'Welt', 'SXR8.DE': 'S&P 500', NQ2X: 'Nasdaq 2×', SP2X: 'S&P 2×', 'EXS1.DE': 'DAX', 'EXSA.DE': 'Europa', 'IS3N.DE': 'Schwellenländer', '4GLD.DE': 'Gold', 'PHAG.L': 'Silber', cash: 'Geldmarkt', Aktien: 'Einzelaktien', mix: 'gemischt'};
+const ACOL = {'SXRV.DE': '#60a5fa', ALLW: '#34d399', 'SXR8.DE': '#a78bfa', NQ2X: '#1d4ed8', SP2X: '#7c3aed', 'EXS1.DE': '#f59e0b', 'EXSA.DE': '#f472b6', 'IS3N.DE': '#fb923c', '4GLD.DE': '#eab308', 'PHAG.L': '#cbd5e1', 'IQQ6.DE': '#fb7185', MXEM: '#fb923c', MXAN: '#0ea5e9', MXRO: '#a16207', MXBTC: '#f97316', MXETH: '#818cf8', cash: '#94a3b8', Aktien: '#14b8a6', mix: '#e879f9'};
+const ANM = {'SXRV.DE': 'Nasdaq 100', ALLW: 'Welt', 'SXR8.DE': 'S&P 500', NQ2X: 'Nasdaq 2×', SP2X: 'S&P 2×', 'EXS1.DE': 'DAX', 'EXSA.DE': 'Europa', 'IS3N.DE': 'Schwellenländer', '4GLD.DE': 'Gold', 'PHAG.L': 'Silber', 'IQQ6.DE': 'Immobilien', MXEM: 'Schwellenländer', MXAN: 'Anleihen', MXRO: 'Rohstoffe', MXBTC: 'Bitcoin', MXETH: 'Ether', cash: 'Geldmarkt', Aktien: 'Einzelaktien', mix: 'gemischt'};
 const CAP = () => Math.max(0, +(store('cap') || 10000) || 0), SPR = () => Math.max(0, +(store('spar') || 0) || 0);
 // Kurve (Start 10.000) → mit Startkapital und monatlichem Sparplan; Rate kauft am ersten Kurspunkt jedes neuen Monats Anteile der Strategie (Steuer dabei nur näherungsweise)
 function scaleC(c){ if (!c || c.length < 2) return {d: c || [], paid: CAP(), end: 0}; const C = CAP(), S = SPR(); let u = C / c[0][1], paid = C, lastM = new Date(c[0][0] * 864e5).getUTCMonth(); const d = [];
@@ -8504,7 +8624,7 @@ const hcLine = k => { const o = HCOF(k); return o ? `<span class="mut" style="di
 const hcCol = {k: 'hc', l: '<span title="Fünf Prüfungen gegen Glück und Schönrechnen, Erklärung unter der Tabelle">Ehrlichkeits-Check</span>', v: 1, f: r => { const o = HCOF(r.k); return o ? hcPill(o.g) + (o.teil ? '<br><small class="mut">nur zum Teil</small>' : '') : '–'; }};
 function hcDetail(k){ const o = HCOF(k); if (!o) return ''; const h = o.net, z = (l, x) => x ? `<tr><td>${l}</td>${['g', 'h1', 'h2'].map(q => `<td class="v">${hcDe(x[q][0])} %</td>`).join('')}<td class="v">−${hcDe(x.g[1])} %</td><td class="v">${hcDe(x.g[2])}</td></tr>` : '';
   return `<div class="ctl"><b>Gesamt</b>${hcPill(o.g)}</div>${Object.keys(HCN).map(t => { const x = (o.p || {})[t]; return `<div style="margin-top:10px"><div class="ctl" style="gap:10px;flex-wrap:nowrap"><b style="font-size:14px">${HCN[t]}</b>${x ? hcPill(x.v) : '<span class="pill">–</span>'}</div><small class="mut">${hcTxt(o, t)}</small></div>`; }).join('')}
-    ${h ? `<div class="tw" style="margin-top:12px"><table><tr><th>nach Steuern und Kosten</th><th class="v">gesamt/J.</th><th class="v">bis ${o.mit}</th><th class="v">ab ${o.mit}</th><th class="v">Rückgang</th><th class="v">Wechsel/J.</th></tr>${z('Strategie', h)}${z('Halten', o.hold)}${z('200-Tage-Linie', o.l200)}</table></div>` : ''}
+    ${h ? `<div class="tw" style="margin-top:12px"><table><tr><th>nach Steuern und Kosten</th><th class="v">gesamt/J.</th><th class="v">bis ${o.mit}</th><th class="v">ab ${o.mit}</th><th class="v">Rückgang</th><th class="v">Wechsel/J.</th></tr>${z('Strategie', h)}${z('Halten', o.hold)}${z('200-Tage-Linie', o.l200)}${z('Alle Sparten einfach halten*', o.alle)}${z('Regel ohne Krypto', o.ohnek)}</table></div>${o.alle ? '<p class="note">* gleiche Anteile, Bitcoin und Ether je 5 %, einmal im Jahr angeglichen. „Halten“ ist hier der All-World. Der Krypto-Anteil zählt erst, seit es ein Jahr Kurse gibt (Bitcoin ab 2015, Ether ab 2018). So ein Anstieg muss sich nicht wiederholen.</p>' : ''}` : ''}
     <p class="note">Geprüft mit: ${esc(o.src)}, ${dstr(Date.parse(o.von) / 864e5)} bis ${dstr(Date.parse(o.bis) / 864e5)}.${o.teil ? ' Diese Strategie wählt unter vielen Werten – Blind-Test, Zufalls- und Nachbar-Prüfung sind dafür nicht eingebaut. Darum höchstens „knapp“.' : ''}${(D.arch || []).includes(k) ? ' Zusätzlich geschönt: nur heute noch große Firmen.' : ''}</p>`; }
 function hcHtml(R){ const H = D.hc || {}, L = R.filter(r => HCOF(r.k)); if (!L.length) return H.err ? `<h2>Ehrlichkeits-Check</h2><div class="card note">Noch kein Ergebnis: ${esc(H.err)}</div>` : ''; const c = v => L.filter(r => HCOF(r.k).g === v).length;
   return `<h2>Ehrlichkeits-Check</h2><div class="card"><div class="ctl" style="justify-content:flex-start;gap:8px;flex-wrap:wrap">${[2, 1, 0].map(v => hcPill(v, `${c(v)} ${HCV[v][0]}`)).join('')}</div>
@@ -9018,7 +9138,7 @@ function rep3(){ const A = D.rows.filter(r => r.art === 'A'), W = A.filter(r => 
     o += '\n== EHRLICHKEITS-CHECK ALLER STRATEGIEN (v93) ==\n';
     if (!ALL.length) o += `Noch kein Ergebnis${H.err ? ': ' + H.err : ''}\n`;
     else { o += `Stand ${H.day} · getestete Varianten: ${H.N} (etwa ${H.Ne} unabhängige) · ${H.runs} Zufalls-Läufe je Strategie · Signal nach Börsenschluss, Handel am Folgetag, 0,1 % je Kauf/Verkauf, Steuer 26,4 % mit Teilfreistellung und 1.000 € Pauschbetrag.\nGesamt: bestanden = nichts durchgefallen und mindestens 3 von 5 bestanden · durchgefallen = 2 oder mehr durchgefallen · sonst knapp.\nGrenzen: Blind-Test bestanden ab Rendite von Halten (knapp: höchstens 1 Punkt darunter bei höchstens ¾ des Rückgangs) · Zufall und Glückstreffer-Abzug ab 95 % (knapp ab 80 %) · Rückgang höchstens 80 % des Rückgangs von Halten (knapp bis gleich) · Nachbarwerte höchstens 1 Punkt schlechter (knapp bis 2).\n`;
-      ALL.forEach(k => { const x = S[k]; o += `\n${PS[k]}: ${W(x.g).toUpperCase()}${x.teil ? ' (nur zum Teil prüfbar)' : ''} · ${x.src} ${x.von} bis ${x.bis}\n${v5(k)}\n` + Object.keys(HCN).filter(t => (x.p || {})[t]).map(t => `  ${HCN[t]}: ${hcTxt(x, t)}`).join('\n') + '\n' + (x.net ? `  Nach Steuern: ${Q(x.net)} | Halten: ${Q(x.hold)}${x.l200 ? ` | 200-Tage-Linie: ${Q(x.l200)}` : ''} | Teilung ${x.mit}, investiert ${x.inv} % der Zeit\n` : ''); });
+      ALL.forEach(k => { const x = S[k]; o += `\n${PS[k]}: ${W(x.g).toUpperCase()}${x.teil ? ' (nur zum Teil prüfbar)' : ''} · ${x.src} ${x.von} bis ${x.bis}\n${v5(k)}\n` + Object.keys(HCN).filter(t => (x.p || {})[t]).map(t => `  ${HCN[t]}: ${hcTxt(x, t)}`).join('\n') + '\n' + (x.net ? `  Nach Steuern: ${Q(x.net)} | Halten: ${Q(x.hold)}${x.l200 ? ` | 200-Tage-Linie: ${Q(x.l200)}` : ''}${x.alle ? ` | alle Sparten halten (gleiche Anteile, Krypto je 5 %, 1× im Jahr angeglichen): ${Q(x.alle)} | Regel ohne Krypto: ${Q(x.ohnek)}` : ''} | Teilung ${x.mit}, investiert ${x.inv} % der Zeit\n` : ''); });
       o += wlText() + cotText() + dsText(); o += `\n== DURCHSCHNITTSPREIS NACH VOLUMEN (v93, 252 Handelstage) ==\nHandelsmengen reichen zurück bis: S&P 500 ${H.vsp}, Nasdaq 100 ${H.vnq} (Yahoo, kostenlos). Ergebnisse stehen oben bei den vier Regeln „Durchschnittspreis“. Grobe Schätzung, kein echter Einstandspreis.\n`; } }
   { const G = (D.live || {}).g || {}, z = v => (v > 0 ? '+' : '') + (Math.round(v * 100) / 100).toLocaleString('de-DE'), NM = {allw: 'All-World', holdsp: 'S&P 500', holdnq: 'Nasdaq 100'};   // v92
     o += `\n== LIVE-MITSCHRIFT ALLER STRATEGIEN (v92, ab ${dstr(LV0())}, ohne Rückblick, ohne Handeln) ==\nJede Strategie startet am Stichtag neu mit 10.000 € nach unveränderten Regeln; abgeschlossene Tage werden nie mehr geändert. Ergebnis seit Start · Unterschied zu Halten im selben Zeitraum (Prozentpunkte)\n`;
