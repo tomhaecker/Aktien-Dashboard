@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 99 – 28.12.2026 22:43
-APP_VERSION = "99 (28.12.2026 22:43)"
+# Aktien-Dashboard – Version 100 – 30.12.2026 09:25
+APP_VERSION = "100 (30.12.2026 09:25)"
 
 # ------------------------------------------------------------------ Kursarchiv (Minutenkurse) – eigener kleiner Lauf, nur Python-Bordmittel (v62/v130, v63/v131: Alpaca + schlanker Abruf)
 #   Aufruf: python3 update.py --archiv <ordner>   (Steuerdatei .github/workflows/kurse.yml, einmal täglich)
@@ -507,6 +507,68 @@ if len(_sys.argv) > 2 and _sys.argv[1] == "--archiv":
             _sh.rmtree(_os.path.join(_OUT, "..", "pruef"), ignore_errors=True)
         _write("umzug.json", _js.dumps(_UMZ, ensure_ascii=False).encode(), gz=False); print("Umzug:", _UMZ)
 
+    # ---- v100: einzelne Werte nachholen, die an einem schon gespeicherten Tag fehlen (letzte 4 Wochen, länger zurück gibt Yahoo keine Minutenkurse her)
+    #   Vorhandene Dateien werden nie geändert (sonst passt der Vergleich beim Umzug nicht). Nachgeholtes liegt daneben: m1/JJJJ/MM/JJJJ-MM-TT-nachtrag.csv.gz, weitere mit Zeitstempel im Namen.
+    #   Ein Tag hat also alle Werte aus „JJJJ-MM-TT*.csv.gz“ zusammen. Nur mit erreichbarem Daten-Repo; eine nicht lesbare Datei heißt: Tag auslassen, nie als leer ansehen.
+    #   „leer“ im Stand merkt sich, wer an dem Tag nicht gehandelt wurde (Feiertag, kaum gehandelt). Kommt für einen Wert gar nichts zurück, wird an drei Läufen gefragt, dann ist Schluss.
+    _ST.update({"nachtrag": _ALT["nachtrag"]} if _ALT.get("nachtrag") else {})
+    def _nachtrag(syms, max_ab=400, max_sek=600):
+        T8 = _tm.time(); heute = _NOW.date(); alt = _ALT.get("nachtrag") or {}; mitt = lambda d: int(_dt.datetime(d.year, d.month, d.day, tzinfo=_dt.timezone.utc).timestamp())
+        N = dict(alt, stand=f"{_NOW:%Y-%m-%d %H:%M} UTC", abfragen=0, geholt=0); _ST["nachtrag"] = N
+        if _ST.get("daten") != "ok" or "Aktien-Kurse" not in _NEU: N["info"] = "Daten-Repo nicht erreichbar, nichts nachgeholt"; return
+        N.pop("info", None); F = {}; tage = [heute - _dt.timedelta(days=i) for i in range(28, 1, -1)]; bekannt = _ALT.get("orte") or {}
+        for d in tage:
+            if d.weekday() > 4 or (d.month, d.day) in ((12, 25), (1, 1)): continue
+            if f"Aktien-Kurse-{d.year}" in bekannt and f"Aktien-Kurse-{d.year}" not in _NEU: continue      # Jahres-Repo gerade nicht erreichbar
+            pre = f"{base}/{d.year}/{d:%m}/{d}"; L = sorted(p for p in _HAVE if p.startswith(pre) and p.endswith(".csv.gz"))
+            if pre + ".csv.gz" in L: F[d] = L
+        _hol([p for L in F.values() for p in L]); fehlt = {}; unl = []; leer = {k: dict(v) for k, v in (alt.get("leer") or {}).items() if k >= str(tage[0])}
+        for d, L in F.items():
+            try:
+                da = set()
+                for p in L:
+                    Z = _gz.decompress(open(_voll(p), "rb").read()).decode().split("\n")
+                    if Z[0] != "sym,t,o,h,l,c,v" or len(Z) < 3: raise ValueError("Inhalt")
+                    da |= {z.split(",", 1)[0] for z in Z[1:] if z}
+            except Exception:
+                unl.append(str(d)); continue
+            for sym in syms:
+                if sym not in da and leer.get(str(d), {}).get(sym, 0) < 3: fehlt.setdefault(sym, set()).add(d)
+        N["unlesbar"] = unl; neu = {}; schief = 0; ende = None; jetzt = int(_tm.time())
+        # Älteste Lücken zuerst; eine Abfrage reicht 8 Tage weit und deckt 6 Kalendertage ganz ab (Handelszeiten in Asien beginnen nach UTC am Vortag, US-Futures enden am Folgetag)
+        while fehlt and not ende:
+            sym = min(fehlt, key=lambda x: (min(fehlt[x]), x)); d0 = min(fehlt[sym]); p1 = mitt(d0) - 14 * 3600; p2 = min(p1 + 8 * 86400 - 60, jetzt)
+            W = {d for d in fehlt[sym] if mitt(d) + 36 * 3600 <= p2}
+            if not W: fehlt.pop(sym); continue      # Tag ist noch nicht überall vorbei: nächster Lauf
+            if N["abfragen"] >= max_ab: ende = "Abfragen"; break
+            if _tm.time() - T8 > max_sek: ende = "Zeit"; break
+            fehlt[sym] -= W
+            if not fehlt[sym]: fehlt.pop(sym)
+            N["abfragen"] += 1
+            try:
+                raw = _get(f"https://query1.finance.yahoo.com/v8/finance/chart/{_up.quote(sym)}?period1={p1}&period2={p2}&interval=1m&includePrePost=false", tries=2); D = {}
+                if raw:
+                    r = _js.loads(raw)["chart"]["result"][0]; ts = r.get("timestamp") or []; q = r["indicators"]["quote"][0]; off = int(r["meta"].get("gmtoffset") or 0)
+                    for i, t in enumerate(ts):
+                        if q["close"][i] is not None: D.setdefault(_dt.datetime.fromtimestamp(t + off, _dt.timezone.utc).date(), []).append((sym, t, _num(q["open"][i]), _num(q["high"][i]), _num(q["low"][i]), _num(q["close"][i]), int(q["volume"][i] or 0)))
+                schief = 0
+                for d in W:
+                    if D.get(d): neu.setdefault(d, []).extend(D[d])
+                    else: X = leer.setdefault(str(d), {}); X[sym] = 3 if D else X.get(sym, 0) + 1      # andere Tage kamen: an diesem wurde nicht gehandelt
+            except Exception as e:
+                _err(f"Nachtrag {sym}: {e}"); schief += 1
+                if schief >= 5: ende = "Yahoo antwortet nicht"
+            _tm.sleep(0.25)
+        P = {}
+        for d, R in sorted(neu.items()):
+            p = f"{base}/{d.year}/{d:%m}/{d}-nachtrag.csv.gz"
+            if _has(p): p = p.replace(".csv.gz", f"-{_NOW:%Y%m%d-%H%M}.csv.gz")
+            _write(p, _csv(sorted(R, key=lambda x: (x[0], x[1])))); P[p] = (str(d), sorted({x[0] for x in R}))
+        N.update(leer={k: v for k, v in sorted(leer.items()) if v}, offen=sum(len(v) for v in fehlt.values()), ende=ende); _flush(); ok = [v for p, v in P.items() if p in _WO]      # nur was das Daten-Repo angenommen hat
+        N["geholt"] = sum(len(v[1]) for v in ok); N["min"] = round((_tm.time() - T8) / 60, 1)
+        if ok: N["zuletzt"] = {"am": f"{_NOW:%Y-%m-%d}", "tage": {d: x if len(x) <= 20 else len(x) for d, x in ok}}
+        print(f"Nachtrag: {N['geholt']} Werte an {len(ok)} Tagen nachgeholt, {N['abfragen']} Abfragen, {N['offen']} offen")
+
     if _AKT and _GIT:
         _git(_OUT, "checkout", "HEAD", "--", "umzug.json")
         try: _UMZ.update(_js.load(open(_os.path.join(_OUT, "umzug.json"), encoding="utf-8")))
@@ -572,6 +634,8 @@ if len(_sys.argv) > 2 and _sys.argv[1] == "--archiv":
             p = f"{base}/{d.year}/{d:%m}/{d}.csv.gz"
             if not _has(p): _write(p, _csv(sorted(rows, key=lambda x: (x[0], x[1]))))
         _ST["syms"] = len(syms); _flush()
+        try: _nachtrag(syms)
+        except Exception as e: _err(f"Nachtrag: {str(e)[:90]}")
         # ---- v94: Dauer-Sammlung – alles, was es später nicht mehr kostenlos gibt (nur Kurs- und Firmendaten, keine Depotdaten)
         #   tag/JJJJ/WERT.csv.gz   Tageskurse samt Dividenden und Splits: einmal die ganze Historie, dann jedes Jahr die letzten 2 Jahre dazu (verschwindet ein Wert von der Börse, löscht Yahoo ihn)
         #   kurz/1h, kurz/5m       einmalig die Stunden- (2 Jahre) und 5-Minuten-Kerzen (60 Tage) der Werte, für die es keine Alpaca-Historie gibt
