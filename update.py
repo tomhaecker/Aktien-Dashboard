@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 101 – 30.12.2026 13:05
-APP_VERSION = "101 (30.12.2026 13:05)"
+# Aktien-Dashboard – Version 102 – 30.12.2026 13:17
+APP_VERSION = "102 (30.12.2026 13:17)"
 
 # ------------------------------------------------------------------ Kursarchiv (Minutenkurse) – eigener kleiner Lauf, nur Python-Bordmittel (v62/v130, v63/v131: Alpaca + schlanker Abruf)
 #   Aufruf: python3 update.py --archiv <ordner>   (Steuerdatei .github/workflows/kurse.yml, einmal täglich)
@@ -1135,6 +1135,41 @@ YMETA = {}
 YX = {}          # Eröffnung/Hoch/Tief/Schluss (nur Splits bereinigt) und Splits je Wert
 
 
+# v102: Fehler in den Yahoo-Kursen. Geprüft am 30.12.2026 gegen Index-Fonds, Wechselkurs und Unternehmensmeldungen.
+KORR_USD = {"SXRV.DE": "2010-11-01", "SXR8.DE": "2010-11-01", "DBXJ.DE": "2009-01-02"}       # bis zu diesem Tag stehen Dollar- statt Eurokurse in der Reihe
+KORR_FAK = {"DB1.DE": [("2001-06-01", 10.0, 1), ("2007-06-11", 0.5, 1)], "HOLN.SW": [("2025-06-16", 47.60 / (47.60 + 46.08), 0)]}      # davor × Faktor: Aktiensplits der Deutschen Börse, Abspaltung Amrize bei Holcim (nur die bereinigte Reihe)
+
+
+def kurs_korr(sym, df, cur, etf):
+    """Bekannte Datenfehler berichtigen, jeweils nur, solange der Bruch in den Daten noch da ist. Echte Kursstürze bleiben unberührt."""
+    P5 = ["adj", "c", "o", "h", "l"]; txt = []; a = df["adj"]; fxk = sym.endswith("=X")
+    v = a.values; r1 = np.r_[1.0, v[1:] / v[:-1]]; r2 = np.r_[r1[1:], 1.0]; zu = np.abs(r1 * r2 - 1)
+    if fxk: weg = (np.abs(r1 - 1) > 0.03) & (np.abs(r2 - 1) > 0.03) & (zu < 0.02)                 # Wechselkurs: ein Tag weit daneben, am nächsten wieder zurück
+    else: weg = ((r1 > 1.45) | (r1 < 1 / 1.45)) & ((r2 > 1.45) | (r2 < 1 / 1.45)) & (zu < 0.1)      # Aktien: ein Tag etwa doppelt oder halb
+    if not fxk:      # dasselbe über bis zu fünf Tage (Feiertage)
+        for i in np.flatnonzero((r1 > 1.45) | (r1 < 1 / 1.45)):
+            for e in range(i + 2, min(i + 6, len(v))):
+                if abs(v[e] / v[i - 1] - 1) < 0.1 and np.all(np.abs(v[i:e] / v[i] - 1) < 0.01) and not weg[i]: weg[i:e] = True; break
+    if weg.any(): df = df[~weg].copy(); txt.append(f"{int(weg.sum())} falsche Einzeltage entfernt")
+    for tag, fak, alle in KORR_FAK.get(sym, []):
+        a = df["adj"]; j = int(a.index.searchsorted(pd.Timestamp(tag)))
+        if 0 < j < len(a) and abs(a.iloc[j] / a.iloc[j - 1] / fak - 1) < 0.08: df.iloc[:j, [df.columns.get_loc(k) for k in (P5 if alle else P5[:1])]] *= fak; txt.append(f"Bruch vom {tag} verrechnet")
+    if etf and cur == "EUR" and sym.endswith(".DE"):
+        a = df["adj"]; r = (a / a.shift(1)).values; big = np.abs(np.nan_to_num(r, nan=1.0) - 1) > 0.12
+        if big.any():
+            g = fx("USD"); g = g.reindex(a.index.union(g.index)).ffill().reindex(a.index).values; seg = []; auf = None
+            j = int(a.index.searchsorted(pd.Timestamp(KORR_USD[sym]))) if sym in KORR_USD else 0
+            if 0 < j < len(a) and a.index[j] == pd.Timestamp(KORR_USD[sym]) and abs(r[j] * g[j] - 1) < 0.08: seg.append((0, j))
+            for i in np.flatnonzero(big):      # mitten in der Reihe: Sprung hoch und später zurück, beide genau in Höhe des Dollarkurses
+                if i <= j and seg: continue
+                if auf is None and abs(r[i] / g[i] - 1) < 0.025: auf = i
+                elif auf is not None and abs(r[i] * g[i] - 1) < 0.025: seg.append((auf, i)); auf = None
+            for x, y in seg: df.iloc[x:y, [df.columns.get_loc(k) for k in P5]] = df.iloc[x:y][P5].values / g[x:y, None]
+            if seg: txt.append(f"{sum(y - x for x, y in seg)} Tage von Dollar in Euro umgerechnet")
+    if txt: log(f"Kurs-Korrektur {sym}: {', '.join(txt)}")
+    return df
+
+
 def yahoo(sym):
     """Tagesschlusskurse (bereinigt um Splits und Dividenden) und Währung von Yahoo Finance."""
     j = get(f"https://query1.finance.yahoo.com/v8/finance/chart/{sym}", {"period1": 946684800, "period2": int(time.time()) + 86400, "interval": "1d", "events": "div,splits", "includeAdjustedClose": "true"})
@@ -1147,6 +1182,9 @@ def yahoo(sym):
     df = pd.DataFrame({"adj": a, "c": qt.get("close"), "o": qt.get("open"), "h": qt.get("high"), "l": qt.get("low"), "v": qt.get("volume")}, index=ix, dtype="float64")   # v58: Volumen für den Ausbruchs-Test
     df = df[~df.index.duplicated(keep="last")]
     df = df[(df["adj"] > 0) & (df["c"] > 0)]
+    m = r.get("meta") or {}
+    try: df = kurs_korr(sym, df, m.get("currency") or "USD", m.get("instrumentType") == "ETF")
+    except Exception as e: log(f"Kurs-Korrektur {sym}: {str(e)[:100]}")
     s = df["adj"]
     gran = (r.get("meta") or {}).get("dataGranularity")
     if gran and gran != "1d":

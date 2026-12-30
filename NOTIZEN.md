@@ -1,16 +1,18 @@
 # Notizen – offene Punkte (Aktien-Dashboard)
 
-Stand: 30.12.2026, Version 101
+Stand: 30.12.2026, Version 102
+
+## Version 102 – Kurs-Korrekturen
+- ✅ behoben: Yahoo mischt bei drei deutschen ETFs Dollar- und Eurokurse (`SXRV.DE` und `SXR8.DE` bis 31.10.2010, `DBXJ.DE` in fünf Abschnitten). Wird beim Laden umgerechnet (`kurs_korr`).
+- ✅ behoben: falsche Einzeltage bei Wechselkursen (z. B. EUR/USD Oktober und Dezember 2008) und Novo Nordisk, zwei nicht verrechnete Splits der Deutschen Börse, Abspaltung Amrize bei Holcim (Juni 2025).
+- Dadurch ändern sich Ergebnisse der Rangliste in Euro, die Regeln selbst sind unverändert. Nachgerechnet, aus 10.000 € ab 2010: Nasdaq 100 halten 160.000 € statt 123.000 €, S&P 500 halten 89.000 € statt 67.000 €, Zwei Stufen 54.000 € statt 58.000 €, S&P 2× 74.000 € statt 95.000 €. Der Ehrlichkeits-Check rechnet mit den Indizes und war nicht betroffen.
+- Offen gelassen, weil die Ursache nicht belegt ist: `FRE.DE` am 11.06.2001 (−48 %). Liegt vor dem Zeitraum der Rangliste.
 
 ## Version 101
 - ✅ erledigt: Zwei neue Strategien über zehn Sparten (Welt, Nasdaq 100, Schwellenländer, Immobilien, US-Staatsanleihen, Gold, Silber, Rohstoffe, Bitcoin, Ether): `mixa` = jede Sparte nur im Aufwärtstrend, `mixb` = nur die drei stärksten. Mit eigener Rechnung im Ehrlichkeits-Check (alle fünf Prüfungen, ab 2002) und Live-Mitschrift.
 - Ergebnis zum Start: Beide fallen durch. Der kleinere Rückgang ist deutlich (25 bzw. 33 % statt 59 % beim All-World), der Vorsprung bei der Rendite ist nicht vom Zufall zu unterscheiden. Alle Sparten einfach halten (Krypto je 5 %, einmal im Jahr angeglichen) brachte 11,1 % im Jahr bei 41 % Rückgang, mehr als beide Regeln.
 - Einzelaktien sind bewusst nicht dabei (heutige Großkonzerne würden den Rückblick schönen). Neun US-Branchen im Vorversuch: ohne Krypto schlechter.
 - Fehlt eine der fünf zusätzlich geladenen Kursreihen, setzen beide Regeln in diesem Lauf aus; die Mitschrift holt die Tage im nächsten Lauf nach.
-
-## Offen: Datenfehler beim Nasdaq-100-ETF (gefunden 30.12.2026, nicht behoben)
-- `SXRV.DE` fällt bei Yahoo am 01.11.2010 von 112,19 auf 81,01 (−28 %) und bleibt dort, der Nasdaq bewegte sich an dem Tag kaum. Betroffen ist nur die Rangliste in Euro ab 2010, nicht der Ehrlichkeits-Check (Index ab 1987).
-- Wirkung (nachgerechnet, aus 10.000 €): Nasdaq 100 halten 122.000 € statt etwa 167.000 €; „nach eigener 200-Tage-Linie“ 60.000 € statt etwa 48.000 €. „Zwei Stufen“ ist nicht betroffen, die beiden neuen Mischungen unter 1 %.
 
 ## Version 100
 - ✅ erledigt: Das Kursarchiv holt einzelne fehlende Werte der letzten 4 Wochen bei Yahoo nach. Vorhandene Dateien bleiben unverändert, Nachgeholtes liegt daneben (`m1/JJJJ/MM/JJJJ-MM-TT-nachtrag.csv.gz`). **Beim Auswerten eines Tages immer alle Dateien `JJJJ-MM-TT*.csv.gz` lesen.** Ergebnis in `kurse:m1/status.json` unter `nachtrag` (`leer` = an dem Tag nicht gehandelt).
