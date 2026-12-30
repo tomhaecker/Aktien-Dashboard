@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 103 – 30.12.2026 14:30
-APP_VERSION = "103 (30.12.2026 14:30)"
+# Aktien-Dashboard – Version 103 – 30.12.2026 14:45
+APP_VERSION = "103 (30.12.2026 14:45)"
 
 # ------------------------------------------------------------------ Kursarchiv (Minutenkurse) – eigener kleiner Lauf, nur Python-Bordmittel (v62/v130, v63/v131: Alpaca + schlanker Abruf)
 #   Aufruf: python3 update.py --archiv <ordner>   (Steuerdatei .github/workflows/kurse.yml, einmal täglich)
@@ -2231,7 +2231,14 @@ def einst_laden(S, meta, cal):
             if f == EINH[0]: L[k] = l
             q = pd.Series(c / l, index=s.index); Q[f].append(q.reindex(q.index.union(cal)).ffill().reindex(cal).values)
         K.append(k)
-    EST.update({"k": K, "L": L, "q": {f: np.column_stack(x) for f, x in Q.items()} if K else {}, "W": {}}); log(f"Geschätzter Einstandspreis: {len(K)} Aktien" + (f", ohne Linie: {', '.join(ohne)}" if ohne else ""))
+    # Werte ohne passende Aktienzahl (ETFs, Rohstoffe, Airbus …): nur zur Anzeige grob aus dem Kurs, je Tag 0,36/252 Richtung Tageskurs (Mittel aller Aktien;
+    # bei Aktien liegt diese Näherung im Mittel 8 % neben der genaueren Linie). Die Strategie benutzt sie nicht.
+    a_ = 0.36 / 252; G = {}
+    for k, s in S.items():
+        c = s.values.astype(float)
+        if k in L or len(c) * a_ < 0.9 or not np.all(np.isfinite(c) & (c > 0)): continue
+        g_ = pd.Series(c).ewm(alpha=a_, adjust=False).mean().values.copy(); g_[:int(0.9 / a_)] = np.nan; G[k] = g_
+    EST.update({"k": K, "L": L, "G": G, "q": {f: np.column_stack(x) for f, x in Q.items()} if K else {}, "W": {}}); log(f"Geschätzter Einstandspreis: {len(K)} Aktien" + (f", ohne Linie: {', '.join(ohne)}" if ohne else ""))
 
 
 def einst_plan(cal, p, plaetze=10):
@@ -7175,6 +7182,9 @@ def main():
         except Exception as e:
             log(f"Durchschnittspreis {sym}: {str(e)[:80]}")
         el_ = (EST.get("L") or {}).get(sym)      # v103
+        if el_ is None:
+            el_ = (EST.get("G") or {}).get(sym)
+            if el_ is not None: dj["epg"] = 1
         if el_ is not None and len(el_) == nn: dj["ep"] = [[int(t[j]), sig(el_[j])] for j in range(nn) if el_[j] > 0 and (nn - 1 - j) % 5 == 0]
         fs = None
         if sym in VS:
@@ -7830,7 +7840,7 @@ a#tv-attr-logo,.tv-lightweight-charts a[href*="tradingview"]{display:none!import
 .vwrap{position:relative;display:inline-block}
 .vbtn{border:1px solid rgba(255,255,255,.1);background:rgba(255,255,255,.06);color:var(--txt,#e6e9ef);font-weight:650;font-size:12.5px;padding:6px 9px;border-radius:11px;cursor:pointer;white-space:nowrap;font-family:inherit}
 .vbtn[aria-expanded=true]{background:color-mix(in srgb,var(--acc,#60a5fa) 24%,transparent)}
-.vpan{position:absolute;right:0;top:calc(100% + 6px);z-index:40;min-width:240px;max-width:86vw;background:var(--card2,#1c1f26);border:1px solid rgba(255,255,255,.12);border-radius:14px;padding:6px;box-shadow:0 12px 30px rgba(0,0,0,.5);text-align:left}
+.vpan{position:absolute;right:0;top:calc(100% + 6px);z-index:40;min-width:240px;max-width:86vw;background:var(--card2,#1c1f26);border:1px solid rgba(255,255,255,.12);border-radius:14px;padding:6px;box-shadow:0 12px 30px rgba(0,0,0,.5);text-align:left;max-height:70vh;overflow-y:auto;overscroll-behavior:contain}
 .vpan .vrow{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:9px 8px;font-size:13.5px;border-radius:9px;color:var(--txt,#e6e9ef)}
 .vpan .vrow+.vrow{border-top:1px solid rgba(255,255,255,.06)}.vpan .vrow.tg{cursor:pointer}.vpan .vrow small{display:block;color:var(--mut,#8b919c);font-size:11.5px}
 .vsw{width:36px;height:21px;border-radius:11px;background:rgba(255,255,255,.16);position:relative;flex:none;display:inline-block}.vsw::after{content:'';position:absolute;top:2px;left:2px;width:17px;height:17px;border-radius:50%;background:#fff;transition:left .15s}
@@ -7844,12 +7854,17 @@ a#tv-attr-logo,.tv-lightweight-charts a[href*="tradingview"]{display:none!import
   // Leiste über dem Chart: links Zeitraum, rechts Intervall und Ansicht
   window.cbarHtml = (left, right, stk) => `<div class="cbar${stk ? ' stk' : ''}">${left || ''}<span class="cbr">${right || ''}</span></div>`;
   // Klappfenster („Ansicht ▾“, „Tag ▾“) – bleibt offen, wenn darin umgeschaltet wird
-  window.vwBtn = (key, label, inner) => { const o = window.__VWO === key; return `<span class="vwrap"><button class="vbtn" data-vw="${key}" aria-expanded="${o}">${label} ▾</button><div class="vpan"${o ? '' : ' hidden'}>${inner}</div></span>`; };
+  window.vwBtn = (key, label, inner) => { const o = window.__VWO === key; return `<span class="vwrap"><button class="vbtn" data-vw="${key}" aria-expanded="${o}">${label} ▾</button><div class="vpan"${o ? (window.__VWH ? ` style="max-height:${window.__VWH}px"` : '') : ' hidden'}>${inner}</div></span>`; };
+  // das offene Fenster endet immer über der Menüleiste unten; ist es länger, lässt es sich in sich scrollen (Stelle bleibt beim Umschalten)
+  const vwFit = () => { const p = document.querySelector('.vpan:not([hidden])'); if (!p) return; const nv = document.querySelector(document.documentElement.dataset.nav || '#nav'), n = nv && nv.getBoundingClientRect(), vh = document.documentElement.clientHeight || innerHeight;
+    const end = n && n.height && n.top > vh / 2 ? n.top : vh; window.__VWH = Math.max(200, Math.floor(end - p.getBoundingClientRect().top - 10)); p.style.maxHeight = window.__VWH + 'px'; };
+  addEventListener('scroll', e => { if (!(e.target.closest && e.target.closest('.vpan'))) vwFit(); }, {capture: true, passive: true}); addEventListener('resize', vwFit);
+  document.addEventListener('click', e => { const p = e.target.closest && e.target.closest('.vpan'), y = p ? p.scrollTop : 0, k = window.__VWO; if (y) [0, 60, 300].forEach(ms => setTimeout(() => { const q = document.querySelector('.vpan:not([hidden])'); if (q && q !== p && window.__VWO === k && !q._y) { q._y = 1; q.scrollTop = y; } }, ms)); }, true);
   window.vwTog = (attr, on, label, sub) => `<div class="vrow tg" ${attr}><span>${label}${sub ? `<small>${sub}</small>` : ''}</span><i class="vsw${on ? ' on' : ''}"></i></div>`;
   window.vwRow = (label, html) => `<div class="vrow"><span>${label}</span>${html}</div>`;
   document.addEventListener('pointerdown', e => { window.__VWDN = e.target.closest && e.target.closest('.vpan') ? Date.now() : 0; }, true);
   document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('[data-vw]');
-    if (b) { const p = b.parentNode.querySelector('.vpan'), op = p.hidden; document.querySelectorAll('.vpan').forEach(x => x.hidden = true); document.querySelectorAll('[data-vw]').forEach(x => x.setAttribute('aria-expanded', 'false')); p.hidden = !op; b.setAttribute('aria-expanded', String(op)); window.__VWO = op ? b.dataset.vw : null; return; }
+    if (b) { const p = b.parentNode.querySelector('.vpan'), op = p.hidden; document.querySelectorAll('.vpan').forEach(x => x.hidden = true); document.querySelectorAll('[data-vw]').forEach(x => x.setAttribute('aria-expanded', 'false')); p.hidden = !op; b.setAttribute('aria-expanded', String(op)); window.__VWO = op ? b.dataset.vw : null; vwFit(); return; }
     // v45/118: nicht schließen, wenn der Finger in der Ansicht aufgesetzt hat (Ansicht wurde zwischendurch neu gezeichnet) oder das Ziel schon weg ist
     if (!document.contains(e.target) || Date.now() - (window.__VWDN || 0) < 900) return;
     if (!(e.target.closest && e.target.closest('.vpan'))) { document.querySelectorAll('.vpan').forEach(x => x.hidden = true); document.querySelectorAll('[data-vw]').forEach(x => x.setAttribute('aria-expanded', 'false')); window.__VWO = null; } }, true);
@@ -9473,7 +9488,10 @@ async function intraChart(el, id, iv, line){ const L = window.LightweightCharts;
   const chh = L.createChart(el, Object.assign(o, {timeScale: Object.assign({}, o.timeScale || {}, {timeVisible: true, secondsVisible: false})})); charts.push(chh);
   const ser = line ? chh.addLineSeries({color: ACC(), lineWidth: 2, priceLineVisible: false}) : chh.addCandlestickSeries({upColor: up, downColor: dn, borderUpColor: up, borderDownColor: dn, wickUpColor: up, wickDownColor: dn, priceLineVisible: false});
   const toD = B => B.map(b => line ? {time: b[0] + off(b[0]), value: b[4]} : {time: b[0] + off(b[0]), open: b[1], high: b[2], low: b[3], close: b[4]});
-  ser.setData(toD(bars));
+  // v103: Einstandspreis auch bei kurzen Kerzen – letzter Tageswert, zählt nicht für die Preisskala
+  const EP = VAL && VAL.id === id && VOPT().e && VAL.ep || [], EPS = EP.length > 1 ? [1, 0.7].map(m => [m, chh.addLineSeries({color: EPCOL, lineWidth: 1.5, lineStyle: m < 1 ? 2 : 0, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false, autoscaleInfoProvider: () => null})]) : [];
+  const epSet = B => EPS.forEach(([m, x]) => { let q = 0; x.setData(B.map(b => { while (q + 1 < EP.length && EP[q + 1][0] * 86400 <= b[0]) q++; return {time: b[0] + off(b[0]), value: EP[q][1] * m}; })); });
+  ser.setData(toD(bars)); epSet(bars);
   // v74: beim Zurückschieben ältere Monate aus dem Kursarchiv nachladen (US-Werte, 5-Minuten-Kerzen ab 2016), danach auf dem Gerät gespeichert
   const row = (D.rows || []).find(x => x.id === id), sym = row && row.sym;
   if (sym && !/[.^=]/.test(sym) && iv !== 'i1') { let base = rows.slice(), cur = bars, busy = false, done = false, ym = null, miss = 0;
@@ -9485,7 +9503,7 @@ async function intraChart(el, id, iv, line){ const L = window.LightweightCharts;
         if (!got) { done = true; tag.textContent = `${VINTL[iv]} · keine älteren Kerzen im Kursarchiv`; return; } miss = 0;
         const k = (J && J.k) || 1, t0 = base[0][0], add = got.filter(r => r[0] < t0).map(r => [r[0], r[1] * k, r[2] * k, r[3] * k, r[4] * k, r[5]]);
         const addR = src[0] === '1h' ? iResample(add, 3600) : add; if (!addR.length) { busy = false; return more(); }
-        const ts = chh.timeScale(), lr = ts.getVisibleLogicalRange(); base = addR.concat(base); const nb = iResample(base, src[1]), shift = nb.length - cur.length; cur = nb; ser.setData(toD(cur));
+        const ts = chh.timeScale(), lr = ts.getVisibleLogicalRange(); base = addR.concat(base); const nb = iResample(base, src[1]), shift = nb.length - cur.length; cur = nb; ser.setData(toD(cur)); epSet(cur);
         if (lr) ts.setVisibleLogicalRange({from: lr.from + shift, to: lr.to + shift});
         tag.textContent = `${VINTL[iv]} · nur Kurs · ab ${new Date(cur[0][0] * 1000).toLocaleDateString('de-DE', {month: '2-digit', year: 'numeric'})} (Archiv)`; }
       catch (e) { done = true; } finally { busy = false; } };
@@ -9605,18 +9623,19 @@ async function openVal(id){ const r = D.rows.find(x => x.id === id); if (!r) ret
   const bm = new Map(BM.t.map((x, i) => [x, BM.c[i]])); let last = null; const ba = t.map(x => { if (bm.has(x)) last = bm.get(x); return last; }), bok = ba[i0] > 0, bch = bok ? (ba[n - 1] / ba[i0] - 1) * 100 : null;
   const ar = r.arch && r.arch[{w1: '1', m1: '1', m6: '1'}[vper] || vper], hasC = VAL.o && VAL.h && VAL.l, cand = hasC && vmode === 'candle', Z = (VAL.z || []);
   const VLG0 = (() => { try { return JSON.parse(store('vleg') || '{}'); } catch (e) { return {}; } })(), ie = vintEff(days);
-  const epOn = VOPT().e && (VAL.ep || []).length > 1 && VINT()[0] !== 'i', epT = () => { const l = VAL.ep[VAL.ep.length - 1][1], p = VAL.c[VAL.c.length - 1], d = (p / l - 1) * 100, st = d >= 0 ? 0 : d >= -15 ? 1 : d >= -30 ? 2 : 3;
+  const epOn = VOPT().e && (VAL.ep || []).length > 1, epT = () => { const l = VAL.ep[VAL.ep.length - 1][1], p = VAL.c[VAL.c.length - 1], d = (p / l - 1) * 100, st = d >= 0 ? 0 : d >= -15 ? 1 : d >= -30 ? 2 : 3;
+    if (VAL.epg) return `<p class="note" style="margin:6px 0 0">Lila Linie: grob geschätzt, was die Anleger im Schnitt bezahlt haben – nur aus dem Kurs, weil es hier keine passende Zahl der Anteile gibt. Gestrichelt: 30 % darunter. Der Kurs liegt jetzt <b>${Math.abs(Math.round(d))} % ${d < 0 ? 'darunter' : 'darüber'}</b>. Keine Empfehlung.</p>`;
     return `<p class="note" style="margin:6px 0 0">Lila Linie: geschätzt, was die Aktionäre im Schnitt bezahlt haben (aus Handelsmenge und Aktienzahl, Dividenden abgezogen). Gestrichelt: 30 % darunter. Der Kurs liegt jetzt <b>${Math.abs(Math.round(d))} % ${d < 0 ? 'darunter' : 'darüber'}</b>${st ? `, das wäre Tranche ${st} von 3 der Regel „${esc(D.pstrats.einst || '')}“` : ''}. Nur Schätzung, keine Empfehlung.</p>`; };
   const vwOn = VOPT().w && (VAL.vw || []).length > 1 && VINT()[0] !== 'i';
   // v34: feste Leiste oben – links Zeitraum, rechts Intervall und Ansicht (alle Schalter untereinander, nichts zum Hin- und Herschieben)
   const vbarHtml = () => cbarHtml(`<span class="seg">${VPER.map(([k, l]) => `<button class="${vper === k ? 'on' : ''}" data-vper="${k}">${l}</button>`).join('')}</span>`,
     vwBtn('vint', VINT() === 'auto' ? VINTL[ie] : VINTL[VINT()], VINTS.map(([k, l]) => `<button class="vopt${VINT() === k ? ' on' : ''}" data-vint="${k}">${k === 'auto' ? `Automatisch <small class="mut">(jetzt ${VINTL[ie]})</small>` : l}</button>`).join('') + '<p class="note" style="margin:6px 8px">Abstand der Punkte bzw. Länge einer Kerze. Stundenkurse folgen.</p>')
     + vwBtn('vview', 'Ansicht', (hasC ? vwRow('Darstellung', `<span class="seg"><button data-vmode="line" class="${cand ? '' : 'on'}">Linie</button><button data-vmode="candle" class="${cand ? 'on' : ''}">Kerzen</button></span>`) : '')
-      + (bok && !cand ? vwTog('data-vleg="bm"', VLG0.bm === 1, 'All-World zum Vergleich', 'wird beim Messen mitgemessen') : '') + vwTog('data-vopt="s"', VOPT().s, 'Vorschläge der Einschätzung') + vwRow('Beschriftung', `<span class="seg">${['wenig', 'viel', 'aus'].map(k => `<button data-vlbl="${k}" class="${VLBL() === k ? 'on' : ''}">${k}</button>`).join('')}</span>`) + (Z.length ? vwTog('data-vopt="z"', VOPT().z, 'Kauf- und Verkaufszone') : '') + ((VAL.vw || []).length ? vwTog('data-vopt="w"', VOPT().w, 'Durchschnittspreis (1 Jahr)', 'nach Handelsmenge') : '') + ((VAL.ep || []).length ? vwTog('data-vopt="e"', VOPT().e, 'Einstandspreis der Aktionäre', 'geschätzt, mit Linie −30 %') : '')), 1);
+      + (bok && !cand ? vwTog('data-vleg="bm"', VLG0.bm === 1, 'All-World zum Vergleich', 'wird beim Messen mitgemessen') : '') + vwTog('data-vopt="s"', VOPT().s, 'Vorschläge der Einschätzung') + vwRow('Beschriftung', `<span class="seg">${['wenig', 'viel', 'aus'].map(k => `<button data-vlbl="${k}" class="${VLBL() === k ? 'on' : ''}">${k}</button>`).join('')}</span>`) + (Z.length ? vwTog('data-vopt="z"', VOPT().z, 'Kauf- und Verkaufszone') : '') + ((VAL.vw || []).length ? vwTog('data-vopt="w"', VOPT().w, 'Durchschnittspreis (1 Jahr)', 'nach Handelsmenge') : '') + ((VAL.ep || []).length ? vwTog('data-vopt="e"', VOPT().e, 'Einstandspreis der Anleger', 'geschätzt, mit Linie −30 %') : '')), 1);
   ov.innerHTML = `<div class="otop"><button class="ibtn" data-close="1">‹</button><div class="t"><b>${esc(r.n)}</b><small>${esc(r.sym)}${r.isin ? ' · ' + esc(r.isin) : ''}${r.wkn ? ' · WKN ' + esc(r.wkn) : ''}${r.sec && D.sectn[r.sec] ? ' · ' + esc(D.sectn[r.sec]) : ''}</small></div><button class="star${favs.has(r.id) ? ' on' : ''}" data-fav="${r.id}" style="font-size:24px">★</button></div><div class="wrap">
     ${vbarHtml()}
     <div class="card"><div class="big">${eur(c[n - 1])}</div><div class="sub"><b class="${cls(ch)}">${pc1(ch)}</b> <span class="mut">${esc(VPER.find(x => x[0] === vper)[1])}</span>${bch != null ? ` · <span class="mut">All-World ${pc1(bch)}</span>` : ''}</div><div class="chips" style="margin-top:6px"><button class="chip" data-ala="${r.id}">🔔 Preisalarm</button></div>
-      <div class="chart" id="vc" style="height:260px"></div><div class="tstrip" id="vcs">${HINT()}</div><div class="legend">${cand ? `<span>Kerzen (${VINTL[ie]})</span>` : `<span><i style="background:var(--acc)"></i>${esc(r.n)}</span>${bok ? `<span><button class="vdot${(() => { try { return JSON.parse(store('vleg') || '{}').bm === 1; } catch (e) { return false; } })() ? ' on' : ''}" data-vleg="bm" style="--c:${BMCOL}" aria-label="All-World ein/aus"></button>All-World (gleicher Start)</span>` : ''}`}${Z.length && VOPT().z ? '<span><i style="background:var(--up);opacity:.6"></i>Kaufzone</span><span><i style="background:var(--dn);opacity:.6"></i>Verkaufszone</span><span>▲▼ Eintritte (Ergebnis nach 1 Jahr)</span>' : ''}${vwOn ? `<span><i style="background:${VWCOL}"></i>Durchschnittspreis nach Volumen (1 Jahr)</span>` : ''}${epOn ? `<span><i style="background:${EPCOL}"></i>Einstandspreis der Aktionäre (geschätzt)</span>` : ''}</div>
+      <div class="chart" id="vc" style="height:260px"></div><div class="tstrip" id="vcs">${HINT()}</div><div class="legend">${cand ? `<span>Kerzen (${VINTL[ie]})</span>` : `<span><i style="background:var(--acc)"></i>${esc(r.n)}</span>${bok ? `<span><button class="vdot${(() => { try { return JSON.parse(store('vleg') || '{}').bm === 1; } catch (e) { return false; } })() ? ' on' : ''}" data-vleg="bm" style="--c:${BMCOL}" aria-label="All-World ein/aus"></button>All-World (gleicher Start)</span>` : ''}`}${Z.length && VOPT().z ? '<span><i style="background:var(--up);opacity:.6"></i>Kaufzone</span><span><i style="background:var(--dn);opacity:.6"></i>Verkaufszone</span><span>▲▼ Eintritte (Ergebnis nach 1 Jahr)</span>' : ''}${vwOn ? `<span><i style="background:${VWCOL}"></i>Durchschnittspreis nach Volumen (1 Jahr)</span>` : ''}${epOn ? `<span><i style="background:${EPCOL}"></i>Einstandspreis der Anleger (${VAL.epg ? 'grob ' : ''}geschätzt)</span>` : ''}</div>
       ${epOn ? epT() : ''}
       ${vwOn ? `<p class="note" style="margin:6px 0 0">Gelbe Linie: grob, wo zuletzt am meisten gehandelt wurde – nur Schätzung.${['SXR8.DE', 'SXRV.DE'].includes(r.sym) ? ' Gerechnet mit dem Volumen des Index in den USA.' : ''}</p>` : ''}
       <p class="note" style="margin:6px 0 0"><span style="color:#15803d">▲ Kauf</span> / <span style="color:#b91c1c">▼ Verkauf</span> = was du gemacht hast${VOPT().s ? ' · <span style="color:#86efac">▲ Kaufen?</span> / <span style="color:#fca5a5">▼ Verkaufen?</span> = Vorschlag der Einschätzung – antippen zum Bestätigen' : ''}.</p>
