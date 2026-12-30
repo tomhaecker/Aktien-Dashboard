@@ -1,6 +1,12 @@
 # Notizen – offene Punkte (Aktien-Dashboard)
 
-Stand: 30.12.2026, Version 102
+Stand: 30.12.2026, Version 103
+
+## Version 103 – geschätzter Einstandspreis der Aktionäre
+- ✅ erledigt: Lila Linie im Kurs-Chart jeder Aktie (Ersatz für den Realized Price), dazu 30 % darunter. Täglicher Umschlag (Handelsmenge ÷ Aktienzahl) zieht den Durchschnitt zum Tageskurs; gezählt wird ein Drittel (Annahme). Aktienzahl aus den Bilanzen, höchstens alle 30 Tage neu (`data/aktienzahl.json`), rückwirkend immer die heutige Zahl.
+- Keine Linie: ETFs (Zahl der Anteile ändert sich ständig) und Werte, deren Handel vor allem an einer anderen Börse läuft oder deren Aktienzahl nicht passt (BRK-B, AIR.DE, RHHVF, TM).
+- ✅ erledigt: neue Strategie `einst` (Tranchen unter der Linie, bei −15 % und −30 %, höchstens 10 Aktien, Rest All-World). Nachgerechnet ab 2010 nach Steuern: 15,1 % im Jahr, Rückgang 46 %. All-World 9,6 %, dieselben Aktien einfach halten 17,6 %. Ehrlichkeits-Check: durchgefallen (Messlatte sind dieselben Aktien).
+- Dieselbe Tranchen-Regel bei 21 Coins geprüft (nur Auswertung, vor Steuern): bei 11 besser, bei 10 schlechter als Halten, im Mittel −5 % im Jahr gegen +14,5 %. Kleinere Coins lagen oft jahrelang unter der Linie. Darum nicht in Krypto eingebaut.
 
 ## Version 102 – Kurs-Korrekturen
 - ✅ behoben: Yahoo mischt bei drei deutschen ETFs Dollar- und Eurokurse (`SXRV.DE` und `SXR8.DE` bis 31.10.2010, `DBXJ.DE` in fünf Abschnitten). Wird beim Laden umgerechnet (`kurs_korr`).

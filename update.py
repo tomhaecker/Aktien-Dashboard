@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 102 – 30.12.2026 13:17
-APP_VERSION = "102 (30.12.2026 13:17)"
+# Aktien-Dashboard – Version 103 – 30.12.2026 14:30
+APP_VERSION = "103 (30.12.2026 14:30)"
 
 # ------------------------------------------------------------------ Kursarchiv (Minutenkurse) – eigener kleiner Lauf, nur Python-Bordmittel (v62/v130, v63/v131: Alpaca + schlanker Abruf)
 #   Aufruf: python3 update.py --archiv <ordner>   (Steuerdatei .github/workflows/kurse.yml, einmal täglich)
@@ -1661,6 +1661,7 @@ PSTRATS = {"mom10": "Momentum: die 10 stärksten Aktien", "etfrot": "ETF-Rotatio
            "abssp": "S&P 500: nur mit Plus über 12 Monate", "absnq": "Nasdaq 100: nur mit Plus über 12 Monate",
            "cotdg": "Gold: große Spekulanten drehen auf Kauf (COT)", "cotds": "Silber: große Spekulanten drehen auf Kauf (COT)", "cotxg": "Gold: Spekulanten extrem pessimistisch (COT)", "cotxs": "Silber: Spekulanten extrem pessimistisch (COT)",
            "mixa": "Alle Sparten: jede nur im Aufwärtstrend (Krypto höchstens 10 %)", "mixb": "Alle Sparten: nur die 3 stärksten (Bitcoin und Ether je höchstens 10 %)",
+           "einst": "Aktien unter ihrem geschätzten Einstandspreis, in Tranchen",
            "allw": "All-World halten (Messlatte)", "holdsp": "S&P 500 halten (Messlatte)", "holdnq": "Nasdaq 100 halten (Messlatte)", "cash": "Tagesgeld"}
 PRULES = {
     "mom10": ["Einmal im Monat: alle Aktien nach ihrem Kursplus der letzten 12 Monate ordnen (der letzte Monat zählt nicht).", "Die 10 stärksten werden zu je 10 % gehalten. Wer aus den Top 10 fällt, wird verkauft."],
@@ -1739,6 +1740,9 @@ PRULES = {
     "dm": ["Einmal im Monat: S&P 500 und Nasdaq 100 nach ihrem Ertrag der letzten 12 Monate vergleichen. Der stärkere wird gehalten.", "Hat auch der stärkere weniger gebracht als Tagesgeld: alles aufs Tagesgeld. Bekannt als Dual Momentum (Gary Antonacci). Neue Regel (v93)."],
     "mixa": ["Zehn Sparten: Welt, Nasdaq 100, Schwellenländer, Immobilien, US-Staatsanleihen, Gold, Silber, Rohstoffe, Bitcoin, Ether. Jede bekommt den gleichen Anteil, Bitcoin und Ether höchstens je 5 %.", "Einmal im Monat: Gehalten wird eine Sparte nur, wenn ihr Kurs über dem Schnitt der letzten 200 Tage liegt. Sonst liegt ihr Anteil auf dem Tagesgeld. Gewinne aus Gold und Krypto werden hier vorsichtig immer voll versteuert. Neue Regel (v101)."],
     "mixb": ["Einmal im Monat: dieselben zehn Sparten nach ihrem Plus ordnen (Mittel aus 6 und 12 Monaten). Die drei stärksten bekommen je ein Drittel, Bitcoin und Ether höchstens je 10 %.", "Gehalten wird nur, was im Plus ist und über dem Schnitt der letzten 200 Tage liegt. Der Rest liegt auf dem Tagesgeld. Gewinne aus Gold und Krypto werden hier vorsichtig immer voll versteuert. Neue Regel (v101)."],
+    "einst": ["Einmal im Monat: Liegt eine Aktie unter ihrem geschätzten Einstandspreis (was die Aktionäre im Schnitt bezahlt haben), wird die erste Tranche gekauft. Ab 15 % darunter die zweite, ab 30 % darunter die dritte. Jede Tranche ist ein Dreißigstel des Depots.",
+              "Höchstens 10 Aktien, die am weitesten unter ihrer Linie liegen zuerst. Gehalten wird bis ein Jahr nach dem letzten Monat unter der Linie. Der Rest liegt im All-World-ETF.",
+              "Wichtig: Dieselben Aktien einfach zu halten brachte im Rückblick mehr, denn die Liste enthält nur Firmen, die heute groß sind. Neue Regel (v103)."],
     "allw": ["Zum Start alles in den All-World-ETF und liegen lassen.", "Die Messlatte: so legt jemand an, der sich nicht kümmern will."],
     "holdsp": ["Zum Start alles in den S&P-500-ETF und liegen lassen.", "Messlatte für alle Regeln, die mit dem S&P handeln."],
     "holdnq": ["Zum Start alles in den Nasdaq-100-ETF und liegen lassen.", "Messlatte für alle Nasdaq-Regeln: lohnt sich das Umschalten überhaupt gegenüber einfach halten?"],
@@ -2062,6 +2066,14 @@ def portfolio(P, cal, meta, rfd, i0, key, budget=10000.0, log_trades=False):
         if any(k not in P for k in MIXE): return None
         W = misch_w(key, np.column_stack([P[k] for k in MIXE]), MISCH[key])
         return port_run(P, cal, keys, tf_of, rfd, i0, lambda j: {MIXE[i]: float(x) for i, x in enumerate(W[max(0, j - 1)]) if x > 0}, monthly, budget, tol=0.02, log_trades=log_trades)
+    if key == "einst":      # v103: Stand vom Vortag, gehandelt am ersten Handelstag des Monats
+        if len(EST.get("k") or []) < 20: return None
+        W = einst_plan(cal, EINH); K = EST["k"]
+        def t(j):
+            w = {K[i]: float(W[j, i]) for i in np.flatnonzero(W[j])}; rest = 1 - sum(w.values())
+            if rest > 1e-6: w["ALLW"] = rest
+            return w
+        return port_run(P, cal, keys, tf_of, rfd, i0, t, monthly, budget, tol=0.025, log_trades=log_trades)
     raise KeyError(key)
 
 
@@ -2160,6 +2172,123 @@ def misch_check(key, DS, X, Ne, var):
     D = MISCHR[key]; near = [p for p in X[key] if p != hp and all(abs(D[i].index(p[i]) - D[i].index(hp[i])) <= 1 for i in range(2))]; c0 = cagr_of(r[a:]); cn = [cagr_of(X[key][p][1][a:]) for p in near]
     P5["st"] = {"v": amp(min(cn) - c0, -1.0, -2.0), "c": round(c0, 1), "lo": round(min(cn), 1), "hi": round(max(cn), 1), "n": len(cn)}
     al = alpha_ret(r[a:], DS["R"][a:, 0], DS["rf"][a:]); d = hc_dsr(al, Ne, var)
+    if d is not None: P5["ds"] = {"v": amp(d, 95, 80), "p": d, "a": round(float(al.mean()) * 25200, 1)}
+    o["p"] = P5; o["g"] = hc_total({k: P5.get(k) for k in ("wf", "zu", "mc", "st", "ds")}); return o
+
+
+# ------------------------------------------------------------------ v103: geschätzter Einstandspreis der Aktionäre (Ersatz für den Realized Price)
+#   Jeden Tag wechselt ein Teil aller Aktien den Besitzer (Handelsmenge ÷ Aktienzahl). Um diesen Teil rückt der Durchschnitt zum Tageskurs.
+#   Viele Käufe sind nur schnelles Hin und Her, darum zählt nur ein Drittel (Annahme). Gerechnet mit der heutigen Aktienzahl. ETFs: keine feste Zahl der Anteile, daher keine Linie.
+EST = {}         # k = Aktien, q = Kurs ÷ Linie auf dem Kalender (je Annahme), L = Linie je Aktie
+EINH = (1 / 3, 0.15, 12)       # gezählter Teil des Umschlags, Abstand der Tranchen, Monate halten nach dem letzten Mal darunter – vorher festgelegt
+EINR = ([0.2, 1 / 3, 0.5], [0.1, 0.15, 0.2], [6, 12, 24])
+
+
+def aktienzahl(syms):
+    """{Kürzel: [Aktienzahl, Stichtag, Abruf]} aus den Bilanzen (Yahoo). Höchstens alle 30 Tage neu, sonst aus dem letzten Lauf."""
+    old = prev_site("aktienzahl.json") or {}; now = int(time.time() // 86400); out = {}; neu = err = 0
+    for k in syms:
+        o = old.get(k)
+        if o and now - o[2] < 30: out[k] = o; continue
+        if OFFLINE: out[k] = [None, "2026-01-01", now]; continue
+        if err >= 8:      # Yahoo sperrt gerade: alte Zahlen behalten, Rest im nächsten Lauf
+            if o: out[k] = o
+            continue
+        try:
+            j = get(f"https://query1.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/{k}", {"symbol": k, "type": "quarterlyOrdinarySharesNumber,annualOrdinarySharesNumber", "period1": 1262304000, "period2": int(time.time())})
+            L = [(y["asOfDate"], float(y["reportedValue"]["raw"])) for x in (j.get("timeseries") or {}).get("result") or [] for q, v in x.items() if q.endswith("OrdinarySharesNumber") and isinstance(v, list) for y in v if y]
+            if L: d, n_ = max(L); out[k] = [n_, d, now]; neu += 1
+            elif o: out[k] = o
+            time.sleep(0.2)
+        except Exception:
+            err += 1
+            if o: out[k] = o
+    with open("site/data/aktienzahl.json", "w") as f: json.dump(out, f, separators=(",", ":"))
+    log(f"Aktienzahl: {len(out)} von {len(syms)}, neu {neu}" + (f", Fehler {err}" if err else "")); return out
+
+
+def einst_linie(c, v, n, f):
+    """Geschätzter Einstandspreis je Tag. Leer, bis genug Aktien den Besitzer gewechselt haben (rund 60 % der Linie stammen dann aus echten Käufen)."""
+    c = np.asarray(c, float); w = np.minimum(1.0, f * np.nan_to_num(np.asarray(v, float)) / n); o = np.empty(len(c)); x = c[0]
+    for i in range(len(c)):
+        x += w[i] * (c[i] - x); o[i] = x
+    return np.where(np.cumsum(w) >= 0.9, o, np.nan)
+
+
+def einst_laden(S, meta, cal):
+    EST.clear(); A = [k for k in S if meta[k]["art"] == "A" and k in YX and "v" in YX[k][0]]; Z = aktienzahl(A); Q = {f: [] for f in EINR[0]}; K = []; L = {}; ohne = []
+    for k in A:
+        if k not in Z: ohne.append(k); continue
+        s = S[k]; c = s.values.astype(float); v = np.nan_to_num(YX[k][0]["v"].reindex(s.index).values.astype(float)); n_, tag, _ = Z[k]; um = pd.Series(v).rolling(252).sum()
+        if n_ is None: n_ = float(np.nanmedian(um)) or 1.0
+        n_ /= ADR.get(k, 1)      # gehandelt werden ADRs, gemeldet werden Originalaktien
+        for d, r in YX[k][1]:
+            if r and str(d.date()) > tag: n_ *= r      # Aktiensplit nach dem Stichtag
+        u = float(np.nanmedian(um / n_)) if len(um) > 260 else np.nan
+        if not 0.15 <= u <= 15 or not np.all(np.isfinite(c) & (c > 0)): ohne.append(k); continue      # Handel liegt vor allem an einer anderen Börse oder die Aktienzahl passt nicht
+        for f in EINR[0]:
+            l = einst_linie(c, v, n_, f)
+            if f == EINH[0]: L[k] = l
+            q = pd.Series(c / l, index=s.index); Q[f].append(q.reindex(q.index.union(cal)).ffill().reindex(cal).values)
+        K.append(k)
+    EST.update({"k": K, "L": L, "q": {f: np.column_stack(x) for f, x in Q.items()} if K else {}, "W": {}}); log(f"Geschätzter Einstandspreis: {len(K)} Aktien" + (f", ohne Linie: {', '.join(ohne)}" if ohne else ""))
+
+
+def einst_plan(cal, p, plaetze=10):
+    """Anteile je Tag: am ersten Handelstag des Monats nach dem Stand vom Vortag bestimmt, dann bis zum nächsten Monat gleich."""
+    if p in EST["W"]: return EST["W"][p]
+    f, ab, mo = p; q = EST["q"][f]; n, m = q.shape; W = np.zeros((n, m)); held = {}; mon = cal.month.values; k = 0
+    for j in range(1, n):
+        if mon[j] != mon[j - 1]:
+            k += 1; x = q[j - 1]; u = np.flatnonzero(x < 1); stufe = lambda i: 1 + (x[i] < 1 - ab) + (x[i] < 1 - 2 * ab)
+            for i in list(held):
+                if x[i] < 1: held[i] = [max(held[i][0], stufe(i)), k]
+                elif k - held[i][1] >= mo: del held[i]
+            for i in sorted((i for i in u if i not in held), key=lambda i: x[i])[:max(0, plaetze - len(held))]: held[int(i)] = [stufe(i), k]
+        for i, (st, _) in held.items(): W[j, i] = st / (3 * plaetze)
+    EST["W"][p] = W; return W
+
+
+def einst_ret(P, W):
+    """Tagesrendite nach Gebühr, vor Steuern; Rest im All-World."""
+    pos = np.vstack([W[:1], W[:-1]]); d = np.abs(np.diff(W, axis=0, prepend=W[:1])).sum(1); d += np.abs(np.diff(W.sum(1), prepend=W[0].sum()))
+    return (pos * EST["R"]).sum(1) + (1 - pos.sum(1)) * EST["rw"] - d * FEE
+
+
+def einst_vorb(P):
+    X = np.column_stack([P[k] for k in EST["k"]])
+    with np.errstate(all="ignore"):
+        R = np.vstack([np.zeros(X.shape[1]), X[1:] / X[:-1] - 1]); da = np.isfinite(R); da[0] = False; w = P["ALLW"]; EST["rw"] = np.nan_to_num(np.r_[0.0, w[1:] / w[:-1] - 1])
+    EST["R"] = np.nan_to_num(R); EST["da"] = da; EST["korb"] = EST["R"].sum(1) / np.maximum(1, da.sum(1))
+
+
+def einst_check(cal, P, rfd, X, Ne, var, a, runs=1000):
+    """Die fünf Prüfungen. Messlatte sind dieselben Aktien, alle gleich gewichtet: nur so fällt heraus, dass die Liste nur heute große Firmen enthält."""
+    rng = np.random.default_rng(20261230); e = len(cal) - 1; mid = (a + e) // 2; W, r = X[EINH]; K = EST["k"]; h = EST["korb"]; rf = np.asarray(rfd, float) / 100 / 252; amp = lambda x, g, k: 2 if x >= g else 1 if x >= k else 0
+    alle = list(P); tf_ = {k: 1.0 for k in alle}; tf_["ALLW"] = 0.7
+    def sim(x, y, art):
+        PP = {k: v[:y + 1] for k, v in P.items()} if y < e else P; c = cal[:y + 1]; da = [k for k in K if P[k][x] > 0]
+        t = (lambda j: {**{K[i]: float(W[j, i]) for i in np.flatnonzero(W[j])}, "ALLW": 1 - float(W[j].sum())}) if art == "r" else (lambda j: {"ALLW": 1.0}) if art == "w" else (lambda j: {k: 1 / len(da) for k in da})
+        reb = (lambda j: j == x or c[j].month != c[j - 1].month) if art == "r" else (lambda j: j == x)
+        o = port_run(PP, c, alle, tf_, rfd, x, t, reb, tol=0.025 if art == "r" else 1e-4); y_ = (y - x) / 261
+        return [round((o["net"] / 10000) ** (1 / y_) * 100 - 100, 1), round(-o["mdd"], 1), round(o["trades"] / y_, 1) if art == "r" else 0]
+    q3 = lambda art: {k: sim(x, y, art) for k, x, y in (("g", a, e), ("h1", a, mid), ("h2", mid, e))}
+    o = {"src": "Kurse der Aktienliste in Euro", "von": str(cal[a].date()), "bis": str(cal[e].date()), "mit": str(cal[mid].year), "par": list(EINH), "net": q3("r"), "welt": q3("w"), "korb": q3("k"), "hn": "Dieselben Aktien halten", "inv": round(float(W[a:].sum(1).mean()) * 100)}; P5 = {}
+    dd = lambda x: round(-float((np.cumprod(1 + x) / np.maximum.accumulate(np.cumprod(1 + x)) - 1).min()) * 100, 1)
+    pl = r.copy(); wahl = []; j = a + 1260
+    while j < e - 60:
+        k2 = min(e + 1, j + 504); best = max(X, key=lambda p: float(np.log1p(X[p][1][j - 1260:j]).sum())); wahl.append(best); pl[j:k2] = X[best][1][j:k2]; j = k2
+    if len(wahl) >= 3:
+        w_, h_ = pl[a + 1260:], h[a + 1260:]; c1, c2 = cagr_of(w_), cagr_of(h_); P5["wf"] = {"v": 2 if c1 >= c2 else 1 if c1 >= c2 - 1 and dd(w_) <= 0.75 * dd(h_) else 0, "c": round(c1, 1), "h": round(c2, 1), "dd": dd(w_), "hdd": dd(h_), "n": len(wahl), "gl": round(sum(x == EINH for x in wahl) / len(wahl) * 100), "ab": str(cal[a + 1260].year), "vt": 1}
+    # Zufall: gleiche Zeitpunkte und Tranchen, aber ausgeloste andere Aktien derselben Liste
+    own = float(np.log1p(r[a:]).sum()); sieg = 0; pos = np.vstack([W[:1], W[:-1]])[a:]; R, da, rw = EST["R"][a:], EST["da"][a:], EST["rw"][a:]; su = pos.sum(1); geb = r[a:] - ((pos * R).sum(1) + (1 - su) * rw)
+    for _ in range(runs):
+        w = pos[:, rng.permutation(len(K))] * da; t = w.sum(1); w *= np.where(t > 0, su / np.where(t > 0, t, 1), 0)[:, None]; sieg += float(np.log1p((w * R).sum(1) + (1 - w.sum(1)) * rw + geb).sum()) < own
+    z = round(sieg / runs * 100, 1); P5["zu"] = {"v": amp(z, 95, 80), "p": z, "n": int((np.diff((W[a:] > 0).astype(int), axis=0) > 0).sum()), "los": 1}
+    m, x95 = hc_dd(r[a:], rng); h95 = hc_dd(h[a:], rng)[1]; P5["mc"] = {"v": 2 if x95 <= 0.8 * h95 else 1 if x95 <= h95 else 0, "m": m, "x": x95, "h": h95}
+    near = [p for p in X if p != EINH and all(abs(EINR[i].index(p[i]) - EINR[i].index(EINH[i])) <= 1 for i in range(3))]; c0 = cagr_of(r[a:]); cn = [cagr_of(X[p][1][a:]) for p in near]
+    P5["st"] = {"v": amp(min(cn) - c0, -1.0, -2.0), "c": round(c0, 1), "lo": round(min(cn), 1), "hi": round(max(cn), 1), "n": len(cn)}
+    al = alpha_ret(r[a:], h[a:], rf[a:]); d = hc_dsr(al, Ne, var)
     if d is not None: P5["ds"] = {"v": amp(d, 95, 80), "p": d, "a": round(float(al.mean()) * 25200, 1)}
     o["p"] = P5; o["g"] = hc_total({k: P5.get(k) for k in ("wf", "zu", "mc", "st", "ds")}); return o
 
@@ -2468,7 +2597,7 @@ def hc_run(cal, P, rfd):
         T[key] = X
     EQ = {}
     for k, e in EQF.items():      # Strategien ohne einzelnes Schalt-Signal: nur Prüfung c und e, auf der Kurve der Rangliste
-        if k in J or k in MISCH or k in ("allw", "holdsp", "holdnq", "cash"): continue
+        if k in J or k in MISCH or k in ("einst", "allw", "holdsp", "holdnq", "cash"): continue
         e = np.asarray(e, float); a = int(np.argmax(e > 0)); r = chg(e[a:]); h = chg(np.asarray(EQF["allw"], float)[a:]); al = alpha_ret(r[1:], h[1:], rfe[a + 1:]); EQ[k] = (r[1:], h[1:], al, a + 1)
         trials.append((float(al.mean()) / (float(al.std()) or 1.0), pd.Series(al, index=cal[a + 1:])))
     MXD = None; MXX = {}      # v101: Mischungen über alle Sparten
@@ -2481,6 +2610,14 @@ def hc_run(cal, P, rfd):
                 trials.append((float(al.mean()) / (float(al.std()) or 1.0), pd.Series(al, index=MXD["idx"][a_:])))
     except Exception as ex:
         MXX = {}; log(f"Ehrlichkeits-Check Mischung: {str(ex)[:120]}")
+    EIX = {}; ea = 260      # v103
+    try:
+        if len(EST.get("k") or []) >= 20:
+            einst_vorb(P)
+            for p in itertools.product(*EINR):
+                r = einst_ret(P, einst_plan(cal, p)); al = alpha_ret(r[ea:], EST["korb"][ea:], rfe[ea:]); EIX[p] = (EST["W"][p], r); trials.append((float(al.mean()) / (float(al.std()) or 1.0), pd.Series(al, index=cal[ea:])))
+    except Exception as ex:
+        EIX = {}; log(f"Ehrlichkeits-Check Einstandspreis: {str(ex)[:120]}")
     N = len(trials); var = float(np.var([t for t, _ in trials]))
     M = pd.DataFrame({i: x[x.index >= idx[aq]].groupby([x[x.index >= idx[aq]].index.year, x[x.index >= idx[aq]].index.month]).sum() for i, (_, x) in enumerate(trials)}); C = M.corr(min_periods=60).values
     rho = float(np.nanmean(np.abs(C[np.triu_indices(len(C), 1)]))) if len(C) > 1 else 0.0; Ne = rho + (1 - rho) * N      # viele Varianten ähneln sich: wirksame Anzahl
@@ -2530,6 +2667,9 @@ def hc_run(cal, P, rfd):
     for key in MXX:
         try: out[key] = misch_check(key, MXD, MXX, Ne, var)
         except Exception as ex: log(f"Ehrlichkeits-Check {key}: {str(ex)[:120]}")
+    if EIX:
+        try: out["einst"] = einst_check(cal, P, rfd, EIX, Ne, var, ea)
+        except Exception as ex: log(f"Ehrlichkeits-Check einst: {str(ex)[:120]}")
     first = lambda d: str(d.index[int(np.argmax(d["v"].values > 0))].date())
     try: WL = welt_lang(idx, US, J, dy, rs, rq)      # v97
     except Exception as ex: WL = {"err": str(ex)[:120]}; log(f"Langer Weltvergleich: {str(ex)[:120]}")
@@ -6790,6 +6930,8 @@ def main():
     except Exception as e:
         log(f"NQ2X: {e}")
     misch_laden(P, meta, cal)      # v101
+    try: einst_laden(S, meta, cal)      # v103
+    except Exception as e: EST.clear(); log(f"Geschätzter Einstandspreis: {str(e)[:150]}")
     # ---- Bewertung je Aktie (Kurs ohne Dividendenbereinigung in Originalwährung, Splits zurückgerechnet)
     stocks = [(sym, meta[sym]["tile"], meta[sym]["cur"]) for sym in S if sym != "ALLW" and meta[sym]["art"] == "A"]
     try:   # v62: Werteliste für das Kursarchiv (Minutenkurse, eigener Lauf)
@@ -6980,7 +7122,7 @@ def main():
             AVG[key] = {"n": PSTRATS.get(key, key), "hold": last[1], "since": last[0], "ev": ev[-60:], "hist": hist, "rk": AVRANK.index(key) + 1 if key in AVRANK else None}
     except Exception as e:
         log(f"Altersvorsorge-Haltungen: {e}")
-    ARCH = {"mom10", "lowvol", "core", "rev", "revq", "value"}       # Einzelaktien: Liste aus heutigen Großkonzernen → geschönt
+    ARCH = {"mom10", "lowvol", "core", "rev", "revq", "value", "einst"}       # Einzelaktien: Liste aus heutigen Großkonzernen → geschönt
     cand = [k for k in strat_out if k not in ("allw", "cash", "_avd", "holdsp", "holdnq")]
     def nz(vals):
         lo, hi = min(vals.values()), max(vals.values()); return {k: (v - lo) / (hi - lo) if hi > lo else 0.5 for k, v in vals.items()}
@@ -7032,6 +7174,8 @@ def main():
                 if J_: dj["vw"] = [[int(t[j]), sig(vw_[j])] for j in J_]
         except Exception as e:
             log(f"Durchschnittspreis {sym}: {str(e)[:80]}")
+        el_ = (EST.get("L") or {}).get(sym)      # v103
+        if el_ is not None and len(el_) == nn: dj["ep"] = [[int(t[j]), sig(el_[j])] for j in range(nn) if el_[j] > 0 and (nn - 1 - j) % 5 == 0]
         fs = None
         if sym in VS:
             v = VS[sym]; es = np.where(v["eps_s"] > 0, v["eps_s"], v["eps"]); zl = es * v["lo"] * v["conv"]; zh = es * v["hi"] * v["conv"]; z = []   # v27: Zonen aus geglättetem Gewinn
@@ -8653,16 +8797,17 @@ const HCV = [['durchgefallen', 'r'], ['knapp', ''], ['bestanden', 'z']], HCOF = 
 const hcPill = (v, t) => `<span class="pill ${HCV[v][1]}">${t || HCV[v][0]}</span>`;
 const HCN = {wf: 'Blind-Test über die Zeit', zu: 'Besser als Zufall?', mc: 'Schlimmster Rückgang', st: 'Stabile Einstellung?', ds: 'Glückstreffer-Abzug'};
 function hcTxt(o, t){ const x = (o.p || {})[t]; if (!x) return 'hier nicht prüfbar';
-  if (t === 'wf') return `Einstellung immer nur aus den Jahren davor gewählt, dann 2 Jahre blind geprüft (${x.n}-mal, ab ${x.ab}): ${hcDe(x.c)} % im Jahr nach Steuern, Halten ${hcDe(x.h)} %. Rückgang ${hcDe(x.dd)} % statt ${hcDe(x.hdd)} %.`;
+  if (t === 'wf') return `Einstellung immer nur aus den Jahren davor gewählt, dann 2 Jahre blind geprüft (${x.n}-mal, ab ${x.ab}): ${hcDe(x.c)} % im Jahr ${x.vt ? 'vor' : 'nach'} Steuern, ${o.hn || 'Halten'} ${hcDe(x.h)} %. Rückgang ${hcDe(x.dd)} % statt ${hcDe(x.hdd)} %.`;
+  if (t === 'zu' && x.los) return `Besser als ${hcDe(x.p)} % von ${(D.hc.runs || 1000).toLocaleString('de-DE')} Läufen, die zur selben Zeit ausgeloste andere Aktien der Liste kaufen (${x.n} Käufe).`;
   if (t === 'zu') return `Besser als ${hcDe(x.p)} % von ${(D.hc.runs || 1000).toLocaleString('de-DE')} Zufalls-Läufen mit gleich vielen, gleich langen Käufen (${x.n}).`;
-  if (t === 'mc') return `Zeitabschnitte neu gemischt: im Mittel ${hcDe(x.m)} % Rückgang, in 1 von 20 Fällen schlimmer als ${hcDe(x.x)} %. Halten: ${hcDe(x.h)} %.`;
+  if (t === 'mc') return `Zeitabschnitte neu gemischt: im Mittel ${hcDe(x.m)} % Rückgang, in 1 von 20 Fällen schlimmer als ${hcDe(x.x)} %. ${o.hn || 'Halten'}: ${hcDe(x.h)} %.`;
   if (t === 'st') return `Mit ${x.n} ähnlichen Einstellungen ${hcDe(x.lo)} bis ${hcDe(x.hi)} % im Jahr, gewählt ${hcDe(x.c)} % (vor Steuern).`;
   return `Wahrscheinlichkeit, dass der Vorsprung kein Zufallsfund ist: ${hcDe(x.p)} % (alle ${D.hc.N} ausprobierten Varianten mitgezählt, sehr streng). Vorsprung nach Abzug des Marktes: ${hcDe(x.a)} % im Jahr.`; }
 const hcLine = k => { const o = HCOF(k); return o ? `<span class="mut" style="display:block;grid-column:1/-1;font-size:12px;line-height:1.6">Ehrlichkeits-Check: ${hcPill(o.g)}${o.teil ? ' nur zum Teil prüfbar' : ''}</span>` : ''; };
 const hcCol = {k: 'hc', l: '<span title="Fünf Prüfungen gegen Glück und Schönrechnen, Erklärung unter der Tabelle">Ehrlichkeits-Check</span>', v: 1, f: r => { const o = HCOF(r.k); return o ? hcPill(o.g) + (o.teil ? '<br><small class="mut">nur zum Teil</small>' : '') : '–'; }};
 function hcDetail(k){ const o = HCOF(k); if (!o) return ''; const h = o.net, z = (l, x) => x ? `<tr><td>${l}</td>${['g', 'h1', 'h2'].map(q => `<td class="v">${hcDe(x[q][0])} %</td>`).join('')}<td class="v">−${hcDe(x.g[1])} %</td><td class="v">${hcDe(x.g[2])}</td></tr>` : '';
   return `<div class="ctl"><b>Gesamt</b>${hcPill(o.g)}</div>${Object.keys(HCN).map(t => { const x = (o.p || {})[t]; return `<div style="margin-top:10px"><div class="ctl" style="gap:10px;flex-wrap:nowrap"><b style="font-size:14px">${HCN[t]}</b>${x ? hcPill(x.v) : '<span class="pill">–</span>'}</div><small class="mut">${hcTxt(o, t)}</small></div>`; }).join('')}
-    ${h ? `<div class="tw" style="margin-top:12px"><table><tr><th>nach Steuern und Kosten</th><th class="v">gesamt/J.</th><th class="v">bis ${o.mit}</th><th class="v">ab ${o.mit}</th><th class="v">Rückgang</th><th class="v">Wechsel/J.</th></tr>${z('Strategie', h)}${z('Halten', o.hold)}${z('200-Tage-Linie', o.l200)}${z('Alle Sparten einfach halten*', o.alle)}${z('Regel ohne Krypto', o.ohnek)}</table></div>${o.alle ? '<p class="note">* gleiche Anteile, Bitcoin und Ether je 5 %, einmal im Jahr angeglichen. „Halten“ ist hier der All-World. Der Krypto-Anteil zählt erst, seit es ein Jahr Kurse gibt (Bitcoin ab 2015, Ether ab 2018). So ein Anstieg muss sich nicht wiederholen.</p>' : ''}` : ''}
+    ${h ? `<div class="tw" style="margin-top:12px"><table><tr><th>nach Steuern und Kosten</th><th class="v">gesamt/J.</th><th class="v">bis ${o.mit}</th><th class="v">ab ${o.mit}</th><th class="v">Rückgang</th><th class="v">Wechsel/J.</th></tr>${z('Strategie', h)}${z('Halten', o.hold)}${z('Dieselben Aktien halten*', o.korb)}${z('All-World halten', o.welt)}${z('200-Tage-Linie', o.l200)}${z('Alle Sparten einfach halten*', o.alle)}${z('Regel ohne Krypto', o.ohnek)}</table></div>${o.alle ? '<p class="note">* gleiche Anteile, Bitcoin und Ether je 5 %, einmal im Jahr angeglichen. „Halten“ ist hier der All-World. Der Krypto-Anteil zählt erst, seit es ein Jahr Kurse gibt (Bitcoin ab 2015, Ether ab 2018). So ein Anstieg muss sich nicht wiederholen.</p>' : ''}${o.korb ? '<p class="note">* zum Start alle Aktien der Liste zu gleichen Teilen gekauft und nie verkauft. Das ist hier die faire Messlatte: Die Liste enthält nur Firmen, die heute groß sind, darum sieht jede Regel mit ihnen gegen den All-World zu gut aus.</p>' : ''}` : ''}
     <p class="note">Geprüft mit: ${esc(o.src)}, ${dstr(Date.parse(o.von) / 864e5)} bis ${dstr(Date.parse(o.bis) / 864e5)}.${o.teil ? ' Diese Strategie wählt unter vielen Werten – Blind-Test, Zufalls- und Nachbar-Prüfung sind dafür nicht eingebaut. Darum höchstens „knapp“.' : ''}${(D.arch || []).includes(k) ? ' Zusätzlich geschönt: nur heute noch große Firmen.' : ''}</p>`; }
 function hcHtml(R){ const H = D.hc || {}, L = R.filter(r => HCOF(r.k)); if (!L.length) return H.err ? `<h2>Ehrlichkeits-Check</h2><div class="card note">Noch kein Ergebnis: ${esc(H.err)}</div>` : ''; const c = v => L.filter(r => HCOF(r.k).g === v).length;
   return `<h2>Ehrlichkeits-Check</h2><div class="card"><div class="ctl" style="justify-content:flex-start;gap:8px;flex-wrap:wrap">${[2, 1, 0].map(v => hcPill(v, `${c(v)} ${HCV[v][0]}`)).join('')}</div>
@@ -9460,16 +9605,19 @@ async function openVal(id){ const r = D.rows.find(x => x.id === id); if (!r) ret
   const bm = new Map(BM.t.map((x, i) => [x, BM.c[i]])); let last = null; const ba = t.map(x => { if (bm.has(x)) last = bm.get(x); return last; }), bok = ba[i0] > 0, bch = bok ? (ba[n - 1] / ba[i0] - 1) * 100 : null;
   const ar = r.arch && r.arch[{w1: '1', m1: '1', m6: '1'}[vper] || vper], hasC = VAL.o && VAL.h && VAL.l, cand = hasC && vmode === 'candle', Z = (VAL.z || []);
   const VLG0 = (() => { try { return JSON.parse(store('vleg') || '{}'); } catch (e) { return {}; } })(), ie = vintEff(days);
+  const epOn = VOPT().e && (VAL.ep || []).length > 1 && VINT()[0] !== 'i', epT = () => { const l = VAL.ep[VAL.ep.length - 1][1], p = VAL.c[VAL.c.length - 1], d = (p / l - 1) * 100, st = d >= 0 ? 0 : d >= -15 ? 1 : d >= -30 ? 2 : 3;
+    return `<p class="note" style="margin:6px 0 0">Lila Linie: geschätzt, was die Aktionäre im Schnitt bezahlt haben (aus Handelsmenge und Aktienzahl, Dividenden abgezogen). Gestrichelt: 30 % darunter. Der Kurs liegt jetzt <b>${Math.abs(Math.round(d))} % ${d < 0 ? 'darunter' : 'darüber'}</b>${st ? `, das wäre Tranche ${st} von 3 der Regel „${esc(D.pstrats.einst || '')}“` : ''}. Nur Schätzung, keine Empfehlung.</p>`; };
   const vwOn = VOPT().w && (VAL.vw || []).length > 1 && VINT()[0] !== 'i';
   // v34: feste Leiste oben – links Zeitraum, rechts Intervall und Ansicht (alle Schalter untereinander, nichts zum Hin- und Herschieben)
   const vbarHtml = () => cbarHtml(`<span class="seg">${VPER.map(([k, l]) => `<button class="${vper === k ? 'on' : ''}" data-vper="${k}">${l}</button>`).join('')}</span>`,
     vwBtn('vint', VINT() === 'auto' ? VINTL[ie] : VINTL[VINT()], VINTS.map(([k, l]) => `<button class="vopt${VINT() === k ? ' on' : ''}" data-vint="${k}">${k === 'auto' ? `Automatisch <small class="mut">(jetzt ${VINTL[ie]})</small>` : l}</button>`).join('') + '<p class="note" style="margin:6px 8px">Abstand der Punkte bzw. Länge einer Kerze. Stundenkurse folgen.</p>')
     + vwBtn('vview', 'Ansicht', (hasC ? vwRow('Darstellung', `<span class="seg"><button data-vmode="line" class="${cand ? '' : 'on'}">Linie</button><button data-vmode="candle" class="${cand ? 'on' : ''}">Kerzen</button></span>`) : '')
-      + (bok && !cand ? vwTog('data-vleg="bm"', VLG0.bm === 1, 'All-World zum Vergleich', 'wird beim Messen mitgemessen') : '') + vwTog('data-vopt="s"', VOPT().s, 'Vorschläge der Einschätzung') + vwRow('Beschriftung', `<span class="seg">${['wenig', 'viel', 'aus'].map(k => `<button data-vlbl="${k}" class="${VLBL() === k ? 'on' : ''}">${k}</button>`).join('')}</span>`) + (Z.length ? vwTog('data-vopt="z"', VOPT().z, 'Kauf- und Verkaufszone') : '') + ((VAL.vw || []).length ? vwTog('data-vopt="w"', VOPT().w, 'Durchschnittspreis (1 Jahr)', 'nach Handelsmenge') : '')), 1);
+      + (bok && !cand ? vwTog('data-vleg="bm"', VLG0.bm === 1, 'All-World zum Vergleich', 'wird beim Messen mitgemessen') : '') + vwTog('data-vopt="s"', VOPT().s, 'Vorschläge der Einschätzung') + vwRow('Beschriftung', `<span class="seg">${['wenig', 'viel', 'aus'].map(k => `<button data-vlbl="${k}" class="${VLBL() === k ? 'on' : ''}">${k}</button>`).join('')}</span>`) + (Z.length ? vwTog('data-vopt="z"', VOPT().z, 'Kauf- und Verkaufszone') : '') + ((VAL.vw || []).length ? vwTog('data-vopt="w"', VOPT().w, 'Durchschnittspreis (1 Jahr)', 'nach Handelsmenge') : '') + ((VAL.ep || []).length ? vwTog('data-vopt="e"', VOPT().e, 'Einstandspreis der Aktionäre', 'geschätzt, mit Linie −30 %') : '')), 1);
   ov.innerHTML = `<div class="otop"><button class="ibtn" data-close="1">‹</button><div class="t"><b>${esc(r.n)}</b><small>${esc(r.sym)}${r.isin ? ' · ' + esc(r.isin) : ''}${r.wkn ? ' · WKN ' + esc(r.wkn) : ''}${r.sec && D.sectn[r.sec] ? ' · ' + esc(D.sectn[r.sec]) : ''}</small></div><button class="star${favs.has(r.id) ? ' on' : ''}" data-fav="${r.id}" style="font-size:24px">★</button></div><div class="wrap">
     ${vbarHtml()}
     <div class="card"><div class="big">${eur(c[n - 1])}</div><div class="sub"><b class="${cls(ch)}">${pc1(ch)}</b> <span class="mut">${esc(VPER.find(x => x[0] === vper)[1])}</span>${bch != null ? ` · <span class="mut">All-World ${pc1(bch)}</span>` : ''}</div><div class="chips" style="margin-top:6px"><button class="chip" data-ala="${r.id}">🔔 Preisalarm</button></div>
-      <div class="chart" id="vc" style="height:260px"></div><div class="tstrip" id="vcs">${HINT()}</div><div class="legend">${cand ? `<span>Kerzen (${VINTL[ie]})</span>` : `<span><i style="background:var(--acc)"></i>${esc(r.n)}</span>${bok ? `<span><button class="vdot${(() => { try { return JSON.parse(store('vleg') || '{}').bm === 1; } catch (e) { return false; } })() ? ' on' : ''}" data-vleg="bm" style="--c:${BMCOL}" aria-label="All-World ein/aus"></button>All-World (gleicher Start)</span>` : ''}`}${Z.length && VOPT().z ? '<span><i style="background:var(--up);opacity:.6"></i>Kaufzone</span><span><i style="background:var(--dn);opacity:.6"></i>Verkaufszone</span><span>▲▼ Eintritte (Ergebnis nach 1 Jahr)</span>' : ''}${vwOn ? `<span><i style="background:${VWCOL}"></i>Durchschnittspreis nach Volumen (1 Jahr)</span>` : ''}</div>
+      <div class="chart" id="vc" style="height:260px"></div><div class="tstrip" id="vcs">${HINT()}</div><div class="legend">${cand ? `<span>Kerzen (${VINTL[ie]})</span>` : `<span><i style="background:var(--acc)"></i>${esc(r.n)}</span>${bok ? `<span><button class="vdot${(() => { try { return JSON.parse(store('vleg') || '{}').bm === 1; } catch (e) { return false; } })() ? ' on' : ''}" data-vleg="bm" style="--c:${BMCOL}" aria-label="All-World ein/aus"></button>All-World (gleicher Start)</span>` : ''}`}${Z.length && VOPT().z ? '<span><i style="background:var(--up);opacity:.6"></i>Kaufzone</span><span><i style="background:var(--dn);opacity:.6"></i>Verkaufszone</span><span>▲▼ Eintritte (Ergebnis nach 1 Jahr)</span>' : ''}${vwOn ? `<span><i style="background:${VWCOL}"></i>Durchschnittspreis nach Volumen (1 Jahr)</span>` : ''}${epOn ? `<span><i style="background:${EPCOL}"></i>Einstandspreis der Aktionäre (geschätzt)</span>` : ''}</div>
+      ${epOn ? epT() : ''}
       ${vwOn ? `<p class="note" style="margin:6px 0 0">Gelbe Linie: grob, wo zuletzt am meisten gehandelt wurde – nur Schätzung.${['SXR8.DE', 'SXRV.DE'].includes(r.sym) ? ' Gerechnet mit dem Volumen des Index in den USA.' : ''}</p>` : ''}
       <p class="note" style="margin:6px 0 0"><span style="color:#15803d">▲ Kauf</span> / <span style="color:#b91c1c">▼ Verkauf</span> = was du gemacht hast${VOPT().s ? ' · <span style="color:#86efac">▲ Kaufen?</span> / <span style="color:#fca5a5">▼ Verkaufen?</span> = Vorschlag der Einschätzung – antippen zum Bestätigen' : ''}.</p>
       ${VOPT().s && (VAL.ev || []).length ? `<div class="chips" style="margin-top:6px">${(VAL.ev || []).slice(-4).reverse().map((e, k) => `<button class="chip" data-sug="${(VAL.ev || []).length - 1 - k}" style="font-size:12px;padding:5px 10px;color:${e[1] === 'b' ? '#86efac' : '#fca5a5'}">${e[1] === 'b' ? 'Kaufen?' : 'Verkaufen?'} ${dstr(e[0])}</button>`).join('')}</div>` : ''}
@@ -9523,7 +9671,9 @@ async function openVal(id){ const r = D.rows.find(x => x.id === id); if (!r) ret
     return M.sort((a, b) => a.time - b.time); }
   function sugClick(chh){ if (!chh) return; chh.subscribeClick(p => { if (!p || p.time == null) return; const d = Math.round(p.time / 86400), wk = ie === 'm' ? 20 : ie === 'w' ? 8 : 4;
       const ev = (VAL.ev || []).filter(e => Math.abs(e[0] - d) <= wk).sort((a, b) => Math.abs(a[0] - d) - Math.abs(b[0] - d))[0]; if (ev) sugDialog(r, ev); }); }
-  function vwSeries(chh){ if (!vwOn) return; const w = chh.addLineSeries({color: VWCOL, lineWidth: 1.5, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false}), D_ = new Map();
+  function vwSeries(chh){ if (epOn) for (const m of [1, 0.7]) { const w = chh.addLineSeries({color: EPCOL, lineWidth: 1.5, lineStyle: m < 1 ? 2 : 0, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false}), D_ = new Map();
+      VAL.ep.forEach(([d, v]) => { const x = snapK(d * 86400), f = real ? cpiAt(t[i0]) / cpiAt(d) : 1; D_.set(x, v * f * m); }); w.setData([...D_].sort((a, b) => a[0] - b[0]).map(([time, value]) => ({time, value}))); }
+    if (!vwOn) return; const w = chh.addLineSeries({color: VWCOL, lineWidth: 1.5, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false}), D_ = new Map();
     VAL.vw.forEach(([d, v]) => { const x = snapK(d * 86400), f = real ? cpiAt(t[i0]) / cpiAt(d) : 1; D_.set(x, v * f); }); w.setData([...D_].sort((a, b) => a[0] - b[0]).map(([time, value]) => ({time, value}))); }
   function zoneSeries(chh){ if (!Z.length || !VOPT().z) return; const cs = getComputedStyle(document.documentElement), up = cs.getPropertyValue('--up').trim(), dn = cs.getPropertyValue('--dn').trim(), fz = d => real ? cpiAt(t[i0]) / cpiAt(Math.min(d, t[n - 1])) : 1;
     const a = chh.addAreaSeries({lineColor: up + 'aa', topColor: up + '26', bottomColor: up + '00', lineWidth: 1, lineStyle: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false, autoscaleInfoProvider: () => null});
@@ -9543,8 +9693,8 @@ const SIGT = {kaufen: ['Kaufen', 'z'], halten: ['Halten', ''], verkaufen: ['Verk
 const sgBadge = (a, big) => { const x = {kaufen: ['Kaufen', 'up'], halten: ['Halten', ''], verkaufen: ['Verkaufen', 'dn']}[a]; return x ? `<span class="sgb ${x[1]}${big ? ' lg' : ''}">${x[0]}</span>` : ''; };
 const sigPill = a => sgBadge(a, 1) || '<span class="sgb">–</span>';
 // v26: Vorschlagspfeile und Kauf-/Verkaufszonen im Chart ein-/ausschaltbar (standardmäßig aus)
-const VOPT = () => { try { return Object.assign({s: 0, z: 0, w: 1}, JSON.parse(store('vopt') || '{}')); } catch (e) { return {s: 0, z: 0, w: 1}; } };
-const VWCOL = '#eab308';     // v93: Durchschnittspreis nach Volumen
+const VOPT = () => { try { return Object.assign({s: 0, z: 0, w: 1, e: 1}, JSON.parse(store('vopt') || '{}')); } catch (e) { return {s: 0, z: 0, w: 1, e: 1}; } };
+const EPCOL = '#a78bfa', VWCOL = '#eab308';     // v93: Durchschnittspreis nach Volumen
 // v43: Beschriftung im Chart – wenig (dicht liegende Vorschläge ohne Text) · viel (alle) · aus – wie bei Bitcoin
 function VLBL(){ return store('vlbl') || 'wenig'; }
 document.addEventListener('click', e => { const b = e.target.closest('[data-vlbl]'); if (!b) return; store('vlbl', b.dataset.vlbl); if (location.hash.startsWith('#v:')) { const y = $('ov').scrollTop; openVal(decodeURIComponent(location.hash.slice(3))).then(() => { $('ov').scrollTop = y; }); } });
