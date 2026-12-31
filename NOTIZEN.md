@@ -8,7 +8,13 @@ Toms These: sehr gute Qualitätsaktien kaufen, wenn sie günstig sind, und lange
 - Qualität + Wachstum (Umsatz über 3 % im Jahr): 90 % (71 %).
 - Qualität + Wachstum + mindestens 25 % unter dem Jahreshoch: 164 % (86 %), 71 % der Fälle besser als der All-World. Nur 30 Firmen, der Vorsprung kommt fast nur aus der zweiten Hälfte und von wenigen großen Gewinnern.
 - Grenzen: nur heutige Firmen (geschönt), Zeiträume überlappen sich, viele Varianten probiert.
-- 💡 Neue Kaufnote daneben: Qualität, Wachstum, Rückschlag vom Hoch; Warnung „günstig, aber schrumpft“; Zusatz, dass „teuer“ kein Verkaufssignal ist (Zonen-Test: teure Aktien liefen danach weiter besser).
+**Gegenprobe mit viel mehr Firmen (31.12.2026, Toms Frage): Der Rückschlag vom Hoch hält nicht.** 1.435 US-Firmen mit Kursen (Umsatz ab 1 Mrd. Dollar, ohne Banken und Immobilien, Bilanzen über die SEC-Schnittstelle „frames“), 2011–2026. Ergebnis nach 3 Jahren (in Klammern alle Firmen an denselben Tagen), dazu wie oft besser als der All-World:
+- Qualität + günstig nach eigener Historie: 43 % (55 %), 42 % der Fälle.
+- Qualität + Wachstum + 25 % unter dem Hoch: 57 % (65 %), 41 % der Fälle. Die +164 % oben waren Auswahl heutiger Gewinner.
+- Qualität + Wachstum + Kurs höchstens 5 % unter dem Hoch: 49 % (41 %), 59 % der Fälle, im Minus 20 % statt 29 %. In beiden Zeithälften und auch bei Firmen ab 10 Mrd. Umsatz (64 % der Fälle).
+- Qualität + teuer nach eigener Historie: 47 % (41 %), 59 % der Fälle.
+- Grenzen: Bei 31 % der Fälle fehlt der Kurs (Firmen, die es nicht mehr gibt), 2011–2014 fast die Hälfte. KGV-Historie nur genähert (Kurs ÷ Gewinn ohne Aktienzahl), Wochenkurse, vor Steuern und Kosten, viele Varianten probiert.
+- 💡 Neue Kaufnote (Hauptnote): Qualität, Wachstum, Kursstärke (nah am Hoch); Warnung „günstig, aber schwach“; Zusatz, dass „teuer“ kein Verkaufssignal ist.
 - 💡 Neue Strategie daneben nach dieser Regel, mit Ehrlichkeits-Check nach Kosten und Steuer.
 - 🐞 Datenfehler: veraltete Investitionen bei 16 Aktien (z. B. NVDA von 2012, AMZN) verfälschen den freien Cashflow; Bruttomarge kleiner als operative Marge bei 7 Aktien (AMZN, NFLX, ORCL, BA, CAT, RTX, DE); Schuldenquote TMUS 4,8 % unglaubwürdig. 47 von 223 Aktien haben eine Note ab 90, sie trennt kaum.
 
