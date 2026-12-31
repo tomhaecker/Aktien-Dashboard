@@ -14,7 +14,14 @@ Toms These: sehr gute Qualitätsaktien kaufen, wenn sie günstig sind, und lange
 - Qualität + Wachstum + Kurs höchstens 5 % unter dem Hoch: 49 % (41 %), 59 % der Fälle, im Minus 20 % statt 29 %. In beiden Zeithälften und auch bei Firmen ab 10 Mrd. Umsatz (64 % der Fälle).
 - Qualität + teuer nach eigener Historie: 47 % (41 %), 59 % der Fälle.
 - Grenzen: Bei 31 % der Fälle fehlt der Kurs (Firmen, die es nicht mehr gibt), 2011–2014 fast die Hälfte. KGV-Historie nur genähert (Kurs ÷ Gewinn ohne Aktienzahl), Wochenkurse, vor Steuern und Kosten, viele Varianten probiert.
-- 💡 Neue Kaufnote (Hauptnote): Qualität, Wachstum, Kursstärke (nah am Hoch); Warnung „günstig, aber schwach“; Zusatz, dass „teuer“ kein Verkaufssignal ist.
+**Depot-Test (31.12.2026):** dieselben 1.435 Firmen, je Regel 80 Depots mit 20 Aktien (Zufallsauswahl unter den Treffern, versetzter Start), nach 0,1 % Kosten und Steuer, freies Geld im All-World. Vorsprung vor dem All-World in Punkten je Jahr: ganze Zeit ab 2012 | bis Mitte 2019 | seit Mitte 2019.
+- irgendwelche Firmen: +0,4 | +2,9 | −0,2 · Qualität + Wachstum: +1,5 | +4,8 | −1,3
+- dazu nahe am Hoch: +3,0 | +7,3 | −3,0 · statt dessen nach 5–12 % Rücksetzer: +1,9 | +5,1 | −3,1
+- nahe am Hoch mit Stopp 15 / 20 / 30 %: −0,4 / +0,5 / +1,3, seit Mitte 2019 −6,3 / −4,6 / −4,5
+- nahe am Hoch + starke Branche: +4,4 | +7,4 | −3,2 · + Quartalsgewinn über 15 % höher als im Vorjahr: +2,0 | +5,0 | −2,0 · mit beidem und stärker als der Markt: +2,9 | +5,1 | −3,5
+- Nur ab 10 Mrd. Umsatz mit allen Filtern auch seit Mitte 2019 vorn (+1,9), aber meist nur drei Treffer gleichzeitig. Kein Beleg.
+- Fazit: Der Vorsprung stammt aus den Jahren vor 2019, in denen auch die meisten Kurse verschwundener Firmen fehlen. Frühere Analystenschätzungen gibt es nicht kostenlos, nicht getestet.
+- 💡 Neue Kaufnote (Hauptnote, nach dem Depot-Test nicht mehr empfohlen): Qualität, Wachstum, Kursstärke (nah am Hoch); Warnung „günstig, aber schwach“; Zusatz, dass „teuer“ kein Verkaufssignal ist.
 - 💡 Neue Strategie daneben nach dieser Regel, mit Ehrlichkeits-Check nach Kosten und Steuer.
 - 🐞 Datenfehler: veraltete Investitionen bei 16 Aktien (z. B. NVDA von 2012, AMZN) verfälschen den freien Cashflow; Bruttomarge kleiner als operative Marge bei 7 Aktien (AMZN, NFLX, ORCL, BA, CAT, RTX, DE); Schuldenquote TMUS 4,8 % unglaubwürdig. 47 von 223 Aktien haben eine Note ab 90, sie trennt kaum.
 
