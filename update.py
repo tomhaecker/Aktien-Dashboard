@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 104 – 31.12.2026 21:40
-APP_VERSION = "104 (31.12.2026 21:40)"
+# Aktien-Dashboard – Version 105 – 31.12.2026 22:30
+APP_VERSION = "105 (31.12.2026 22:30)"
 
 # ------------------------------------------------------------------ Kursarchiv (Minutenkurse) – eigener kleiner Lauf, nur Python-Bordmittel (v62/v130, v63/v131: Alpaca + schlanker Abruf)
 #   Aufruf: python3 update.py --archiv <ordner>   (Steuerdatei .github/workflows/kurse.yml, einmal täglich)
@@ -1661,6 +1661,7 @@ PSTRATS = {"mom10": "Momentum: die 10 stärksten Aktien", "etfrot": "ETF-Rotatio
            "abssp": "S&P 500: nur mit Plus über 12 Monate", "absnq": "Nasdaq 100: nur mit Plus über 12 Monate",
            "cotdg": "Gold: große Spekulanten drehen auf Kauf (COT)", "cotds": "Silber: große Spekulanten drehen auf Kauf (COT)", "cotxg": "Gold: Spekulanten extrem pessimistisch (COT)", "cotxs": "Silber: Spekulanten extrem pessimistisch (COT)",
            "mixa": "Alle Sparten: jede nur im Aufwärtstrend (Krypto höchstens 10 %)", "mixb": "Alle Sparten: nur die 3 stärksten (Bitcoin und Ether je höchstens 10 %)",
+           "mixg": "Feste Mischung: 80 % Welt, 15 % Gold, 5 % Bitcoin", "mixh": "Feste Mischung: 60 % Welt mit 2× Hebel, 40 % Gold",
            "einst": "Aktien unter ihrem geschätzten Einstandspreis, in Tranchen",
            "allw": "All-World halten (Messlatte)", "holdsp": "S&P 500 halten (Messlatte)", "holdnq": "Nasdaq 100 halten (Messlatte)", "cash": "Tagesgeld"}
 PRULES = {
@@ -1740,6 +1741,8 @@ PRULES = {
     "dm": ["Einmal im Monat: S&P 500 und Nasdaq 100 nach ihrem Ertrag der letzten 12 Monate vergleichen. Der stärkere wird gehalten.", "Hat auch der stärkere weniger gebracht als Tagesgeld: alles aufs Tagesgeld. Bekannt als Dual Momentum (Gary Antonacci). Neue Regel (v93)."],
     "mixa": ["Zehn Sparten: Welt, Nasdaq 100, Schwellenländer, Immobilien, US-Staatsanleihen, Gold, Silber, Rohstoffe, Bitcoin, Ether. Jede bekommt den gleichen Anteil, Bitcoin und Ether höchstens je 5 %.", "Einmal im Monat: Gehalten wird eine Sparte nur, wenn ihr Kurs über dem Schnitt der letzten 200 Tage liegt. Sonst liegt ihr Anteil auf dem Tagesgeld. Gewinne aus Gold und Krypto werden hier vorsichtig immer voll versteuert. Neue Regel (v101)."],
     "mixb": ["Einmal im Monat: dieselben zehn Sparten nach ihrem Plus ordnen (Mittel aus 6 und 12 Monaten). Die drei stärksten bekommen je ein Drittel, Bitcoin und Ether höchstens je 10 %.", "Gehalten wird nur, was im Plus ist und über dem Schnitt der letzten 200 Tage liegt. Der Rest liegt auf dem Tagesgeld. Gewinne aus Gold und Krypto werden hier vorsichtig immer voll versteuert. Neue Regel (v101)."],
+    "mixg": ["80 % All-World, 15 % Gold, 5 % Bitcoin. Einmal im Jahr, am ersten Handelstag, zurück auf diese Anteile. Bis es ein Jahr Bitcoin-Kurse gibt, liegt dessen Anteil im All-World.", "Wichtig: Der Vorsprung im Rückblick kommt zum großen Teil aus dem Bitcoin-Anstieg 2017. Mit Start 2022 waren es 11,2 % im Jahr gegen 9,8 % beim Welt-ETF. Gewinne aus Gold und Bitcoin werden hier vorsichtig immer voll versteuert. Neue Regel (v105)."],
+    "mixh": ["60 % Welt-ETF mit zweifachem Hebel (nachgebildet: Zinsen für das geliehene Geld plus 1 % Kosten im Jahr), 40 % Gold. Einmal im Jahr, am ersten Handelstag, zurück auf diese Anteile.", "Wichtig: Der Hebel verdoppelt auch die Verluste. Nachgerechnet ab 1974 lag die Mischung mit 10,8 % im Jahr vor der Welt (9,2 %), verlor aber im schlimmsten Fall genauso viel (57 %). Sie braucht einen steigenden Goldpreis, etwa 4 % im Jahr. Gewinne aus Gold werden hier vorsichtig immer voll versteuert. Neue Regel (v105)."],
     "einst": ["Einmal im Monat: Liegt eine Aktie unter ihrem geschätzten Einstandspreis (was die Aktionäre im Schnitt bezahlt haben), wird die erste Tranche gekauft. Ab 15 % darunter die zweite, ab 30 % darunter die dritte. Jede Tranche ist ein Dreißigstel des Depots.",
               "Höchstens 10 Aktien, die am weitesten unter ihrer Linie liegen zuerst. Gehalten wird bis ein Jahr nach dem letzten Monat unter der Linie. Der Rest liegt im All-World-ETF.",
               "Wichtig: Dieselben Aktien einfach zu halten brachte im Rückblick mehr, denn die Liste enthält nur Firmen, die heute groß sind. Neue Regel (v103)."],
@@ -1754,7 +1757,7 @@ FV = {}           # Bewertung je Aktie auf dem gemeinsamen Kalender: pe, lo, hi,
 
 def hold_band(tl, eq, P, cal, step=5):
     """v84: wo lag das Geld? Wechselpunkte [Tag, Anlage] aus der Trade-Liste – Anlage = größter Anteil (ab 50 %), Aktien zusammengefasst, sonst Geldmarkt."""
-    ETFS = {"SXRV.DE", "ALLW", "SXR8.DE", "NQ2X", "SP2X", "EXS1.DE", "EXSA.DE", "IS3N.DE", "4GLD.DE", "PHAG.L", "DBXJ.DE", "XCS6.DE", "QDV5.DE", "IQQ6.DE", "MXEM", "MXAN", "MXRO", "MXBTC", "MXETH"}
+    ETFS = {"SXRV.DE", "ALLW", "SXR8.DE", "NQ2X", "SP2X", "EXS1.DE", "EXSA.DE", "IS3N.DE", "4GLD.DE", "PHAG.L", "DBXJ.DE", "XCS6.DE", "QDV5.DE", "IQQ6.DE", "MXEM", "MXAN", "MXRO", "MXBTC", "MXETH", "AW2X"}
     u = {}; byd = {}; out = []; last = None
     for t_, sym, buy, amt, px_, _r in tl: byd.setdefault(t_, []).append((sym, buy, amt, px_))
     jx = {int(cal[j].timestamp() // 86400): j for j in range(len(cal))}
@@ -2066,6 +2069,10 @@ def portfolio(P, cal, meta, rfd, i0, key, budget=10000.0, log_trades=False):
         if any(k not in P for k in MIXE): return None
         W = misch_w(key, np.column_stack([P[k] for k in MIXE]), MISCH[key])
         return port_run(P, cal, keys, tf_of, rfd, i0, lambda j: {MIXE[i]: float(x) for i, x in enumerate(W[max(0, j - 1)]) if x > 0}, monthly, budget, tol=0.02, log_trades=log_trades)
+    if key in FIXM:      # v105: feste Mischungen, einmal im Jahr angeglichen
+        if any(k not in P for k in FIXM[key]): return None
+        jan = lambda j: j == i0 or (first[j] and cal[j].month == 1)
+        return port_run(P, cal, keys, tf_of, rfd, i0, lambda j: fix_ziel(P, key, j), jan, budget, tol=0.005, log_trades=log_trades)
     if key == "einst":      # v103: Stand vom Vortag, gehandelt am ersten Handelstag des Monats
         if len(EST.get("k") or []) < 20: return None
         W = einst_plan(cal, EINH); K = EST["k"]
@@ -2085,6 +2092,61 @@ MIXL = {"MXEM": ("IQQE.DE", "Schwellenländer (iShares MSCI EM)", 0.7, 0.0), "MX
 MIXU = [("QQQ", 0.7, 0.0), ("VEIEX", 0.7, 0.0), ("VGSIX", 0.7, 0.0), ("VFITX", 1.0, 0.0), ("GC=F", 1.0, 0.004), ("SI=F", 1.0, 0.005), ("DBC", 1.0, 0.0), ("BTC-USD", 1.0, 0.01), ("ETH-USD", 1.0, 0.01)]     # lange Reihen in US-Dollar für den Check
 MISCH = {"mixa": (200, 0.05), "mixb": (3, 1.0)}       # Linie in Tagen, Deckel je Krypto-Wert | Zahl der Sparten, Länge der Rückschau (1,0 = 6 und 12 Monate)
 MISCHR = {"mixa": ([150, 175, 200, 225, 250], [0.025, 0.05, 0.1]), "mixb": ([2, 3, 4], [0.75, 1.0, 1.25])}
+
+
+# v105: feste Mischungen (kein Signal, einmal im Jahr angeglichen). AW2X = Welt-ETF mit zweifachem Hebel, nachgebildet wie NQ2X
+FIXM = {"mixg": {"ALLW": 0.80, "4GLD.DE": 0.15, "MXBTC": 0.05}, "mixh": {"AW2X": 0.60, "4GLD.DE": 0.40}}
+FIXH = {"mixg": (0.15, 0.05), "mixh": (0.60,)}       # Gold- und Bitcoin-Anteil | Hebel-Anteil (Rest Gold)
+FIXR = {"mixg": ([0.10, 0.15, 0.20], [0.025, 0.05, 0.075]), "mixh": ([0.50, 0.55, 0.60, 0.65, 0.70],)}
+
+
+def fix_ziel(P, key, j):
+    """Sollanteile. Was noch kein Jahr Kurse hat (Bitcoin am Anfang), liegt so lange im All-World."""
+    w = {}
+    for k, x in FIXM[key].items():
+        z = k if j >= 252 and P[k][j - 252] > 0 else "ALLW"; w[z] = w.get(z, 0.0) + x
+    return w
+
+
+def fix_daten(DS):
+    """Spalten aus den langen Dollar-Reihen: Welt, Welt mit 2× Hebel, Gold, Bitcoin."""
+    r2 = 2 * DS["R"][:, 0] - DS["rf"] - 0.01 / 252; r2[0] = 0.0; R = np.column_stack([DS["R"][:, 0], r2, DS["R"][:, 5], DS["R"][:, 8]])
+    X = np.column_stack([DS["X"][:, 0], np.cumprod(1 + r2) * 100, DS["X"][:, 5], DS["X"][:, 8]])
+    return {**DS, "R": R, "X": X, "tf": [0.7, 1.0, 1.0, 1.0], "tol": 0.005}
+
+
+def fix_w(key, DS, p):
+    n = len(DS["X"])
+    if key == "mixh": return np.tile([0.0, p[0], 1 - p[0], 0.0], (n, 1))
+    da = (pd.Series(DS["X"][:, 3]).notna().cumsum() > 252).values; b = np.where(da, p[1], 0.0); return np.column_stack([1 - p[0] - b, np.zeros(n), np.full(n, p[0]), b])
+
+
+def fix_ret(DS, W):
+    """Tagesrendite, wenn nur einmal im Jahr auf die Sollanteile angeglichen wird (nach Gebühr)."""
+    n = len(W); o = np.zeros(n); h = W[0].copy(); mo = DS["idx"].month
+    for j in range(1, n):
+        g = h * (1 + DS["R"][j]); v = g.sum(); o[j] = v - 1; h = g / v
+        if DS["me"][j - 1] and mo[j] == 1: o[j] -= FEE * np.abs(W[j - 1] - h).sum(); h = W[j - 1].copy()
+    return o
+
+
+def fix_check(key, DS, X, Ne, var):
+    """Prüfungen wie bei den anderen Strategien. Ohne Kauf- und Verkaufssignal gibt es keinen Zufallsvergleich, darum höchstens „knapp“."""
+    rng = np.random.default_rng(20261231); a = DS["a"]; e = len(DS["idx"]) - 1; mid = (a + e) // 2; I = DS["idx"]; hp = FIXH[key]; W, r = X[hp]; amp = lambda x, g, k: 2 if x >= g else 1 if x >= k else 0
+    welt = np.zeros_like(W); welt[:, 0] = 1.0; q3 = lambda w, **kw: {k: misch_sim(DS, w, x, y, jahr=True, **kw) for k, x, y in (("g", a, e), ("h1", a, mid), ("h2", mid, e))}
+    o = {"fest": 1, "src": "Fonds und Kurse in US-Dollar", "von": str(I[a].date()), "bis": str(I[e].date()), "mit": str(I[mid].year), "par": list(hp), "net": q3(W), "hold": q3(welt, einmal=True), "inv": 100}; P5 = {}
+    if key == "mixg": o["ohnek"] = q3(np.tile([0.85, 0.0, 0.15, 0.0], (len(W), 1)))
+    tr, te = 1260, 504; PL = W.copy(); wahl = []; j = a + tr
+    while j < e - 60:
+        k2 = min(e + 1, j + te); best = max(X, key=lambda p: float(np.log1p(np.maximum(X[p][1][j - tr:j], -0.999)).sum())); wahl.append(best); PL[j - 1:k2 - 1] = X[best][0][j - 1:k2 - 1]; j = k2
+    w = misch_sim(DS, PL, a + tr, e, jahr=True); h = misch_sim(DS, welt, a + tr, e, einmal=True)
+    P5["wf"] = {"v": 2 if w[0] >= h[0] else 1 if w[0] >= h[0] - 1 and w[1] <= 0.75 * h[1] else 0, "c": w[0], "h": h[0], "dd": w[1], "hdd": h[1], "n": len(wahl), "gl": round(sum(x == hp for x in wahl) / len(wahl) * 100), "ab": str(I[a + tr].year)}
+    m, x95 = hc_dd(r[a:], rng); h95 = hc_dd(DS["R"][a:, 0], rng)[1]; P5["mc"] = {"v": 2 if x95 <= 0.8 * h95 else 1 if x95 <= h95 else 0, "m": m, "x": x95, "h": h95}
+    D = FIXR[key]; wd = 2 if len(D) == 1 else 1; near = [p for p in X if p != hp and all(abs(D[i].index(p[i]) - D[i].index(hp[i])) <= wd for i in range(len(D)))]; c0 = cagr_of(r[a:]); cn = [cagr_of(X[p][1][a:]) for p in near]
+    P5["st"] = {"v": amp(min(cn) - c0, -1.0, -2.0), "c": round(c0, 1), "lo": round(min(cn), 1), "hi": round(max(cn), 1), "n": len(cn)}
+    al = alpha_ret(r[a:], DS["R"][a:, 0], DS["rf"][a:]); d = hc_dsr(al, Ne, var)
+    if d is not None: P5["ds"] = {"v": amp(d, 95, 80), "p": d, "a": round(float(al.mean()) * 25200, 1)}
+    o["p"] = P5; o["g"] = hc_total(P5); return o
 
 
 def misch_w(key, X, p):
@@ -2131,8 +2193,8 @@ def misch_plan(DS, W):
 
 def misch_sim(DS, W, a, b, jahr=False, einmal=False):
     """Wie in der Rangliste: Steuern, Gebühr, Tagesgeld. W = Zielanteile je Tag."""
-    K = [str(i) for i in range(DS["X"].shape[1])]; P = {k: DS["X"][a:b + 1, i] for i, k in enumerate(K)}; cal = DS["idx"][a:b + 1]; tf = dict(zip(K, [0.7] + [m[1] for m in MIXU])); me = DS["me"]; mo = cal.month
-    r = port_run(P, cal, K, tf, DS["rf"][a:b + 1] * 25200, 0, lambda j: {k: float(W[a + j - 1][i]) for i, k in enumerate(K) if W[a + j - 1][i] > 0}, lambda j: j == 0 or (not einmal and bool(me[a + j - 1]) and (not jahr or mo[j] == 1)), 10000.0, tol=0.02, log_trades=True)
+    K = [str(i) for i in range(DS["X"].shape[1])]; P = {k: DS["X"][a:b + 1, i] for i, k in enumerate(K)}; cal = DS["idx"][a:b + 1]; tf = dict(zip(K, DS.get("tf") or [0.7] + [m[1] for m in MIXU])); me = DS["me"]; mo = cal.month
+    r = port_run(P, cal, K, tf, DS["rf"][a:b + 1] * 25200, 0, lambda j: {k: float(W[a + j - 1][i]) for i, k in enumerate(K) if W[a + j - 1][i] > 0}, lambda j: j == 0 or (not einmal and bool(me[a + j - 1]) and (not jahr or mo[j] == 1)), 10000.0, tol=DS.get("tol", 0.02), log_trades=True)
     y = (b - a) / 252; return [round(((r["net"] / 10000.0) ** (1 / y) - 1) * 100, 2), round(-r["mdd"], 1), round(len({t[0] for t in r["tl"]}) / y, 1)]
 
 
@@ -2604,7 +2666,7 @@ def hc_run(cal, P, rfd):
         T[key] = X
     EQ = {}
     for k, e in EQF.items():      # Strategien ohne einzelnes Schalt-Signal: nur Prüfung c und e, auf der Kurve der Rangliste
-        if k in J or k in MISCH or k in ("einst", "allw", "holdsp", "holdnq", "cash"): continue
+        if k in J or k in MISCH or k in FIXM or k in ("einst", "allw", "holdsp", "holdnq", "cash"): continue
         e = np.asarray(e, float); a = int(np.argmax(e > 0)); r = chg(e[a:]); h = chg(np.asarray(EQF["allw"], float)[a:]); al = alpha_ret(r[1:], h[1:], rfe[a + 1:]); EQ[k] = (r[1:], h[1:], al, a + 1)
         trials.append((float(al.mean()) / (float(al.std()) or 1.0), pd.Series(al, index=cal[a + 1:])))
     MXD = None; MXX = {}      # v101: Mischungen über alle Sparten
@@ -2617,6 +2679,18 @@ def hc_run(cal, P, rfd):
                 trials.append((float(al.mean()) / (float(al.std()) or 1.0), pd.Series(al, index=MXD["idx"][a_:])))
     except Exception as ex:
         MXX = {}; log(f"Ehrlichkeits-Check Mischung: {str(ex)[:120]}")
+    FXD = None; FXX = {}      # v105: feste Mischungen
+    try:
+        if MXD:
+            FXD = fix_daten(MXD); a_ = FXD["a"]
+            for k in FIXM:
+                X_ = {}
+                for p in itertools.product(*FIXR[k]):
+                    w_ = fix_w(k, FXD, p); r = fix_ret(FXD, w_); al = alpha_ret(r[a_:], FXD["R"][a_:, 0], FXD["rf"][a_:]); X_[p] = (w_, r)
+                    trials.append((float(al.mean()) / (float(al.std()) or 1.0), pd.Series(al, index=FXD["idx"][a_:])))
+                FXX[k] = X_
+    except Exception as ex:
+        FXX = {}; log(f"Ehrlichkeits-Check feste Mischung: {str(ex)[:120]}")
     EIX = {}; ea = 260      # v103
     try:
         if len(EST.get("k") or []) >= 20:
@@ -2673,6 +2747,9 @@ def hc_run(cal, P, rfd):
             log(f"Ehrlichkeits-Check {key}: {str(ex)[:120]}")
     for key in MXX:
         try: out[key] = misch_check(key, MXD, MXX, Ne, var)
+        except Exception as ex: log(f"Ehrlichkeits-Check {key}: {str(ex)[:120]}")
+    for key in FXX:
+        try: out[key] = fix_check(key, FXD, FXX[key], Ne, var)
         except Exception as ex: log(f"Ehrlichkeits-Check {key}: {str(ex)[:120]}")
     if EIX:
         try: out["einst"] = einst_check(cal, P, rfd, EIX, Ne, var, ea)
@@ -6952,6 +7029,8 @@ def main():
         if "SXR8.DE" in P:   # v83: dasselbe für den S&P 500 (Strategie „sp2“)
             q_ = P["SXR8.DE"]; r_ = np.r_[np.nan, q_[1:] / q_[:-1] - 1]; f_ = np.where(np.isnan(r_), 1.0, 1 + 2 * np.nan_to_num(r_) - rfd / 100 / 252 - 0.01 / 252)
             P["SP2X"] = np.where(np.isnan(q_), np.nan, np.cumprod(f_) * 100); meta["SP2X"] = {"n": "S&P 500 2× (nachgebildet)", "isin": "", "wkn": "", "art": "E", "tf": 1.0, "tile": "lev", "cur": "EUR"}
+        q_ = P["ALLW"]; r_ = np.r_[np.nan, q_[1:] / q_[:-1] - 1]; f_ = np.where(np.isnan(r_), 1.0, 1 + 2 * np.nan_to_num(r_) - rfd / 100 / 252 - 0.01 / 252)      # v105: Welt 2× (Strategie „mixh“)
+        P["AW2X"] = np.where(np.isnan(q_), np.nan, np.cumprod(f_) * 100); meta["AW2X"] = {"n": "Welt 2× (nachgebildet)", "isin": "", "wkn": "", "art": "E", "tf": 1.0, "tile": "lev", "cur": "EUR"}
     except Exception as e:
         log(f"NQ2X: {e}")
     misch_laden(P, meta, cal)      # v101
@@ -7342,31 +7421,18 @@ def main():
             for e in ev:
                 if e[0] == int(t[-1]):
                     ZNEW.append((m["n"], sym, e[1], c[-1], fs))
-        # Ampel: Kaufen / Halten / Verkaufen
+        # Einschätzung: ETFs Kaufen / Halten / Verkaufen, Einzelaktien Stark / Mittel / Schwach (v105)
         m200 = pd.Series(c).rolling(200).mean().values[-1] if len(c) >= 200 else None
         sc, why = 0, []
         if m200:
             if c[-1] > m200: sc += 1; why.append("Aufwärtstrend: über der 200-Tage-Linie")
             else: sc -= 1; why.append("Abwärtstrend: unter der 200-Tage-Linie")
         if m["art"] == "A" and fs:
-            if fs["lo"] and c[-1] <= fs["lo"]: sc += 2; why.insert(0, "günstiger bewertet als sonst")
-            elif fs["lo"] and c[-1] <= fs["lo"] * 1.1: sc += 1; why.insert(0, "fast günstiger bewertet als sonst")
-            elif fs["hi"] and c[-1] >= fs["hi"]: sc -= 2; why.insert(0, "teurer bewertet als sonst")
-            else: why.insert(0, "normal bewertet")
-            qs = fs.get("qs")
-            if qs is not None:
-                if qs < 35: sc -= 1
-                why.append(f"Qualitäts-Note {qs} von 100")
-            elif fs["q"] == 0: sc -= 1; why.append("Qualitäts-Check nicht bestanden")
-            elif fs["q"] == 1: why.append("Qualitäts-Check bestanden")
-            sg = "kaufen" if sc >= 2 else "verkaufen" if sc <= -2 else "halten"
-            hd = fs.get("hd")
-            if hd:                                                   # v23: Kaufen nur, wenn alle drei Hürden erfüllt sind
-                n3 = int(hd["q"]) + int(hd["g"]) + int(hd["s"])
-                if n3 == 3: sg = "kaufen"; why.insert(0, "alle 3 Kauf-Hürden erfüllt: Qualität, günstig, stabilisiert")
-                else:
-                    if sg == "kaufen": sg = "halten"
-                    why.append(f"Kauf-Hürden {n3} von 3 – noch nicht kaufen")
+            # v105: nur noch Trend und Qualität. „Günstig“ und „teuer“ stehen als Hinweis dabei, zählen aber nicht mehr (im Rückblick kein Vorteil)
+            qs = fs.get("qs"); auf = bool(m200) and c[-1] > m200; ab = bool(m200) and not auf; gut = qs >= 70 if qs is not None else fs["q"] == 1; schl = qs < 35 if qs is not None else fs["q"] == 0
+            sg = "stark" if auf and gut else "schwach" if ab and schl else "mittel"
+            why.append(f"Qualitäts-Note {qs} von 100" if qs is not None else {1: "Qualitäts-Check bestanden", 0: "Qualitäts-Check nicht bestanden"}.get(fs["q"], "keine Qualitäts-Note"))
+            why.append("Nur zur Info, zählt nicht mit: " + ("günstiger bewertet als sonst" if fs["lo"] and c[-1] <= fs["lo"] else "teurer bewertet als sonst" if fs["hi"] and c[-1] >= fs["hi"] else "normal bewertet"))
             mm = fs.get("m") or {}
             if qs is not None and qs >= 75 and mm.get("peg") and mm["peg"] <= 1.5 and not (fs["hi"] and c[-1] >= fs["hi"]):
                 why.append(f"Variante „fair bewertet + Top-Qualität“: PEG {str(mm['peg']).replace('.', ',')} – wird noch ehrlich getestet")
@@ -7380,7 +7446,7 @@ def main():
             else:
                 sg = "halten"; why.append("zu wenig Historie")
         else:
-            sg = "halten" if sc >= 0 else "verkaufen"; why.append("keine Bewertungszahlen – nur Trend")
+            sg = "mittel"; why.append("keine Bilanzzahlen, darum keine Note")
         sigo = {"a": sg, "w": why}
         with open(f"site/data/{fid}.json", "w") as f:
             json.dump(dj, f, separators=(",", ":"))
@@ -8164,8 +8230,8 @@ button:active, .btn:active, .chip:active, .obtn:active, .pic:active, .pbt:active
 
   // ---------- Benachrichtigungen
   const NT = {
-    Aktien: [['fail', 'Lauf fehlgeschlagen', 1], ['ver', 'Update fertig (neue Version online)', 1], ['zbd', 'Depotwert oder Favorit in der Kaufzone', 1], ['crash', 'Crash-Barometer „hoch“, Trendbruch, Welt-ETF unter 10-Monats-Linie', 1],
-      ['avd', 'Altersvorsorge: umschichten (gewählte Strategie)', 1], ['lb', 'Kauf-Limit erreicht oder nah (Depot und Favoriten)', 1], ['ls', 'Verkaufs-Limit erreicht oder nah (nur Depot, vorerst nur zur Info)', 0], ['zba', 'Andere Aktie in der Kaufzone', 0], ['zs', 'Aktie in der Verkaufszone', 0], ['n3', 'Alle 3 Kauf-Hürden erfüllt', 0], ['cot', 'COT-Bericht: große Spekulanten drehen oder sind extrem (Gold, Silber, S&P 500)', 0], ['week', 'Wochenbericht', 0]],
+    Aktien: [['fail', 'Lauf fehlgeschlagen', 1], ['ver', 'Update fertig (neue Version online)', 1], ['zbd', 'Depotwert oder Favorit günstiger als sonst', 1], ['crash', 'Crash-Barometer „hoch“, Trendbruch, Welt-ETF unter 10-Monats-Linie', 1],
+      ['avd', 'Altersvorsorge: umschichten (gewählte Strategie)', 1], ['lb', 'Kauf-Limit erreicht oder nah (Depot und Favoriten)', 1], ['ls', 'Verkaufs-Limit erreicht oder nah (nur Depot, vorerst nur zur Info)', 0], ['zba', 'Andere Aktie günstiger als sonst', 0], ['zs', 'Aktie teurer als sonst', 0], ['n3', 'Alle 3 Kauf-Hürden erfüllt', 0], ['cot', 'COT-Bericht: große Spekulanten drehen oder sind extrem (Gold, Silber, S&P 500)', 0], ['week', 'Wochenbericht', 0]],
     Krypto: [['fail', 'Lauf fehlgeschlagen', 1], ['ver', 'Update fertig (neue Version online)', 1], ['sig', 'Bitcoin-Signal der Haupt-Strategie (Kauf, Verkauf, Stop, Nachkauf)', 1], ['hl', 'Top-Trader (Hyperliquid) wechseln stark die Seite bei Bitcoin oder Ether', 1], ['hlaus', 'Hyperliquid-Lauf fällt aus', 1], ['al', 'Preisalarm erreicht (Krypto und Aktien)', 1], ['week', 'Wochenbericht', 0]]};
   const NC = {}, NS = {};   // geladene Einstellungen je Sparte, Speicher-Status
   async function nLoad(app){ if (!tok()) return; NS[app] = 'lädt …'; paint();
@@ -8751,7 +8817,7 @@ const FS = {k: 'qs', d: -1, q: 0, z: 0, g: 0, open: false};
 const FCOL = [['n', 'Aktie'], ['qs', 'Note'], ['hd', 'Hürden'], ['pe', 'KGV'], ['ps', 'KUV'], ['pct', 'KGV-Lage'], ['rg', 'Umsatz-Wachstum'], ['om', 'Marge'], ['dy', 'Dividende'], ['sg', 'Einschätzung']];
 function fVal(r, k){ const f = r.f || {}, m = f.m || {}, h = f.hd;
   return k === 'n' ? r.n : k === 'qs' ? f.qs : k === 'hd' ? (h ? (h.q ? 1 : 0) + (h.g ? 1 : 0) + (h.s ? 1 : 0) : null) : k === 'pe' ? (f.pe > 0 ? f.pe : null) : k === 'ps' ? (f.ps > 0 ? f.ps : f.pe > 0 && m.nm > 0 ? f.pe * m.nm / 100 : m.fcfy > 0 && m.fcfm > 0 ? m.fcfm / m.fcfy : null)
-    : k === 'pct' ? f.pct : k === 'rg' ? m.rg3 : k === 'om' ? (m.om ?? m.nm) : k === 'dy' ? (m.dy > 0 ? m.dy : 0) : k === 'sg' ? ({kaufen: 3, halten: 2, verkaufen: 1}[r.sig && r.sig.a] || 0) : null; }
+    : k === 'pct' ? f.pct : k === 'rg' ? m.rg3 : k === 'om' ? (m.om ?? m.nm) : k === 'dy' ? (m.dy > 0 ? m.dy : 0) : k === 'sg' ? ({kaufen: 3, halten: 2, verkaufen: 1, stark: 3, mittel: 2, schwach: 1}[r.sig && r.sig.a] || 0) : null; }
 function filtRender(){ const el = $('ftab'); if (!el) return; let L = D.rows.filter(r => r.art === 'A' && r.f);
   if (FS.q) L = L.filter(r => r.f.qs >= 70); if (FS.z) L = L.filter(r => inZone(r)); if (FS.g) L = L.filter(r => r.f.pe > 0);
   L.sort((a, b) => { const x = fVal(a, FS.k), y = fVal(b, FS.k); if (x == null && y == null) return 0; if (x == null) return 1; if (y == null) return -1; return (typeof x === 'string' ? x.localeCompare(y, 'de') : x - y) * FS.d; });
@@ -8799,8 +8865,8 @@ function tvHtml(){ const V = D.tv || {}, I = V.idx || {}, S = V.stk || {}, X = V
 const MESS = ['allw', 'holdsp', 'holdnq'], MCOL = {allw: '#eab308', holdsp: '#fb7185', holdnq: '#38bdf8'};
 const KPAL = ['#0f9d8a', '#6366f1', '#f59e0b', '#ec4899', '#0ea5e9', '#84cc16', '#a855f7', '#f97316', '#14b8a6', '#ef4444', '#22c55e', '#8b5cf6', '#06b6d4', '#d946ef', '#facc15', '#10b981', '#f43f5e', '#3b82f6', '#a3e635', '#fb923c', '#c084fc', '#2dd4bf', '#e11d48', '#65a30d'];
 const KCOL = k => MCOL[k] || (k.startsWith('tt:') || k.startsWith('it:') ? KPAL[[...k].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7) % KPAL.length] : KPAL[Math.max(0, Object.keys(D.pstrats || {}).filter(x => !MESS.includes(x)).indexOf(k)) % KPAL.length]);
-const ACOL = {'SXRV.DE': '#60a5fa', ALLW: '#34d399', 'SXR8.DE': '#a78bfa', NQ2X: '#1d4ed8', SP2X: '#7c3aed', 'EXS1.DE': '#f59e0b', 'EXSA.DE': '#f472b6', 'IS3N.DE': '#fb923c', '4GLD.DE': '#eab308', 'PHAG.L': '#cbd5e1', 'IQQ6.DE': '#fb7185', MXEM: '#fb923c', MXAN: '#0ea5e9', MXRO: '#a16207', MXBTC: '#f97316', MXETH: '#818cf8', cash: '#94a3b8', Aktien: '#14b8a6', mix: '#e879f9'};
-const ANM = {'SXRV.DE': 'Nasdaq 100', ALLW: 'Welt', 'SXR8.DE': 'S&P 500', NQ2X: 'Nasdaq 2×', SP2X: 'S&P 2×', 'EXS1.DE': 'DAX', 'EXSA.DE': 'Europa', 'IS3N.DE': 'Schwellenländer', '4GLD.DE': 'Gold', 'PHAG.L': 'Silber', 'IQQ6.DE': 'Immobilien', MXEM: 'Schwellenländer', MXAN: 'Anleihen', MXRO: 'Rohstoffe', MXBTC: 'Bitcoin', MXETH: 'Ether', cash: 'Geldmarkt', Aktien: 'Einzelaktien', mix: 'gemischt'};
+const ACOL = {'SXRV.DE': '#60a5fa', ALLW: '#34d399', 'SXR8.DE': '#a78bfa', NQ2X: '#1d4ed8', SP2X: '#7c3aed', AW2X: '#059669', 'EXS1.DE': '#f59e0b', 'EXSA.DE': '#f472b6', 'IS3N.DE': '#fb923c', '4GLD.DE': '#eab308', 'PHAG.L': '#cbd5e1', 'IQQ6.DE': '#fb7185', MXEM: '#fb923c', MXAN: '#0ea5e9', MXRO: '#a16207', MXBTC: '#f97316', MXETH: '#818cf8', cash: '#94a3b8', Aktien: '#14b8a6', mix: '#e879f9'};
+const ANM = {'SXRV.DE': 'Nasdaq 100', ALLW: 'Welt', 'SXR8.DE': 'S&P 500', NQ2X: 'Nasdaq 2×', SP2X: 'S&P 2×', AW2X: 'Welt 2×', 'EXS1.DE': 'DAX', 'EXSA.DE': 'Europa', 'IS3N.DE': 'Schwellenländer', '4GLD.DE': 'Gold', 'PHAG.L': 'Silber', 'IQQ6.DE': 'Immobilien', MXEM: 'Schwellenländer', MXAN: 'Anleihen', MXRO: 'Rohstoffe', MXBTC: 'Bitcoin', MXETH: 'Ether', cash: 'Geldmarkt', Aktien: 'Einzelaktien', mix: 'gemischt'};
 const CAP = () => Math.max(0, +(store('cap') || 10000) || 0), SPR = () => Math.max(0, +(store('spar') || 0) || 0);
 // Kurve (Start 10.000) → mit Startkapital und monatlichem Sparplan; Rate kauft am ersten Kurspunkt jedes neuen Monats Anteile der Strategie (Steuer dabei nur näherungsweise)
 function scaleC(c){ if (!c || c.length < 2) return {d: c || [], paid: CAP(), end: 0}; const C = CAP(), S = SPR(); let u = C / c[0][1], paid = C, lastM = new Date(c[0][0] * 864e5).getUTCMonth(); const d = [];
@@ -8844,7 +8910,7 @@ const hcLine = k => { const o = HCOF(k); return o ? `<span class="mut" style="di
 const hcCol = {k: 'hc', l: '<span title="Fünf Prüfungen gegen Glück und Schönrechnen, Erklärung unter der Tabelle">Ehrlichkeits-Check</span>', v: 1, f: r => { const o = HCOF(r.k); return o ? hcPill(o.g) + (o.teil ? '<br><small class="mut">nur zum Teil</small>' : '') : '–'; }};
 function hcDetail(k){ const o = HCOF(k); if (!o) return ''; const h = o.net, z = (l, x) => x ? `<tr><td>${l}</td>${['g', 'h1', 'h2'].map(q => `<td class="v">${hcDe(x[q][0])} %</td>`).join('')}<td class="v">−${hcDe(x.g[1])} %</td><td class="v">${hcDe(x.g[2])}</td></tr>` : '';
   return `<div class="ctl"><b>Gesamt</b>${hcPill(o.g)}</div>${Object.keys(HCN).map(t => { const x = (o.p || {})[t]; return `<div style="margin-top:10px"><div class="ctl" style="gap:10px;flex-wrap:nowrap"><b style="font-size:14px">${HCN[t]}</b>${x ? hcPill(x.v) : '<span class="pill">–</span>'}</div><small class="mut">${hcTxt(o, t)}</small></div>`; }).join('')}
-    ${h ? `<div class="tw" style="margin-top:12px"><table><tr><th>nach Steuern und Kosten</th><th class="v">gesamt/J.</th><th class="v">bis ${o.mit}</th><th class="v">ab ${o.mit}</th><th class="v">Rückgang</th><th class="v">Wechsel/J.</th></tr>${z('Strategie', h)}${z('Halten', o.hold)}${z('Dieselben Aktien halten*', o.korb)}${z('All-World halten', o.welt)}${z('200-Tage-Linie', o.l200)}${z('Alle Sparten einfach halten*', o.alle)}${z('Regel ohne Krypto', o.ohnek)}</table></div>${o.alle ? '<p class="note">* gleiche Anteile, Bitcoin und Ether je 5 %, einmal im Jahr angeglichen. „Halten“ ist hier der All-World. Der Krypto-Anteil zählt erst, seit es ein Jahr Kurse gibt (Bitcoin ab 2015, Ether ab 2018). So ein Anstieg muss sich nicht wiederholen.</p>' : ''}${o.korb ? '<p class="note">* zum Start alle Aktien der Liste zu gleichen Teilen gekauft und nie verkauft. Das ist hier die faire Messlatte: Die Liste enthält nur Firmen, die heute groß sind, darum sieht jede Regel mit ihnen gegen den All-World zu gut aus.</p>' : ''}` : ''}
+    ${h ? `<div class="tw" style="margin-top:12px"><table><tr><th>nach Steuern und Kosten</th><th class="v">gesamt/J.</th><th class="v">bis ${o.mit}</th><th class="v">ab ${o.mit}</th><th class="v">Rückgang</th><th class="v">Wechsel/J.</th></tr>${z('Strategie', h)}${z('Halten', o.hold)}${z('Dieselben Aktien halten*', o.korb)}${z('All-World halten', o.welt)}${z('200-Tage-Linie', o.l200)}${z('Alle Sparten einfach halten*', o.alle)}${z(o.fest ? 'Ohne Bitcoin (85 % Welt, 15 % Gold)' : 'Regel ohne Krypto', o.ohnek)}</table></div>${o.fest ? '<p class="note">Feste Mischung ohne Kauf- und Verkaufssignale. Einen Zufallsvergleich gibt es dafür nicht, darum höchstens „knapp“. „Halten“ ist hier der All-World.</p>' : ''}${o.alle ? '<p class="note">* gleiche Anteile, Bitcoin und Ether je 5 %, einmal im Jahr angeglichen. „Halten“ ist hier der All-World. Der Krypto-Anteil zählt erst, seit es ein Jahr Kurse gibt (Bitcoin ab 2015, Ether ab 2018). So ein Anstieg muss sich nicht wiederholen.</p>' : ''}${o.korb ? '<p class="note">* zum Start alle Aktien der Liste zu gleichen Teilen gekauft und nie verkauft. Das ist hier die faire Messlatte: Die Liste enthält nur Firmen, die heute groß sind, darum sieht jede Regel mit ihnen gegen den All-World zu gut aus.</p>' : ''}` : ''}
     <p class="note">Geprüft mit: ${esc(o.src)}, ${dstr(Date.parse(o.von) / 864e5)} bis ${dstr(Date.parse(o.bis) / 864e5)}.${o.teil ? ' Diese Strategie wählt unter vielen Werten – Blind-Test, Zufalls- und Nachbar-Prüfung sind dafür nicht eingebaut. Darum höchstens „knapp“.' : ''}${(D.arch || []).includes(k) ? ' Zusätzlich geschönt: nur heute noch große Firmen.' : ''}</p>`; }
 function hcHtml(R){ const H = D.hc || {}, L = R.filter(r => HCOF(r.k)); if (!L.length) return H.err ? `<h2>Ehrlichkeits-Check</h2><div class="card note">Noch kein Ergebnis: ${esc(H.err)}</div>` : ''; const c = v => L.filter(r => HCOF(r.k).g === v).length;
   return `<h2>Ehrlichkeits-Check</h2><div class="card"><div class="ctl" style="justify-content:flex-start;gap:8px;flex-wrap:wrap">${[2, 1, 0].map(v => hcPill(v, `${c(v)} ${HCV[v][0]}`)).join('')}</div>
@@ -9358,7 +9424,7 @@ function rep3(){ const A = D.rows.filter(r => r.art === 'A'), W = A.filter(r => 
     o += '\n== EHRLICHKEITS-CHECK ALLER STRATEGIEN (v93) ==\n';
     if (!ALL.length) o += `Noch kein Ergebnis${H.err ? ': ' + H.err : ''}\n`;
     else { o += `Stand ${H.day} · getestete Varianten: ${H.N} (etwa ${H.Ne} unabhängige) · ${H.runs} Zufalls-Läufe je Strategie · Signal nach Börsenschluss, Handel am Folgetag, 0,1 % je Kauf/Verkauf, Steuer 26,4 % mit Teilfreistellung und 1.000 € Pauschbetrag.\nGesamt: bestanden = nichts durchgefallen und mindestens 3 von 5 bestanden · durchgefallen = 2 oder mehr durchgefallen · sonst knapp.\nGrenzen: Blind-Test bestanden ab Rendite von Halten (knapp: höchstens 1 Punkt darunter bei höchstens ¾ des Rückgangs) · Zufall und Glückstreffer-Abzug ab 95 % (knapp ab 80 %) · Rückgang höchstens 80 % des Rückgangs von Halten (knapp bis gleich) · Nachbarwerte höchstens 1 Punkt schlechter (knapp bis 2).\n`;
-      ALL.forEach(k => { const x = S[k]; o += `\n${PS[k]}: ${W(x.g).toUpperCase()}${x.teil ? ' (nur zum Teil prüfbar)' : ''} · ${x.src} ${x.von} bis ${x.bis}\n${v5(k)}\n` + Object.keys(HCN).filter(t => (x.p || {})[t]).map(t => `  ${HCN[t]}: ${hcTxt(x, t)}`).join('\n') + '\n' + (x.net ? `  Nach Steuern: ${Q(x.net)} | Halten: ${Q(x.hold)}${x.l200 ? ` | 200-Tage-Linie: ${Q(x.l200)}` : ''}${x.alle ? ` | alle Sparten halten (gleiche Anteile, Krypto je 5 %, 1× im Jahr angeglichen): ${Q(x.alle)} | Regel ohne Krypto: ${Q(x.ohnek)}` : ''} | Teilung ${x.mit}, investiert ${x.inv} % der Zeit\n` : ''); });
+      ALL.forEach(k => { const x = S[k]; o += `\n${PS[k]}: ${W(x.g).toUpperCase()}${x.teil ? ' (nur zum Teil prüfbar)' : ''} · ${x.src} ${x.von} bis ${x.bis}\n${v5(k)}\n` + Object.keys(HCN).filter(t => (x.p || {})[t]).map(t => `  ${HCN[t]}: ${hcTxt(x, t)}`).join('\n') + '\n' + (x.net ? `  Nach Steuern: ${Q(x.net)} | Halten: ${Q(x.hold)}${x.l200 ? ` | 200-Tage-Linie: ${Q(x.l200)}` : ''}${x.alle ? ` | alle Sparten halten (gleiche Anteile, Krypto je 5 %, 1× im Jahr angeglichen): ${Q(x.alle)}` : ''}${x.ohnek ? ` | ${x.fest ? 'Ohne Bitcoin (85 % Welt, 15 % Gold)' : 'Regel ohne Krypto'}: ${Q(x.ohnek)}` : ''} | Teilung ${x.mit}, investiert ${x.inv} % der Zeit\n` : ''); });
       o += wlText() + cotText() + dsText(); o += `\n== DURCHSCHNITTSPREIS NACH VOLUMEN (v93, 252 Handelstage) ==\nHandelsmengen reichen zurück bis: S&P 500 ${H.vsp}, Nasdaq 100 ${H.vnq} (Yahoo, kostenlos). Ergebnisse stehen oben bei den vier Regeln „Durchschnittspreis“. Grobe Schätzung, kein echter Einstandspreis.\n`; } }
   { const G = (D.live || {}).g || {}, z = v => (v > 0 ? '+' : '') + (Math.round(v * 100) / 100).toLocaleString('de-DE'), NM = {allw: 'All-World', holdsp: 'S&P 500', holdnq: 'Nasdaq 100'};   // v92
     o += `\n== LIVE-MITSCHRIFT ALLER STRATEGIEN (v92, ab ${dstr(LV0())}, ohne Rückblick, ohne Handeln) ==\nJede Strategie startet am Stichtag neu mit 10.000 € nach unveränderten Regeln; abgeschlossene Tage werden nie mehr geändert. Ergebnis seit Start · Unterschied zu Halten im selben Zeitraum (Prozentpunkte)\n`;
@@ -9586,11 +9652,11 @@ function fundHtml(r){ const f = r.f; if (!f) return `<div class="card note">Für
 function hurdHtml(f, r){ const h = f.hd; if (!h) return ''; const ok2 = b => b ? '<b class="up">✓</b>' : '<b class="dn">✗</b>', n3 = +h.q + +h.g + +h.s;
   const evl = (L, lab) => L && L.length ? L.map(e => `<div class="ql"><span>${lab} ${dstr(e[0])} <small class="mut">bei ${eur(e[2])}</small></span><b class="${cls(e[3])}">${e[3] == null ? '<span class="mut">noch offen</span>' : pc1(e[3]) + ' <small class="mut">nach 1 J.</small>'}</b></div>`).join('') : `<p class="note" style="margin:4px 0">${lab}: in der Datenhistorie kein Signal.</p>`;
   const A = f.ev && f.ev.b, N = f.ev && f.ev.n;
-  return `<h2>Kauf-Hürden</h2><div class="card"><div class="ctl"><b class="${n3 === 3 ? 'up' : ''}" style="font-size:18px">${n3 === 3 ? 'bestanden – 3 von 3' : n3 + ' von 3 – noch nicht kaufen'}</b></div>
+  return `<h2>Kauf-Hürden</h2><div class="card"><div class="ctl"><b class="${n3 === 3 ? 'up' : ''}" style="font-size:18px">${n3} von 3 erfüllt</b></div>
     <div class="ql"><span>1. Qualität: Note mindestens 70 und Gewinn je Aktie nicht gefallen <small class="mut">(Note ${h.qs ?? '–'}, Gewinn ${h.eu ? 'stabil/steigend' : 'gefallen oder Verlust'})</small></span>${ok2(h.q)}</div>
     <div class="ql"><span>2. Günstig: günstiger als sonst und mind. 30 % unter dem fairen Wert <small class="mut">(fair ${h.fair ? eur(h.fair) : '–'}, kaufen unter ${h.bz ? eur(h.bz) : '–'})</small></span>${ok2(h.g)}</div>
     <div class="ql"><span>3. Stabilisiert: Kurs wieder über der 50-Tage-Linie <small class="mut">(${h.m50 ? eur(h.m50) : '–'})</small></span>${ok2(h.s)}</div>
-    <p class="note">Fairer Wert = Gewinn je Aktie × das mittlere KGV der letzten 10 Jahre. Die Hürden sollen verhindern, zu früh in ein fallendes Messer zu greifen – den Tiefpunkt trifft keine Regel.</p>
+    <p class="note">Fairer Wert = Gewinn je Aktie × das mittlere KGV der letzten 10 Jahre. Die Hürden sollen verhindern, zu früh in ein fallendes Messer zu greifen – den Tiefpunkt trifft keine Regel. Im Rückblick brachte „günstig“ keinen Vorteil. Darum zählen die Hürden nicht für die Einschätzung.</p>
     <h3 style="font-size:14px;margin:14px 0 4px">Rückblick dieser Aktie</h3>
     ${A || N ? `<div class="tw"><table><tr><th>Regel</th><th class="v">Signale</th><th class="v">Ø nach 1 J.</th><th class="v">davon im Plus</th><th class="v">Ø nach 3 J.</th></tr>${[[A, 'alt: günstiger als sonst'], [N, 'neu: 3 Hürden']].map(([x, l]) => { x = x || {}; return `<tr><td>${l}</td><td class="v">${x.n ?? 0}</td><td class="v ${cls(x.r1)}">${x.r1 == null ? '–' : pc1(x.r1)}</td><td class="v">${x.h1 == null ? '–' : x.h1 + ' %'}</td><td class="v ${cls(x.r3)}">${x.r3 == null ? '–' : pc1(x.r3)}</td></tr>`; }).join('')}</table></div>` : ''}
     ${evl(f.evb, 'alt:')}${evl(f.evn, 'neu:')}
@@ -9619,7 +9685,7 @@ function kennHtml(f, cur, big){ const m = f.m; if (!m) return ''; const P = f.qp
   const pil = (k, l) => `<div class="qpb"><span>${l}</span><i><em style="width:${P[k] == null ? 0 : P[k] * 4}%"></em></i><b>${P[k] == null ? '–' : P[k] + '/25'}</b></div>`;
   return `<h2>Qualitäts-Note</h2><div class="card"><div class="ctl"><span class="big ${q == null ? '' : q >= 65 ? 'up' : q < 40 ? 'dn' : ''}" style="font-size:30px">${q == null ? '–' : q}</span><small class="mut">von 100 · ${q == null ? 'zu wenig Zahlen' : q >= 75 ? 'Top-Qualität' : q >= 50 ? 'solide' : q >= 35 ? 'mittelmäßig' : 'schwach'}</small></div>
       ${pil('p', 'Profitabilität')}${pil('g', 'Wachstum')}${pil('h', 'Finanzielle Gesundheit')}${pil('c', 'Cashflow')}
-      <p class="note">Kaufen zeigt die Einschätzung nur noch ab Note 50 – billig kann auch heißen, dass die Firma Probleme hat. Fehlende Zahlen zählen nicht, die Note wird aus den vorhandenen gerechnet.</p></div>
+      <p class="note">„Stark“ zeigt die Einschätzung nur ab Note 70 und im Aufwärtstrend. Billig zählt nicht, denn es kann auch heißen, dass die Firma Probleme hat. Fehlende Zahlen zählen nicht, die Note wird aus den vorhandenen gerechnet.</p></div>
     <h2>Kennzahlen</h2><div class="card">
       <small class="mut">Profitabilität</small>${histHtml(m.hist)}${row('Bruttomarge', `<span class="${cl(m.gm, 40, 15)}">${v(m.gm, ' %')}</span>`)}${row('Operative Marge', `<span class="${cl(m.om, 15, 0)}">${v(m.om, ' %')}</span>`)}${row('Nettomarge', `<span class="${cl(m.nm, 10, 0)}">${v(m.nm, ' %')}</span>`)}${row('Eigenkapitalrendite', `<span class="${cl(m.roe, 15, 0)}">${v(m.roe, ' %')}</span>`)}
       <small class="mut" style="display:block;margin-top:10px">Wachstum (pro Jahr)</small>${row('Umsatz, 3 Jahre', `<span class="${cl(m.rg3, 5, 0)}">${v(m.rg3, ' %')}</span>`)}${row('Gewinn je Aktie, 3 Jahre', `<span class="${cl(m.eg3, 5, 0)}">${v(m.eg3, ' %', 1, 'eg3')}</span>`)}
@@ -9733,7 +9799,7 @@ async function openVal(id){ const r = D.rows.find(x => x.id === id); if (!r) ret
 // ---------- Ampel und eigene Tranchen
 const SIGT = {kaufen: ['Kaufen', 'z'], halten: ['Halten', ''], verkaufen: ['Verkaufen', 'r']};
 // v25: ein einheitliches Schild für Kaufen / Halten / Verkaufen – überall gleich (Übersicht, Favoriten, Depot, Wert-Ansicht)
-const sgBadge = (a, big) => { const x = {kaufen: ['Kaufen', 'up'], halten: ['Halten', ''], verkaufen: ['Verkaufen', 'dn']}[a]; return x ? `<span class="sgb ${x[1]}${big ? ' lg' : ''}">${x[0]}</span>` : ''; };
+const sgBadge = (a, big) => { const x = {stark: ['Stark', 'up'], mittel: ['Mittel', ''], schwach: ['Schwach', 'dn'], kaufen: ['Kaufen', 'up'], halten: ['Halten', ''], verkaufen: ['Verkaufen', 'dn']}[a]; return x ? `<span class="sgb ${x[1]}${big ? ' lg' : ''}">${x[0]}</span>` : ''; };
 const sigPill = a => sgBadge(a, 1) || '<span class="sgb">–</span>';
 // v26: Vorschlagspfeile und Kauf-/Verkaufszonen im Chart ein-/ausschaltbar (standardmäßig aus)
 const VOPT = () => { try { return Object.assign({s: 0, z: 0, w: 1, e: 1}, JSON.parse(store('vopt') || '{}')); } catch (e) { return {s: 0, z: 0, w: 1, e: 1}; } };
@@ -9742,7 +9808,7 @@ const EPCOL = '#a78bfa', VWCOL = '#eab308';     // v93: Durchschnittspreis nach 
 function VLBL(){ return store('vlbl') || 'wenig'; }
 document.addEventListener('click', e => { const b = e.target.closest('[data-vlbl]'); if (!b) return; store('vlbl', b.dataset.vlbl); if (location.hash.startsWith('#v:')) { const y = $('ov').scrollTop; openVal(decodeURIComponent(location.hash.slice(3))).then(() => { $('ov').scrollTop = y; }); } });
 document.addEventListener('click', e => { const b = e.target.closest('[data-vopt]'); if (!b) return; const o = VOPT(); o[b.dataset.vopt] = o[b.dataset.vopt] ? 0 : 1; store('vopt', JSON.stringify(o)); if (location.hash.startsWith('#v:')) { const y = $('ov').scrollTop; openVal(decodeURIComponent(location.hash.slice(3))).then(() => { $('ov').scrollTop = y; }); } });
-function sigHtml(r){ const g = r.sig; if (!g) return ''; return `<h2>Einschätzung</h2><div class="card"><div class="ctl">${sigPill(g.a)}<small class="mut">${r.art === 'A' ? 'Bewertung + Qualität + Trend' : 'Trend-Regel'}</small></div><ul class="why">${g.w.map(x => `<li>${esc(x)}</li>`).join('')}</ul><p class="note">Regelbasiert aus den Daten dieser Seite, keine Anlageberatung.</p></div>`; }
+function sigHtml(r){ const g = r.sig; if (!g) return ''; return `<h2>Einschätzung</h2><div class="card"><div class="ctl">${sigPill(g.a)}<small class="mut">${r.art === 'A' ? 'Trend + Qualität' : 'Trend-Regel'}</small></div><ul class="why">${g.w.map(x => `<li>${esc(x)}</li>`).join('')}</ul><p class="note">${r.art === 'A' ? 'Stark = Aufwärtstrend und Note ab 70. Schwach = Abwärtstrend und Note unter 35. Das beschreibt die Aktie, es ist kein Kauf- oder Verkaufssignal: Im Test mit 1.435 Firmen schlug seit 2019 kaum eine Regel den Welt-ETF.' : 'Regelbasiert aus den Daten dieser Seite, keine Anlageberatung.'}</p></div>`; }
 let POSA = {}; try { POSA = JSON.parse(store('pos') || '{}') || {}; } catch (e) { POSA = {}; }
 const posSave = () => store('pos', JSON.stringify(POSA));
 const dde = s => new Date(s + 'T12:00:00').toLocaleDateString('de-DE', {day: '2-digit', month: '2-digit', year: 'numeric'});
@@ -10067,7 +10133,7 @@ function alertBox(m){ const x = document.createElement('div'); x.className = 'to
   else { x.textContent = m; setTimeout(() => x.remove(), 2200); } document.body.append(x); }
 
 // ---------- Sichern / Wiederherstellen (Aktien + Krypto-Positionen, gleiche Adresse) und Scalable-Import
-// v42: Kürzel für „Depotwert oder Favorit in der Kaufzone“ – gehen nur als Prüfsumme ins Repo (ohne Stückzahl und Beträge)
+// v42: Kürzel für „Depotwert oder Favorit günstiger als sonst“ – gehen nur als Prüfsumme ins Repo (ohne Stückzahl und Beträge)
 window.OPS_DEP = () => { try { return D.rows.filter(r => favs.has(r.id) || POSA[r.sym] || POSA[r.id]).map(r => r.sym).filter(Boolean); } catch (e) { return []; } };
 window.OPS_HOLD = () => { try { return D.rows.filter(r => { try { return (POSA[r.id] || []).length && posCalc(r).S.n > 1e-9; } catch (e) { return false; } }).map(r => r.sym).filter(Boolean); } catch (e) { return []; } };   // v49: nur, was du gerade besitzt
 const KEYS = ['ak_pos', 'ak_imp', 'ak_tx', 'ak_inc', 'ak_favs', 'pos', 'ksig', 'kimp'];

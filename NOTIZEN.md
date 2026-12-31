@@ -1,13 +1,27 @@
 # Notizen – offene Punkte (Aktien-Dashboard)
 
-Stand: 31.12.2026, Version 104
+Stand: 31.12.2026, Version 105
+
+## Version 105 – feste Mischungen und ehrlichere Einschätzung
+- ✅ Neue Strategien `mixg` (80 % Welt, 15 % Gold, 5 % Bitcoin) und `mixh` (60 % Welt mit 2× Hebel, 40 % Gold), einmal im Jahr angeglichen. Bestehende Strategien unverändert.
+- ✅ Ehrlichkeits-Check dafür (`fix_check`): vier Prüfungen. Ohne Kauf- und Verkaufssignal gibt es keinen Zufallsvergleich, darum höchstens „knapp“. Echte Dollar-Reihen ab 2002, nach Steuern: Welt 7,5 % im Jahr (Rückgang 58), mixg 10,4 (50) = knapp, mixh 10,4 (60) = durchgefallen. mixg ohne Bitcoin ab 2014: 8,3 gegen 8,4 bei der Welt, der Vorsprung kommt dort also nur vom Bitcoin.
+- ✅ Einschätzung bei Einzelaktien: nur noch Trend und Qualität. „Stark“ = über der 200-Tage-Linie und Note ab 70, „Schwach“ = darunter und Note unter 35, sonst „Mittel“. Nicht mehr „Kaufen/Halten/Verkaufen“, denn sonst stünde bei rund 110 von 223 Aktien „Kaufen“. ETFs behalten die Trend-Regel. Die Hürden bleiben als Info.
+
+## Misch-Depot-Test (Tom, 31.12.2026, nur Auswertung, nichts gebaut)
+60 Mischungen und Regeln, Monatswerte in Euro, 10.000 € einmalig, einmal im Jahr zurück auf die Sollgewichte, nach 0,1 % Kosten und Steuer (ohne Vorabpauschale). Welt = MSCI World mit geschätzten Dividenden, ab 2008 ACWI. 2×-Fonds nachgebaut (gegen SSO und QLD geprüft). Rendite im Jahr | größter Rückgang:
+- Ab 1974: Welt 9,2 | −56 · Welt 80 Gold 20: 9,1 | −44 · Welt 2×: 11,0 | −87 · 60 % Welt 2× + 40 % Gold: 10,8 | −57, in allen fünf Jahrzehnten vor der Welt, aber nur mit Gold über etwa 4 % im Jahr; Zufallsprobe mit Mehrfach-Strafe nicht bestanden (p = 0,58) · 2× nur im Trend, sonst Gold: 12,1 | −56
+- Trendregeln sind wackelig: „2× im Trend, sonst Gold“ ab 2015 je nach Signal in Euro oder Dollar 8,0 oder 14,0 (Welt 10,2). Einen Monat später gehandelt schrumpft der Vorsprung ab 1974 auf gut 1 Punkt, Rückgang −82.
+- Ab Juli 1997: Welt 6,9 | −56 · Small Value 20 %: 7,7 · Schwellenländer 20 %: 6,8 · Immobilien 20 %: 7,4 · Anleihen 40 %: 6,2 | −33 · Nasdaq 50 %: 9,9 | −70
+- Ab November 2015: Welt 10,1 | −20 · 5 % Bitcoin: 16,8 | −21 · 80/15/5 Welt/Gold/Bitcoin: 17,2 | −18. Das meiste aus 2017; Start 2022: 9,1 gegen 9,8 bzw. 11,2.
+- Keine Mischung besteht in allen Zeiträumen die Zufallsprobe mit Mehrfach-Strafe.
+- ✅ Beide Vorschläge gebaut in Version 105 (Tom: „Mach einfach alles, was du für sinnvoll hältst.“)
 
 ## Version 104 – ehrlichere Aktienbewertung
 - ✅ erledigt: „Kaufzone“ heißt „günstiger als sonst“, „Verkaufszone“ heißt „teurer als sonst“, mit Hinweis „kein Kaufsignal“ bzw. „kein Verkaufssignal“. Rechenregeln und Strategien unverändert (Strategie „value“ nur umbenannt).
 - ✅ erledigt: Warnung „Umsatz schrumpft“ bei Aktien, die günstiger als sonst sind (Umsatz unter Vorjahr oder über 3 Jahre rückläufig): Liste, Aktienseite, Telegram, Paket 3.
 - ✅ erledigt: Bilanzposten, die mehr als 400 Tage hinter dem neuesten Abschluss liegen, zählen nicht mehr. Bei der SEC wird weitergesucht, wenn ein Begriff nicht mehr benutzt wird. Cashflow, Investitionen, Umsatz und Gewinn stammen aus demselben Zeitraum. Dadurch ändern sich viele Noten etwas (AMZN etwa 93 → 78). COP, ABNB, COIN melden Investitionen unter keinem passenden Begriff, dort bleibt der freie Cashflow leer.
-- 💡 offen: In den Einstellungen für Benachrichtigungen steht noch „Kaufzone“/„Verkaufszone“. Der Teil ist in allen drei Apps wortgleich, deshalb beim nächsten gemeinsamen Update in allen dreien ändern.
-- 💡 offen (Toms Entscheidung): Die Ampel der Einzelaktien (halten/kaufen/verkaufen) und die 3 Kauf-Hürden rechnen weiter mit günstig = gut, teuer = schlecht. Der Test spricht dagegen.
+- ✅ erledigt (Aktien 105, Krypto 174, Finanzen 64): In den Einstellungen für Benachrichtigungen stand noch „Kaufzone“/„Verkaufszone“. Der Teil ist in allen drei Apps wortgleich, deshalb beim nächsten gemeinsamen Update in allen dreien ändern.
+- ✅ erledigt in Version 105: Die Ampel der Einzelaktien (halten/kaufen/verkaufen) und die 3 Kauf-Hürden rechnen weiter mit günstig = gut, teuer = schlecht. Der Test spricht dagegen.
 
 ## Untersuchung zur Aktienbewertung (31.12.2026)
 Toms These: sehr gute Qualitätsaktien kaufen, wenn sie günstig sind, und lange halten. Nachgerechnet mit 90 US-Aktien der heutigen Liste, 2010–2026, alle drei Monate, nur damals veröffentlichte Zahlen, mit Dividenden, vor Steuern. Ergebnis nach 3 Jahren (in Klammern alle Aktien der Liste an denselben Tagen):
