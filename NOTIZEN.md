@@ -2,6 +2,15 @@
 
 Stand: 31.12.2026, Version 104
 
+## Misch-Depot-Test (Tom, 31.12.2026, nur Auswertung, nichts gebaut)
+60 Mischungen und Regeln, Monatswerte in Euro, 10.000 € einmalig, einmal im Jahr zurück auf die Sollgewichte, nach 0,1 % Kosten und Steuer (ohne Vorabpauschale). Welt = MSCI World mit geschätzten Dividenden, ab 2008 ACWI. 2×-Fonds nachgebaut (gegen SSO und QLD geprüft). Rendite im Jahr | größter Rückgang:
+- Ab 1974: Welt 9,2 | −56 · Welt 80 Gold 20: 9,1 | −44 · Welt 2×: 11,0 | −87 · 60 % Welt 2× + 40 % Gold: 10,8 | −57, in allen fünf Jahrzehnten vor der Welt, aber nur mit Gold über etwa 4 % im Jahr; Zufallsprobe mit Mehrfach-Strafe nicht bestanden (p = 0,58) · 2× nur im Trend, sonst Gold: 12,1 | −56
+- Trendregeln sind wackelig: „2× im Trend, sonst Gold“ ab 2015 je nach Signal in Euro oder Dollar 8,0 oder 14,0 (Welt 10,2). Einen Monat später gehandelt schrumpft der Vorsprung ab 1974 auf gut 1 Punkt, Rückgang −82.
+- Ab Juli 1997: Welt 6,9 | −56 · Small Value 20 %: 7,7 · Schwellenländer 20 %: 6,8 · Immobilien 20 %: 7,4 · Anleihen 40 %: 6,2 | −33 · Nasdaq 50 %: 9,9 | −70
+- Ab November 2015: Welt 10,1 | −20 · 5 % Bitcoin: 16,8 | −21 · 80/15/5 Welt/Gold/Bitcoin: 17,2 | −18. Das meiste aus 2017; Start 2022: 9,1 gegen 9,8 bzw. 11,2.
+- Keine Mischung besteht in allen Zeiträumen die Zufallsprobe mit Mehrfach-Strafe.
+- 💡 Vorschlag: „80 % Welt, 15 % Gold, 5 % Bitcoin“ und „60 % Welt 2×, 40 % Gold“ als neue Strategien daneben, mit Ehrlichkeits-Check. Noch keine Baufreigabe.
+
 ## Version 104 – ehrlichere Aktienbewertung
 - ✅ erledigt: „Kaufzone“ heißt „günstiger als sonst“, „Verkaufszone“ heißt „teurer als sonst“, mit Hinweis „kein Kaufsignal“ bzw. „kein Verkaufssignal“. Rechenregeln und Strategien unverändert (Strategie „value“ nur umbenannt).
 - ✅ erledigt: Warnung „Umsatz schrumpft“ bei Aktien, die günstiger als sonst sind (Umsatz unter Vorjahr oder über 3 Jahre rückläufig): Liste, Aktienseite, Telegram, Paket 3.
