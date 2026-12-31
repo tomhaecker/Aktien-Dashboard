@@ -1,6 +1,35 @@
 # Notizen – offene Punkte (Aktien-Dashboard)
 
-Stand: 30.12.2026, Version 103
+Stand: 31.12.2026, Version 104
+
+## Version 104 – ehrlichere Aktienbewertung
+- ✅ erledigt: „Kaufzone“ heißt „günstiger als sonst“, „Verkaufszone“ heißt „teurer als sonst“, mit Hinweis „kein Kaufsignal“ bzw. „kein Verkaufssignal“. Rechenregeln und Strategien unverändert (Strategie „value“ nur umbenannt).
+- ✅ erledigt: Warnung „Umsatz schrumpft“ bei Aktien, die günstiger als sonst sind (Umsatz unter Vorjahr oder über 3 Jahre rückläufig): Liste, Aktienseite, Telegram, Paket 3.
+- ✅ erledigt: Bilanzposten, die mehr als 400 Tage hinter dem neuesten Abschluss liegen, zählen nicht mehr. Bei der SEC wird weitergesucht, wenn ein Begriff nicht mehr benutzt wird. Cashflow, Investitionen, Umsatz und Gewinn stammen aus demselben Zeitraum. Dadurch ändern sich viele Noten etwas (AMZN etwa 93 → 78). COP, ABNB, COIN melden Investitionen unter keinem passenden Begriff, dort bleibt der freie Cashflow leer.
+- 💡 offen: In den Einstellungen für Benachrichtigungen steht noch „Kaufzone“/„Verkaufszone“. Der Teil ist in allen drei Apps wortgleich, deshalb beim nächsten gemeinsamen Update in allen dreien ändern.
+- 💡 offen (Toms Entscheidung): Die Ampel der Einzelaktien (halten/kaufen/verkaufen) und die 3 Kauf-Hürden rechnen weiter mit günstig = gut, teuer = schlecht. Der Test spricht dagegen.
+
+## Untersuchung zur Aktienbewertung (31.12.2026)
+Toms These: sehr gute Qualitätsaktien kaufen, wenn sie günstig sind, und lange halten. Nachgerechnet mit 90 US-Aktien der heutigen Liste, 2010–2026, alle drei Monate, nur damals veröffentlichte Zahlen, mit Dividenden, vor Steuern. Ergebnis nach 3 Jahren (in Klammern alle Aktien der Liste an denselben Tagen):
+- Qualität + günstig nach eigener KGV-Historie: 67 % (75 %). Schrumpft das Geschäft dabei: 41 % (73 %), schlecht in beiden Zeithälften.
+- Qualität + Wachstum (Umsatz über 3 % im Jahr): 90 % (71 %).
+- Qualität + Wachstum + mindestens 25 % unter dem Jahreshoch: 164 % (86 %), 71 % der Fälle besser als der All-World. Nur 30 Firmen, der Vorsprung kommt fast nur aus der zweiten Hälfte und von wenigen großen Gewinnern.
+- Grenzen: nur heutige Firmen (geschönt), Zeiträume überlappen sich, viele Varianten probiert.
+**Gegenprobe mit viel mehr Firmen (31.12.2026, Toms Frage): Der Rückschlag vom Hoch hält nicht.** 1.435 US-Firmen mit Kursen (Umsatz ab 1 Mrd. Dollar, ohne Banken und Immobilien, Bilanzen über die SEC-Schnittstelle „frames“), 2011–2026. Ergebnis nach 3 Jahren (in Klammern alle Firmen an denselben Tagen), dazu wie oft besser als der All-World:
+- Qualität + günstig nach eigener Historie: 43 % (55 %), 42 % der Fälle.
+- Qualität + Wachstum + 25 % unter dem Hoch: 57 % (65 %), 41 % der Fälle. Die +164 % oben waren Auswahl heutiger Gewinner.
+- Qualität + Wachstum + Kurs höchstens 5 % unter dem Hoch: 49 % (41 %), 59 % der Fälle, im Minus 20 % statt 29 %. In beiden Zeithälften und auch bei Firmen ab 10 Mrd. Umsatz (64 % der Fälle).
+- Qualität + teuer nach eigener Historie: 47 % (41 %), 59 % der Fälle.
+- Grenzen: Bei 31 % der Fälle fehlt der Kurs (Firmen, die es nicht mehr gibt), 2011–2014 fast die Hälfte. KGV-Historie nur genähert (Kurs ÷ Gewinn ohne Aktienzahl), Wochenkurse, vor Steuern und Kosten, viele Varianten probiert.
+**Depot-Test (31.12.2026):** dieselben 1.435 Firmen, je Regel 80 Depots mit 20 Aktien (Zufallsauswahl unter den Treffern, versetzter Start), nach 0,1 % Kosten und Steuer, freies Geld im All-World. Vorsprung vor dem All-World in Punkten je Jahr: ganze Zeit ab 2012 | bis Mitte 2019 | seit Mitte 2019.
+- irgendwelche Firmen: +0,4 | +2,9 | −0,2 · Qualität + Wachstum: +1,5 | +4,8 | −1,3
+- dazu nahe am Hoch: +3,0 | +7,3 | −3,0 · statt dessen nach 5–12 % Rücksetzer: +1,9 | +5,1 | −3,1
+- nahe am Hoch mit Stopp 15 / 20 / 30 %: −0,4 / +0,5 / +1,3, seit Mitte 2019 −6,3 / −4,6 / −4,5
+- nahe am Hoch + starke Branche: +4,4 | +7,4 | −3,2 · + Quartalsgewinn über 15 % höher als im Vorjahr: +2,0 | +5,0 | −2,0 · mit beidem und stärker als der Markt: +2,9 | +5,1 | −3,5
+- Nur ab 10 Mrd. Umsatz mit allen Filtern auch seit Mitte 2019 vorn (+1,9), aber meist nur drei Treffer gleichzeitig. Kein Beleg.
+- Fazit: Der Vorsprung stammt aus den Jahren vor 2019, in denen auch die meisten Kurse verschwundener Firmen fehlen. Frühere Analystenschätzungen gibt es nicht kostenlos, nicht getestet.
+- Verworfen: neue Kaufnote (Hauptnote): Qualität, Wachstum, Kursstärke (nah am Hoch); Warnung „günstig, aber schwach“; Zusatz, dass „teuer“ kein Verkaufssignal ist.
+- Neue Strategie nach dieser Regel: nach dem Depot-Test nicht gebaut.
 
 ## Version 103 – geschätzter Einstandspreis der Aktionäre
 - ✅ erledigt: Lila Linie im Kurs-Chart jeder Aktie (Ersatz für den Realized Price), dazu 30 % darunter. Täglicher Umschlag (Handelsmenge ÷ Aktienzahl) zieht den Durchschnitt zum Tageskurs; gezählt wird ein Drittel (Annahme). Aktienzahl aus den Bilanzen, höchstens alle 30 Tage neu (`data/aktienzahl.json`), rückwirkend immer die heutige Zahl.
