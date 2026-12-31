@@ -1,8 +1,15 @@
 # Notizen – offene Punkte (Aktien-Dashboard)
 
-Stand: 30.12.2026, Version 103
+Stand: 31.12.2026, Version 104
 
-## Sammelliste für Version 104 – bessere Aktienbewertung (Tom, 31.12.2026, noch keine Baufreigabe)
+## Version 104 – ehrlichere Aktienbewertung
+- ✅ erledigt: „Kaufzone“ heißt „günstiger als sonst“, „Verkaufszone“ heißt „teurer als sonst“, mit Hinweis „kein Kaufsignal“ bzw. „kein Verkaufssignal“. Rechenregeln und Strategien unverändert (Strategie „value“ nur umbenannt).
+- ✅ erledigt: Warnung „Umsatz schrumpft“ bei Aktien, die günstiger als sonst sind (Umsatz unter Vorjahr oder über 3 Jahre rückläufig): Liste, Aktienseite, Telegram, Paket 3.
+- ✅ erledigt: Bilanzposten, die mehr als 400 Tage hinter dem neuesten Abschluss liegen, zählen nicht mehr. Bei der SEC wird weitergesucht, wenn ein Begriff nicht mehr benutzt wird. Cashflow, Investitionen, Umsatz und Gewinn stammen aus demselben Zeitraum. Dadurch ändern sich viele Noten etwas (AMZN etwa 93 → 78). COP, ABNB, COIN melden Investitionen unter keinem passenden Begriff, dort bleibt der freie Cashflow leer.
+- 💡 offen: In den Einstellungen für Benachrichtigungen steht noch „Kaufzone“/„Verkaufszone“. Der Teil ist in allen drei Apps wortgleich, deshalb beim nächsten gemeinsamen Update in allen dreien ändern.
+- 💡 offen (Toms Entscheidung): Die Ampel der Einzelaktien (halten/kaufen/verkaufen) und die 3 Kauf-Hürden rechnen weiter mit günstig = gut, teuer = schlecht. Der Test spricht dagegen.
+
+## Untersuchung zur Aktienbewertung (31.12.2026)
 Toms These: sehr gute Qualitätsaktien kaufen, wenn sie günstig sind, und lange halten. Nachgerechnet mit 90 US-Aktien der heutigen Liste, 2010–2026, alle drei Monate, nur damals veröffentlichte Zahlen, mit Dividenden, vor Steuern. Ergebnis nach 3 Jahren (in Klammern alle Aktien der Liste an denselben Tagen):
 - Qualität + günstig nach eigener KGV-Historie: 67 % (75 %). Schrumpft das Geschäft dabei: 41 % (73 %), schlecht in beiden Zeithälften.
 - Qualität + Wachstum (Umsatz über 3 % im Jahr): 90 % (71 %).
@@ -21,9 +28,8 @@ Toms These: sehr gute Qualitätsaktien kaufen, wenn sie günstig sind, und lange
 - nahe am Hoch + starke Branche: +4,4 | +7,4 | −3,2 · + Quartalsgewinn über 15 % höher als im Vorjahr: +2,0 | +5,0 | −2,0 · mit beidem und stärker als der Markt: +2,9 | +5,1 | −3,5
 - Nur ab 10 Mrd. Umsatz mit allen Filtern auch seit Mitte 2019 vorn (+1,9), aber meist nur drei Treffer gleichzeitig. Kein Beleg.
 - Fazit: Der Vorsprung stammt aus den Jahren vor 2019, in denen auch die meisten Kurse verschwundener Firmen fehlen. Frühere Analystenschätzungen gibt es nicht kostenlos, nicht getestet.
-- 💡 Neue Kaufnote (Hauptnote, nach dem Depot-Test nicht mehr empfohlen): Qualität, Wachstum, Kursstärke (nah am Hoch); Warnung „günstig, aber schwach“; Zusatz, dass „teuer“ kein Verkaufssignal ist.
-- 💡 Neue Strategie daneben nach dieser Regel, mit Ehrlichkeits-Check nach Kosten und Steuer.
-- 🐞 Datenfehler: veraltete Investitionen bei 16 Aktien (z. B. NVDA von 2012, AMZN) verfälschen den freien Cashflow; Bruttomarge kleiner als operative Marge bei 7 Aktien (AMZN, NFLX, ORCL, BA, CAT, RTX, DE); Schuldenquote TMUS 4,8 % unglaubwürdig. 47 von 223 Aktien haben eine Note ab 90, sie trennt kaum.
+- Verworfen: neue Kaufnote (Hauptnote): Qualität, Wachstum, Kursstärke (nah am Hoch); Warnung „günstig, aber schwach“; Zusatz, dass „teuer“ kein Verkaufssignal ist.
+- Neue Strategie nach dieser Regel: nach dem Depot-Test nicht gebaut.
 
 ## Version 103 – geschätzter Einstandspreis der Aktionäre
 - ✅ erledigt: Lila Linie im Kurs-Chart jeder Aktie (Ersatz für den Realized Price), dazu 30 % darunter. Täglicher Umschlag (Handelsmenge ÷ Aktienzahl) zieht den Durchschnitt zum Tageskurs; gezählt wird ein Drittel (Annahme). Aktienzahl aus den Bilanzen, höchstens alle 30 Tage neu (`data/aktienzahl.json`), rückwirkend immer die heutige Zahl.
