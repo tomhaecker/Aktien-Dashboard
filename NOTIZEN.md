@@ -2,6 +2,16 @@
 
 Stand: 30.12.2026, Version 103
 
+## Sammelliste für Version 104 – bessere Aktienbewertung (Tom, 31.12.2026, noch keine Baufreigabe)
+Toms These: sehr gute Qualitätsaktien kaufen, wenn sie günstig sind, und lange halten. Nachgerechnet mit 90 US-Aktien der heutigen Liste, 2010–2026, alle drei Monate, nur damals veröffentlichte Zahlen, mit Dividenden, vor Steuern. Ergebnis nach 3 Jahren (in Klammern alle Aktien der Liste an denselben Tagen):
+- Qualität + günstig nach eigener KGV-Historie: 67 % (75 %). Schrumpft das Geschäft dabei: 41 % (73 %), schlecht in beiden Zeithälften.
+- Qualität + Wachstum (Umsatz über 3 % im Jahr): 90 % (71 %).
+- Qualität + Wachstum + mindestens 25 % unter dem Jahreshoch: 164 % (86 %), 71 % der Fälle besser als der All-World. Nur 30 Firmen, der Vorsprung kommt fast nur aus der zweiten Hälfte und von wenigen großen Gewinnern.
+- Grenzen: nur heutige Firmen (geschönt), Zeiträume überlappen sich, viele Varianten probiert.
+- 💡 Neue Kaufnote daneben: Qualität, Wachstum, Rückschlag vom Hoch; Warnung „günstig, aber schrumpft“; Zusatz, dass „teuer“ kein Verkaufssignal ist (Zonen-Test: teure Aktien liefen danach weiter besser).
+- 💡 Neue Strategie daneben nach dieser Regel, mit Ehrlichkeits-Check nach Kosten und Steuer.
+- 🐞 Datenfehler: veraltete Investitionen bei 16 Aktien (z. B. NVDA von 2012, AMZN) verfälschen den freien Cashflow; Bruttomarge kleiner als operative Marge bei 7 Aktien (AMZN, NFLX, ORCL, BA, CAT, RTX, DE); Schuldenquote TMUS 4,8 % unglaubwürdig. 47 von 223 Aktien haben eine Note ab 90, sie trennt kaum.
+
 ## Version 103 – geschätzter Einstandspreis der Aktionäre
 - ✅ erledigt: Lila Linie im Kurs-Chart jeder Aktie (Ersatz für den Realized Price), dazu 30 % darunter. Täglicher Umschlag (Handelsmenge ÷ Aktienzahl) zieht den Durchschnitt zum Tageskurs; gezählt wird ein Drittel (Annahme). Aktienzahl aus den Bilanzen, höchstens alle 30 Tage neu (`data/aktienzahl.json`), rückwirkend immer die heutige Zahl.
 - ETFs und Werte ohne passende Aktienzahl (BRK-B, AIR.DE, RHHVF, TM) bekommen eine grobe Linie nur aus dem Kurs (je Tag 0,36/252 Richtung Tageskurs; bei Aktien im Mittel 8 % neben der genaueren Linie). Nur Anzeige, die Strategie nutzt sie nicht.
