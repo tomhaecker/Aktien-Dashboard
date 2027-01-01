@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 105 – 31.12.2026 22:30
-APP_VERSION = "105 (31.12.2026 22:30)"
+# Aktien-Dashboard – Version 106 – 01.01.2027 23:13
+APP_VERSION = "106 (01.01.2027 23:13)"
 
 # ------------------------------------------------------------------ Kursarchiv (Minutenkurse) – eigener kleiner Lauf, nur Python-Bordmittel (v62/v130, v63/v131: Alpaca + schlanker Abruf)
 #   Aufruf: python3 update.py --archiv <ordner>   (Steuerdatei .github/workflows/kurse.yml, einmal täglich)
@@ -2933,8 +2933,338 @@ def ds_main():
     log(f"Gegenprobe datasets: {len(DSX['v'])} Reihen, {len(DSX['l'])} lange Historien" + (", " + "; ".join(DSX["err"]) if DSX["err"] else ""))
 
 
+# ------------------------------------------------------------------ v106: KI-Check
+# Einschätzung von Claude, Stand KI_STAND, keine Messung. Je Zeile: Kürzel | nutzt KI selbst (0–10) | verdient am KI-Boom und hängt daran (0–10) | Gefahr durch KI (0–10) | Sicherheit 1–3 | Begründung
+# Zählt bei keiner Einschätzung und keiner Strategie mit. Beim Erneuern: alte Noten samt KI_STAND in KI_ALT (siehe NOTIZEN.md) übernehmen, damit sich später prüfen lässt, ob sie stimmten.
+KI_STAND = "2027-01-01"
+KI_TXT = """
+AAPL|5|4|3|2|KI macht iPhone und Dienste nützlicher, Apple verkauft aber kaum eigene KI. Risiko: neue KI-Geräte oder Assistenten umgehen das iPhone.
+MSFT|7|9|4|2|Verkauft KI über Cloud und Office und nutzt sie selbst stark. Hohe Ausgaben für Rechenzentren, bei einem Platzen des Booms klar betroffen.
+NVDA|5|10|3|3|Verkauft die wichtigsten KI-Chips. Lebt fast ganz vom KI-Ausbau: Sparen die großen Kunden, fällt der Gewinn schnell.
+ADBE|5|5|7|2|Bild- und Videobearbeitung kann KI zum Teil ersetzen. Adobe baut KI selbst ein, muss aber beweisen, dass Kunden weiter so viel zahlen.
+CRM|6|5|7|2|Weniger Büroarbeit heißt weniger verkaufte Nutzer-Zugänge. Eigene KI-Helfer können das ausgleichen, sicher ist das nicht.
+INTC|4|5|4|2|Will als Chip-Fertiger vom KI-Bedarf profitieren, liegt bei KI-Chips aber weit hinten.
+AMD|5|9|3|2|Zweiter großer Anbieter von KI-Chips nach NVIDIA. Hängt stark am Ausbau der Rechenzentren.
+AVGO|5|9|3|2|Baut KI-Chips nach Maß für die großen Cloud-Firmen. Wenige Großkunden, daher empfindlich, wenn der Boom nachlässt.
+ORCL|5|8|4|2|Vermietet Rechenzentren an KI-Firmen und hat dafür viele Schulden gemacht. Gut im Boom, riskant danach.
+IBM|6|5|5|2|Hilft Firmen beim Einführen von KI und spart selbst Verwaltung. Teile der Beratung und alter Software kann KI ersetzen.
+CSCO|5|6|2|2|Liefert Netzwerktechnik für Rechenzentren, das Grundgeschäft läuft auch ohne KI.
+QCOM|4|5|2|2|Chips für KI direkt auf dem Handy. Das hilft, ändert das Geschäft aber nicht grundlegend.
+PLTR|6|9|4|2|Verkauft Software, mit der Firmen und Behörden KI einsetzen. Der hohe Kurs setzt viel voraus.
+SAP.DE|6|5|5|2|Die Daten der Kunden liegen fest bei SAP, das schützt. KI-Helfer bringen Zusatzumsatz, Abrechnung je Nutzer gerät unter Druck.
+IFX.DE|4|6|2|2|Liefert Stromversorgung für KI-Rechenzentren, das meiste Geschäft ist aber Auto und Industrie.
+ASML.AS|5|8|1|3|Ohne die Maschinen von ASML gibt es keine modernen KI-Chips. Kaum ersetzbar, schwankt aber mit dem Chip-Ausbau.
+TSM|5|9|2|3|Fertigt fast alle wichtigen KI-Chips, egal wer das Rennen gewinnt. Hängt am Ausbau und an der Lage in Taiwan.
+1810.HK|5|3|3|1|Nutzt KI in Handys, Hausgeräten und Autos. Kein klarer Vorsprung gegenüber anderen.
+TXN|4|3|1|2|Einfache Chips für Industrie und Autos. KI ist hier nur ein kleiner Rückenwind.
+MU|4|9|2|2|Speicher für KI-Chips ist sehr gefragt. Speicher war aber immer ein Auf und Ab, ein Ende des Booms trifft hart.
+ACN|6|6|7|2|Verkauft Beratung und Programmierstunden, und genau die kann KI verkürzen. Gleichzeitig gibt es viele Aufträge zum Einführen von KI.
+NOW|7|6|5|2|Automatisiert Abläufe in Firmen, KI passt gut dazu. Abrechnung je Nutzer bleibt das Risiko.
+INTU|6|4|7|2|Steuer und Buchhaltung kann KI immer besser selbst. Vertrauen und Kundendaten schützen noch.
+AMAT|5|8|1|2|Maschinen für die Chip-Herstellung, profitiert vom Ausbau neuer Werke.
+LRCX|5|8|1|2|Maschinen für Chips und vor allem Speicher. Starker Rückenwind, aber sehr schwankend.
+DSY.PA|5|4|4|2|Konstruktions-Software für Flugzeuge und Autos. Tief in den Abläufen der Kunden, KI ist Hilfe und Konkurrenz zugleich.
+STMPA.PA|4|4|2|2|Chips für Autos und Industrie, etwas Geschäft mit Rechenzentren.
+INFY|6|4|8|2|Lebt vom Verkauf vieler Programmierstunden. KI macht diese Arbeit schneller und billiger.
+CDNS|6|8|3|2|Software zum Entwerfen von Chips. Mehr KI-Chips heißt mehr Bedarf, KI macht die Werkzeuge noch besser.
+GRAB|6|2|3|2|Fahrten, Essen und Zahlungen in Südostasien. KI hilft bei Routen, Betrug und Kundendienst.
+SNOW|5|7|5|2|KI braucht geordnete Daten, das hilft Snowflake. Starke Konkurrenz durch die großen Cloud-Anbieter.
+SMCI|3|10|4|2|Baut Server für KI mit kleiner Gewinnspanne. Hängt fast ganz am Boom und ist leicht austauschbar.
+AMZN|9|8|2|3|Nutzt KI und Roboter in Lagern, Lieferung und Werbung und verkauft KI über die Cloud. Gewinnt auf beiden Wegen.
+TSLA|6|6|3|1|Die Hoffnung ist selbstfahrendes Auto und Roboter. Davon steckt schon viel im Kurs, bewiesen ist wenig.
+HD|6|1|2|2|Bessere Lagerhaltung, Beratung und Lieferung durch KI. Das Kerngeschäft Baumarkt ersetzt sie nicht.
+MCD|6|1|1|2|KI hilft bei Bestellung, Personalplanung und Werbung. Essen bleibt Essen, kaum Gefahr.
+NKE|5|1|2|2|Hilft bei Design, Lager und Werbung. Entscheidend bleibt, ob die Marke gefragt ist.
+MBG.DE|5|2|3|2|Spart in Entwicklung und Verwaltung. Beim selbstfahrenden Auto droht Abhängigkeit von Tech-Firmen.
+BMW.DE|5|2|3|2|Spart in Entwicklung und Werken. Software im Auto wird wichtiger, da sind andere teils weiter.
+VOW3.DE|6|2|4|2|Sehr viele Beschäftigte in Büro und Entwicklung, also viel Sparpotenzial. Umsetzung ist zäh, Software war bisher die Schwäche.
+ADS.DE|5|1|2|2|Besserer Einkauf, weniger Restposten, billigere Werbung. Die Marke entscheidet.
+CON.DE|4|1|3|1|Hilft in der Fertigung, ändert das Reifengeschäft aber wenig.
+ZAL.DE|7|1|5|2|KI senkt Kosten für Bilder, Größenberatung und Retouren. Gefahr: KI-Assistenten suchen selbst den günstigsten Händler.
+MC.PA|3|1|1|2|Luxus lebt von Marke und Handwerk. KI hilft nur am Rand.
+BABA|6|7|4|2|Eigene KI und Cloud in China, dazu KI im Handel. Harte Konkurrenz und Politik als Risiko.
+TM|5|2|2|2|Sparsame Abläufe, KI verbessert Werke und Entwicklung weiter.
+SONY|5|3|4|2|Spiele, Musik und Filme entstehen billiger. Gleichzeitig kann jeder mehr Inhalte herstellen.
+LOW|6|1|2|2|Wie Home Depot: bessere Lager, Beratung und Personalplanung.
+SBUX|5|1|1|2|Hilft bei Bestellung, Schichten und Warteschlangen. Kein Ersatz für das Café.
+BKNG|7|2|6|2|Kundendienst und Werbung werden billiger. Gefahr: KI-Assistenten buchen Reisen direkt, ohne die Plattform.
+TJX|4|1|1|2|Schnäppchen suchen im Laden ist schwer zu ersetzen. KI hilft beim Einkauf und Verteilen.
+GM|5|2|3|2|Spart in Entwicklung und Büro. Selbstfahren bleibt teuer und offen.
+F|5|1|3|2|Spart in Entwicklung und Büro, schwache Gewinnspanne macht Einsparungen wertvoll.
+RACE.MI|3|1|1|2|Luxus und knappe Stückzahlen. KI spielt kaum eine Rolle.
+RMS.PA|2|1|1|3|Handarbeit und Marke. Von KI so gut wie nicht betroffen.
+ITX.MC|7|1|2|2|Schnelle Mode lebt von guter Planung. KI verbessert Nachfrage, Lager und Lieferung direkt.
+PUM.DE|4|1|3|1|Kann Kosten sparen, das eigentliche Problem ist aber die Nachfrage.
+1211.HK|6|3|2|2|Viel eigene Fertigung und Entwicklung, KI hilft bei beidem. Harter Preiskampf bleibt.
+ABNB|7|1|5|2|Kundendienst und Entwicklung werden billiger. Das Angebot an Wohnungen schützt, KI-Assistenten könnten aber die Suche übernehmen.
+UA|4|1|3|1|Einsparungen helfen, lösen aber das Marken-Problem nicht.
+JD|7|3|3|2|Viel eigene Logistik mit Robotern und KI. Kleine Gewinnspanne, daher wirken Einsparungen stark.
+XPEV|5|4|4|1|Setzt auf selbstfahrende Technik. Noch junges Geschäft, viel Konkurrenz.
+LULU|5|1|2|2|Hilft bei Lager und Werbung. Marke und Nachfrage entscheiden.
+GOOGL|8|9|6|2|Sehr starke eigene KI, Cloud und Chips. Gleichzeitig greift KI die klassische Suche an, mit der das meiste Geld verdient wird.
+GOOG|8|9|6|2|Sehr starke eigene KI, Cloud und Chips. Gleichzeitig greift KI die klassische Suche an, mit der das meiste Geld verdient wird.
+META|9|6|3|2|KI macht Werbung treffsicherer und hält Nutzer länger fest, das zeigt sich direkt im Umsatz. Sehr hohe Ausgaben für Rechenzentren.
+DIS|5|1|5|2|Filme und Effekte werden billiger, aber auch für alle anderen. Parks und bekannte Figuren schützen.
+NFLX|7|1|4|2|Bessere Empfehlungen, Werbung und billigere Produktion. Gefahr: viel mehr kostenlose KI-Videos um die Zeit der Zuschauer.
+DTE.DE|7|2|1|2|Viel Kundendienst und Technik-Planung, die KI günstiger macht. Das Netz selbst braucht jeder.
+0700.HK|7|5|3|2|KI verbessert Werbung und Spiele-Entwicklung. Riesige Nutzerbasis in China schützt.
+T|7|1|1|2|Kundendienst, Netzplanung und Verwaltung lassen sich gut automatisieren. Hohe Schulden.
+VZ|7|1|1|2|Kundendienst, Netzplanung und Verwaltung lassen sich gut automatisieren. Hohe Schulden.
+CMCSA|6|1|3|2|Günstigerer Kundendienst. Kabelfernsehen schrumpft unabhängig von KI.
+TMUS|7|1|1|2|Nutzt KI schon für Netz und Kundendienst und wächst dabei.
+VOD.L|7|1|1|2|Viel Kundendienst und Verwaltung, kleine Gewinnspanne: Einsparungen wirken stark.
+ORA.PA|6|1|1|2|Viel Personal in Verwaltung und Technik, Einsparungen brauchen in Frankreich aber Zeit.
+TME|5|1|5|2|Bessere Empfehlungen. KI-Musik könnte die Rechte entwerten.
+XOM|5|2|1|2|KI hilft bei Bohrung und Wartung, mehr Strombedarf hilft dem Gas. Der Ölpreis entscheidet.
+CVX|5|3|1|2|KI hilft bei Bohrung und Wartung, will auch Gasstrom an Rechenzentren liefern.
+TTE.PA|5|2|1|2|KI hilft bei Förderung und Stromhandel. Der Ölpreis entscheidet.
+COP|5|1|1|2|Günstigere Bohrungen durch bessere Auswertung. Der Ölpreis entscheidet.
+SLB|6|3|2|2|Verkauft Auswertung und KI-Werkzeuge an Ölfirmen.
+EOG|5|1|1|2|Günstigere Bohrungen durch bessere Auswertung. Der Ölpreis entscheidet.
+OXY|4|1|1|2|Etwas günstigere Förderung. Ölpreis und Schulden entscheiden.
+PSX|4|1|1|2|Bessere Steuerung der Raffinerien, sonst wenig Einfluss.
+MPC|4|1|1|2|Bessere Steuerung der Raffinerien, sonst wenig Einfluss.
+SHEL.L|5|2|1|2|KI hilft bei Förderung, Wartung und Handel. Der Ölpreis entscheidet.
+BP.L|5|2|1|2|Will Kosten deutlich senken, KI hilft dabei. Der Ölpreis entscheidet.
+ENI.MI|4|2|1|2|KI hilft bei der Suche nach Gas und Öl. Der Ölpreis entscheidet.
+EQNR.OL|4|1|1|2|KI hilft bei Förderung und Wartung. Der Gaspreis entscheidet.
+BRK-B|5|2|2|2|Versicherung, Bahn und Strom können sparen. Breit verteilt, daher wenig Gefahr.
+JPM|8|2|2|3|Gibt sehr viel für Technik aus und nutzt KI schon breit bei Betrug, Kundendienst und Verwaltung.
+V|6|2|3|2|KI erkennt Betrug besser. Gefahr wären neue Zahlwege, die KI-Assistenten direkt nutzen.
+MA|6|2|3|2|KI erkennt Betrug besser. Gefahr wären neue Zahlwege, die KI-Assistenten direkt nutzen.
+BAC|8|1|2|3|Automatisiert viele Abläufe und kommt schon mit weniger Personal aus.
+ALV.DE|8|1|2|2|Schäden, Anträge und Kundendienst sind viel Schreibarbeit, genau das kann KI. Großer Hebel auf den Gewinn.
+MUV2.DE|6|1|2|2|Bessere Risiko-Rechnung und weniger Verwaltung. Kapital und Vertrauen schützen.
+DBK.DE|7|1|3|2|Hohe Kosten im Verhältnis zum Ertrag, Einsparungen wirken deshalb stark.
+DB1.DE|6|2|3|2|Börse und Verwahrung sind geschützt. Daten und Software können unter Druck kommen.
+PAH3.DE|3|1|4|2|Hängt fast ganz an Volkswagen, selbst kaum betroffen.
+HNR1.DE|5|1|2|2|Sehr schlanke Firma, daher weniger zu sparen. Bessere Risiko-Rechnung hilft.
+CBK.DE|7|1|3|2|Viel Verwaltung und Filialgeschäft, hoher Spar-Hebel.
+WFC|8|1|2|2|Viel Personal in der Verwaltung, baut seit Jahren ab. KI beschleunigt das.
+GS|7|3|3|2|Viel teure Denkarbeit, die KI beschleunigt. Dazu Gebühren für die Finanzierung von Rechenzentren.
+MS|7|2|4|2|KI nimmt Beratern Schreibarbeit ab. Langfristig könnten KI-Berater günstiger anbieten.
+C|8|1|3|2|Mitten im großen Umbau mit viel Handarbeit in der Verwaltung. Hohes Sparpotenzial, aber schwierige Umsetzung.
+AXP|7|1|2|2|Viel Kundendienst und Betrugserkennung, beides kann KI gut.
+BLK|7|2|3|2|Verwaltet mehr Geld mit gleich viel Personal. Eigene Software ist ein Vorteil.
+SCHW|7|1|5|2|Kundendienst wird billiger. KI-Berater könnten Gebühren drücken und Kunden ihr Bargeld besser anlegen lassen.
+HSBA.L|7|1|3|2|Sehr viel Verwaltung in vielen Ländern, großes Sparpotenzial.
+BNP.PA|7|1|3|2|Viel Verwaltung, KI senkt Kosten. In Frankreich geht Abbau langsamer.
+SAN.MC|7|1|3|2|Baut eine gemeinsame Technik für alle Länder, KI passt gut dazu.
+CS.PA|7|1|2|2|Schäden und Anträge schneller bearbeiten, weniger Betrug.
+UBSG.SW|7|1|3|2|Spart gerade nach der Übernahme der Credit Suisse, KI hilft dabei.
+INGA.AS|7|1|3|2|Schon sehr digital, KI ersetzt viel Kundendienst und Prüfung.
+HDB|6|1|2|2|Wachsender Markt, KI senkt Kosten je Kunde. Löhne sind dort aber niedrig.
+PYPL|6|1|5|2|Weniger Betrug und Kundendienst-Kosten. KI-Assistenten könnten andere Zahlwege bevorzugen.
+CRCL|4|4|3|1|KI-Programme könnten mit digitalen Dollars zahlen. Das ist bisher vor allem Hoffnung.
+COIN|6|2|3|2|Kundendienst und Entwicklung werden billiger. Der Kryptomarkt entscheidet.
+JNJ|6|1|1|2|Schnellere Forschung, weniger Verwaltung. Wirkung bei Medikamenten erst in Jahren.
+UNH|8|1|3|2|Abrechnung und Prüfung sind viel Schreibarbeit, kleine Gewinnspanne: Einsparungen wirken stark. Politik könnte KI-Ablehnungen einschränken.
+LLY|7|2|1|2|Investiert stark in KI für neue Wirkstoffe. Der Erfolg hängt heute an den Abnehm-Mitteln.
+ABBV|6|1|1|2|Schnellere Forschung und weniger Verwaltung, Wirkung eher langfristig.
+PFE|6|1|1|2|Sparprogramm läuft, KI hilft in Forschung und Verwaltung.
+MRK|6|1|1|2|Schnellere Forschung, Wirkung eher langfristig. Auslaufende Patente sind wichtiger.
+BAYN.DE|6|1|1|2|Viel Verwaltung und hohe Schulden, Einsparungen helfen. Klagen sind das größere Thema.
+SHL.DE|7|3|1|2|KI wertet Bilder aus und macht Geräte wertvoller. Die Geräte selbst ersetzt sie nicht.
+MRK.DE|5|3|1|2|Material für Chips und Labore, dazu schnellere Forschung.
+FRE.DE|6|1|1|2|Krankenhäuser haben viel Schreibarbeit und knappes Personal, KI entlastet.
+NOVO-B.CO|6|1|1|2|Hilft in Forschung und Verwaltung. Der Wettbewerb bei Abnehm-Mitteln entscheidet.
+RHHVF|7|2|1|2|Medikamente und Diagnostik aus einer Hand, viele Daten für KI.
+TMO|5|3|2|2|Liefert Labor-Ausrüstung. Mehr Forschung durch KI hilft, weniger echte Versuche würden schaden.
+ABT|5|1|1|2|Bessere Auswertung von Messgeräten, sonst wenig Einfluss.
+MDT|5|1|1|2|KI in Geräten und weniger Verwaltung, Wirkung mäßig.
+AMGN|6|1|1|2|Viele eigene Gen-Daten für die Suche nach Wirkstoffen, Wirkung eher langfristig.
+BMY|6|1|1|2|Hohe Kosten und auslaufende Patente, Einsparungen helfen.
+GILD|5|1|1|2|Schnellere Forschung, Wirkung eher langfristig.
+ISRG|7|3|1|2|Operationsroboter werden mit KI besser. Eigene Daten aus Millionen Eingriffen sind ein Vorsprung.
+DHR|5|2|2|2|Labor-Ausrüstung, KI beschleunigt die Forschung der Kunden.
+CVS|8|1|2|2|Versicherung und Apotheken mit viel Schreibarbeit und kleiner Gewinnspanne, hoher Hebel.
+AZN.L|7|1|1|2|Nutzt KI breit in der Forschung, Wirkung eher langfristig.
+NOVN.SW|6|1|1|2|Schnellere Forschung und weniger Verwaltung.
+SAN.PA|6|1|1|2|Setzt erklärtermaßen stark auf KI in der Forschung, Ergebnisse brauchen Zeit.
+SRT3.DE|4|2|1|2|Ausrüstung für Medikamenten-Herstellung, KI hilft nur am Rand.
+CLABF|1|1|2|1|Sehr kleine Firma, KI spielt keine Rolle. Das Überleben hängt an frischem Geld.
+TXG|4|4|2|1|KI in der Biologie braucht viele Messdaten, das könnte helfen. Kunden sparen derzeit.
+PACB|4|4|2|1|KI in der Biologie braucht viele Gen-Daten, das könnte helfen. Verluste sind das größere Risiko.
+WEED.TO|2|1|1|1|Cannabis-Firma mit Verlusten, KI ändert daran wenig.
+TLRY|2|1|1|1|Cannabis und Getränke, KI ändert daran wenig.
+HIMS|7|1|4|2|Online-Arztpraxis, KI kann viele Gespräche übernehmen. Die gleiche Idee können andere aber leicht kopieren.
+BA|5|1|1|2|Viele teure Ingenieur-Stunden, KI kann helfen. Qualität und Sicherheit gehen vor.
+SIE.DE|7|6|2|2|Verkauft Automatisierung, Software und Technik für Rechenzentren und nutzt KI in den eigenen Werken.
+DHL.DE|7|1|2|2|Viel Personal in Lagern und Büro, KI und Roboter sparen Kosten.
+ENR.DE|4|8|1|2|Rechenzentren brauchen Strom, Gasturbinen und Netze. Lässt der KI-Ausbau nach, fehlen Aufträge.
+MTX.DE|4|1|1|2|Triebwerke und Wartung, KI hilft nur am Rand.
+RHM.DE|5|3|1|2|KI in Waffen und Aufklärung, die Nachfrage kommt aber von der Politik.
+DTG.DE|5|2|3|2|Selbstfahrende Lkw könnten ein großes Geschäft werden, aber auch neue Gegner bringen.
+BNR.DE|6|1|2|2|Händler mit viel Büroarbeit und kleiner Gewinnspanne, Einsparungen wirken stark.
+AIR.DE|5|1|1|2|Viele teure Ingenieur-Stunden, volle Auftragsbücher.
+CAT|5|7|1|2|Liefert Strom-Aggregate für Rechenzentren und selbstfahrende Bergbau-Fahrzeuge.
+HON|6|4|2|2|Automatisierung für Gebäude und Fabriken, KI macht die Technik wertvoller.
+GE|5|2|1|2|Triebwerke mit langen Wartungsverträgen, KI verbessert die Wartung.
+UNP|6|1|1|2|Bahnnetz ist kaum ersetzbar, KI verbessert Fahrpläne und Wartung.
+UPS|7|1|2|2|Viel Personal und kleine Gewinnspanne, Lager werden stark automatisiert.
+LMT|5|2|1|2|KI in Waffen und weniger Ingenieur-Stunden. Der Staat zahlt oft nach Kosten, das begrenzt den Gewinn.
+RTX|5|2|1|2|Weniger Büro- und Ingenieur-Stunden, volle Auftragsbücher.
+DE|7|3|1|2|Selbstfahrende Traktoren und gezieltes Spritzen sind echte KI-Produkte.
+MMM|5|2|1|2|Viel Verwaltung und Forschung, Einsparungen möglich.
+SU.PA|6|8|1|2|Stromtechnik für Rechenzentren ist ein großer Wachstumstreiber. Ohne KI-Ausbau langsamer.
+DG.PA|4|3|1|2|Baut auch Stromnetze und Rechenzentren. Mautstraßen sind unabhängig von KI.
+SAF.PA|4|1|1|2|Triebwerke und Wartung, KI hilft nur am Rand.
+ABBN.SW|6|7|1|2|Stromtechnik für Rechenzentren und Automatisierung in Fabriken.
+BAS.DE|5|1|1|2|Hilft in Forschung und Anlagensteuerung. Energiepreise und Nachfrage entscheiden.
+HEI.DE|4|2|1|2|Bessere Steuerung der Öfen. Bau von Rechenzentren hilft etwas.
+SY1.DE|5|1|1|2|KI hilft beim Entwickeln neuer Düfte und Aromen.
+LIN|5|2|1|2|Industriegase, auch für Chip-Werke. Sehr stabil, KI hilft bei der Steuerung.
+SHW|6|1|1|2|Viele Läden und viel Verwaltung, Einsparungen spürbar. Farbe braucht es weiter.
+APD|4|1|1|2|Industriegase, KI hilft bei der Steuerung.
+FCX|4|5|1|2|Rechenzentren und Stromnetze brauchen viel Kupfer. Der Kupferpreis entscheidet.
+NEM|4|1|1|2|Goldpreis entscheidet, KI spart etwas beim Abbau.
+ECL|6|4|1|2|Wasser und Kühlung für Rechenzentren, KI verbessert den Service.
+AI.PA|5|2|1|2|Industriegase, auch für Chip-Werke. Trotz des Kürzels keine KI-Firma.
+RIO.L|5|3|1|2|Selbstfahrende Minen-Fahrzeuge, dazu Kupfer für Stromnetze.
+HOLN.SW|4|2|1|2|Bessere Steuerung der Werke, sonst wenig Einfluss.
+VNA.DE|6|1|1|2|Viel Verwaltung von Mietern und Reparaturen, das kann KI günstiger. Zinsen entscheiden.
+PLD|5|4|1|2|Lagerhallen, baut teils auch Rechenzentren auf eigenem Grund.
+AMT|3|4|1|2|Funkmasten, dazu einige Rechenzentren.
+EQIX|4|9|2|2|Vermietet Rechenzentren. Hohe Schulden, ein Überangebot nach dem Boom wäre ein Problem.
+O|3|1|2|2|Vermietet Läden mit langen Verträgen, wenig betroffen.
+SPG|3|1|2|2|Einkaufszentren, wenig betroffen. Mehr Online-Kauf über KI wäre ein kleines Risiko.
+PSA|6|1|1|2|Lagerräume fast ohne Personal, KI übernimmt Kundendienst und Preise.
+WELL|6|1|1|2|Betreutes Wohnen, KI hilft bei Planung und Auswahl. Pflege bleibt Menschenarbeit.
+LEG.DE|6|1|1|2|Viel Verwaltung von Mietern und Reparaturen, das kann KI günstiger. Zinsen entscheiden.
+PG|6|1|1|2|Sehr hohe Ausgaben für Werbung und Verwaltung, KI senkt beides. Produkte bleiben gefragt.
+KO|6|1|1|2|Werbung und Planung werden billiger, die Marke bleibt.
+PEP|6|1|1|2|Große Lieferflotte und viel Verwaltung, Einsparungen wirken spürbar.
+WMT|9|1|2|3|Riesige Abläufe und kleine Gewinnspanne: Schon kleine Einsparungen bringen viel. Investiert stark in Lager-Automaten und KI.
+COST|6|1|1|2|Schon sehr schlank, KI hilft bei Lager und Kassen.
+HEN3.DE|5|1|1|2|Spart bei Werbung und Verwaltung.
+BEI.DE|5|1|1|2|Spart bei Werbung, hilft in der Forschung.
+NESN.SW|6|1|1|2|Baut viele Bürostellen ab, KI hilft dabei.
+MO|3|1|1|2|Tabak, KI ändert am Geschäft wenig.
+PM|4|1|1|2|Tabak, KI ändert am Geschäft wenig. Etwas Einsparung in Verwaltung und Werken.
+MDLZ|6|1|1|2|Viel Werbung, KI macht sie deutlich billiger.
+CL|6|1|1|2|Viel Werbung und Verwaltung, Einsparungen wirken spürbar.
+KMB|5|1|1|2|Spart bei Planung und Verwaltung.
+GIS|5|1|1|2|Spart bei Planung und Werbung. Schwache Nachfrage ist das größere Thema.
+ULVR.L|6|1|1|2|Sehr viel Werbung, KI macht sie billiger und schneller.
+DGE.L|4|1|1|2|Spart bei Werbung. Sinkender Alkoholkonsum ist das größere Thema.
+OR.PA|6|1|1|2|Sehr viel Werbung und Beratung, beides wird mit KI günstiger.
+ABI.BR|5|1|1|2|Bestell-Plattform für Wirte und Händler hilft bei der Planung.
+BN.PA|5|1|1|2|Spart bei Planung und Werbung.
+RWE.DE|4|6|1|2|Rechenzentren brauchen viel Strom, RWE verkauft ihnen Strom und Flächen.
+EOAN.DE|5|4|1|2|Mehr Stromverbrauch heißt mehr Netzausbau mit geregeltem Gewinn.
+NEE|5|6|1|2|Baut viel Strom für Rechenzentren. Hohe Schulden, daher empfindlich.
+DUK|4|5|1|2|Mehr Strombedarf durch Rechenzentren, geregelter Gewinn.
+SO|4|6|1|2|Viele geplante Rechenzentren im Gebiet. Werden sie nicht gebaut, war der Ausbau zu teuer.
+AEP|4|7|1|2|Sehr viele Anfragen von Rechenzentren. Werden sie nicht gebaut, war der Ausbau zu teuer.
+D|4|7|2|2|Versorgt die Gegend mit den meisten Rechenzentren der Welt. Hängt entsprechend daran.
+IBE.MC|5|4|1|2|Stromnetze und Windkraft, mehr Bedarf hilft.
+ENEL.MI|5|3|1|2|Stromnetze, mehr Bedarf hilft etwas.
+ENGI.PA|5|4|1|2|Liefert Strom an Rechenzentren, sonst geregeltes Geschäft.
+NG.L|4|4|1|2|Stromnetze in England und den USA, mehr Bedarf heißt mehr Ausbau.
+VWCE.DE|5|6|3|2|Ein großer Teil steckt in wenigen US-Tech-Firmen, die am KI-Boom hängen. Der Rest der Welt profitiert eher als Nutzer.
+IUSQ.DE|5|6|3|2|Wie All-World: viel US-Technik, dazu breite Streuung über KI-Nutzer.
+EUNL.DE|5|6|3|2|Viel US-Technik, damit deutlich am KI-Boom. Der Rest sind vor allem KI-Nutzer.
+XDWD.DE|5|6|3|2|Viel US-Technik, damit deutlich am KI-Boom. Der Rest sind vor allem KI-Nutzer.
+SPPW.DE|5|6|3|2|Viel US-Technik, damit deutlich am KI-Boom. Der Rest sind vor allem KI-Nutzer.
+FTAW.L|5|6|3|2|Ein großer Teil steckt in wenigen US-Tech-Firmen, die am KI-Boom hängen. Der Rest der Welt profitiert eher als Nutzer.
+SXR8.DE|6|7|3|2|Die größten Firmen sind fast alle KI-Firmen. Platzt der Boom, trifft es den ganzen Index.
+SXRV.DE|6|9|4|2|Am stärksten vom KI-Boom abhängig. Enthält Gewinner und auch gefährdete Software-Firmen.
+EXS1.DE|6|3|3|2|Viele Versicherer und Industrie als KI-Nutzer, dazu SAP und Siemens.
+SXRT.DE|6|3|2|2|Banken, Versicherer und Industrie als Nutzer, dazu ASML und SAP.
+EXSA.DE|6|2|2|2|Kaum KI-Firmen, viele mögliche Nutzer. Trifft damit deine Idee am ehesten.
+MEUD.PA|6|2|2|2|Kaum KI-Firmen, viele mögliche Nutzer. Trifft damit deine Idee am ehesten.
+IS3N.DE|4|6|3|2|Chip-Firmen aus Taiwan und Südkorea haben viel Gewicht, dazu indische IT mit Risiko.
+IEMA.L|4|6|3|2|Chip-Firmen aus Taiwan und Südkorea haben viel Gewicht, dazu indische IT mit Risiko.
+DBXJ.DE|6|4|2|2|Zu wenig Arbeitskräfte in Japan, KI und Roboter helfen dort besonders. Dazu Chip-Zulieferer.
+XCS6.DE|5|5|4|1|Eigene KI-Firmen, aber harte Konkurrenz und Politik.
+2800.HK|5|3|3|1|Banken und chinesische Internet-Firmen, gemischtes Bild.
+QDV5.DE|4|1|5|2|Große IT-Dienstleister sind durch KI gefährdet. Banken und Konsum kaum.
+NUKL.DE|3|7|1|2|Hoffnung auf Atomstrom für Rechenzentren treibt den Kurs mit.
+XDWT.DE|5|9|4|2|Chips, Cloud und Software: voll am KI-Boom, mit einigen gefährdeten Software-Firmen.
+XDWH.DE|6|1|1|2|Viel Verwaltung und Forschung als Spar-Hebel, kaum Abhängigkeit vom Boom.
+XDWF.DE|7|1|3|2|Banken und Versicherer leben von Büroarbeit, hier kann KI am meisten sparen. Kaum Abhängigkeit vom Boom.
+XDW0.DE|5|2|1|2|Öl- und Gaspreis entscheiden, KI hilft bei der Förderung.
+XDWI.DE|6|4|1|2|Viele Nutzer, dazu Stromtechnik für Rechenzentren.
+XDWS.DE|6|1|1|2|Werbung und Verwaltung werden billiger, die Produkte bleiben gefragt.
+XDWC.DE|6|4|3|2|Amazon und Tesla haben viel Gewicht, der Rest sind Nutzer.
+XDWU.DE|4|6|1|2|Rechenzentren brauchen Strom. Wird weniger gebaut, fehlt das Wachstum.
+XDWM.DE|4|2|1|2|Rohstoffe und Chemie, KI hilft am Rand.
+XWTS.DE|7|6|4|2|Google und Meta bestimmen den ETF, dazu Telefonfirmen als Nutzer.
+IQQ6.DE|4|4|3|2|Rechenzentren profitieren, Büros könnten leiden.
+RBOT.L|5|8|3|2|Setzt direkt auf Automatisierung, darin viele Chip- und Roboterfirmen.
+"""
+# Neue Kandidaten, die noch nicht in der App sind: Kürzel | Name | dann wie oben
+KI_NEU = """
+CHRW|C.H. Robinson|9|1|4|3|Fracht-Vermittler. Laut Firma seit Ende 2022 über 60 % mehr Leistung je Mitarbeiter durch KI, bei weniger Personal. Der Gewinn steigt schon sichtbar.
+EXPD|Expeditors|7|1|4|2|Organisiert Fracht und Zoll, sehr viel Schreibarbeit. Keine Schulden-Probleme, aber KI könnte auch neuen Anbietern helfen.
+XPO|XPO|7|1|2|2|Lkw-Netz, KI plant Touren und Personal. Die Lkw und Lager kann niemand einfach kopieren.
+MRSH|Marsh (Versicherungsmakler)|7|1|5|2|Fast nur Personalkosten, KI spart viel. Gefahr: KI vermittelt einfache Versicherungen selbst.
+AON|Aon (Versicherungsmakler)|7|1|5|2|Fast nur Personalkosten, KI spart viel. Große Firmenkunden brauchen weiter Beratung.
+AJG|Arthur J. Gallagher (Makler)|7|1|5|2|Viele zugekaufte kleine Makler mit viel Handarbeit, hoher Spar-Hebel.
+WTW|Willis Towers Watson|7|1|5|2|Makler und Berater, hoher Spar-Hebel, aber Beratung kann KI zum Teil ersetzen.
+PGR|Progressive|8|1|2|2|Autoversicherer, der seit jeher mit Daten arbeitet. KI macht Preise und Schäden noch besser.
+TRV|Travelers|8|1|2|2|Versicherer für Firmen und Häuser, viel Schreibarbeit bei Schäden und Anträgen.
+ZURN.SW|Zurich Insurance|7|1|2|2|Viel Schreibarbeit bei Schäden und Anträgen, stabil und wenig vom KI-Boom abhängig.
+COF|Capital One|8|1|2|2|Bank, die wie eine Tech-Firma arbeitet. Viel Kundendienst und Betrugserkennung.
+BK|BNY|8|1|2|2|Verwahrt Wertpapiere für andere Banken, das ist vor allem Verwaltung. Setzt KI schon breit ein.
+CSGP|CoStar|8|1|5|2|Immobilien-Daten, viel Handarbeit beim Sammeln. Bei Goldman Sachs auf Platz 1 der KI-Nutzer. Gefahr: Daten werden leichter kopierbar.
+EBAY|eBay|8|1|4|2|KI schreibt Angebote, erkennt Betrug und hilft Kunden. Gefahr: KI-Assistenten kaufen woanders.
+UBER|Uber|7|2|5|2|KI verbessert Preise, Routen und Kundendienst. Selbstfahrende Autos sind Chance und Gefahr zugleich.
+SPOT|Spotify|7|1|4|2|Bessere Empfehlungen und Werbung mit wenig Personal. KI-Musik ist Chance und Gefahr.
+KLAR|Klarna|8|1|5|2|Kommt mit deutlich weniger Personal aus und lässt KI den Kundendienst machen. Kreditausfälle bleiben das Risiko.
+HCA|HCA Healthcare|7|1|1|2|Größter Krankenhaus-Betreiber der USA. KI übernimmt Dokumentation und Schichtplanung, Pflege bleibt nötig.
+ELV|Elevance Health|8|1|3|2|Krankenversicherer mit viel Prüfarbeit und kleiner Gewinnspanne, hoher Hebel. Politik könnte bremsen.
+LH|Labcorp|7|1|2|2|Große Labor-Kette, KI und Roboter beschleunigen Auswertung und Abrechnung.
+JLL|Jones Lang LaSalle|7|3|4|2|Verwaltet Gebäude für Firmen, sehr viel Personal und kleine Gewinnspanne. Risiko: weniger Büros.
+TGT|Target|7|1|3|2|Großer Händler mit kleiner Gewinnspanne, Einsparungen wirken stark. Braucht aber erst wieder mehr Kunden.
+DLTR|Dollar Tree|6|1|1|2|Billig-Läden mit viel Personal. Bei Goldman Sachs weit oben, im Laden selbst spart KI aber nur begrenzt.
+GWW|Grainger|7|1|3|2|Händler für Werkzeug und Bedarf, KI hilft bei Suche, Lager und Verkauf.
+"""
+
+
+def ki_lesen(txt, neu=False):
+    o = {}
+    for z in txt.strip().split("\n"):
+        x = z.split("|"); a = 2 if neu else 1
+        o[x[0]] = [int(v) for v in x[a:a + 4]] + [x[a + 4]] + ([x[1]] if neu else [])
+    return o
+
+
+def ki_hebel(syms):
+    """US-Firmen: Um wie viel Prozent stiege der operative Gewinn, wenn 10 % der Verwaltungs- und Vertriebskosten (sonst der Personalkosten) wegfielen?
+    Zahlen der SEC für ein ganzes Jahr („frames“: eine Abfrage je Posten für alle Firmen). Ergebnis {Kürzel: [Hebel %, Kosten in % vom Umsatz, Art]}."""
+    alt = prev_site("ki.json") or {}; heute = (dt.datetime.now(dt.timezone.utc).date() - DAY0).days
+    if alt.get("h") and heute - alt.get("at", 0) < 30 and set(alt.get("sy") or []) >= set(syms): return alt
+    if OFFLINE: return alt
+    g = lambda n, j: {x["cik"]: x["val"] for x in (sec_get(f"https://data.sec.gov/api/xbrl/frames/us-gaap/{n}/USD/CY{j}.json") or {}).get("data", [])}
+    j = dt.date.today().year - 1; S = g("SellingGeneralAndAdministrativeExpense", j)
+    if len(S) < 1500: j -= 1; S = g("SellingGeneralAndAdministrativeExpense", j)      # am Jahresanfang fehlen die meisten Abschlüsse noch
+    L, O, N, R = g("LaborAndRelatedExpense", j), g("OperatingIncomeLoss", j), g("NetIncomeLoss", j), {**g("RevenueFromContractWithCustomerExcludingAssessedTax", j), **g("Revenues", j)}
+    cm = {v["ticker"].upper(): int(v["cik_str"]) for v in (sec_get("https://www.sec.gov/files/company_tickers.json") or {}).values()}; H = {}
+    for k in syms:
+        c = cm.get(k.upper()); u = R.get(c)
+        if "." in k or not c or not u or u <= 0: continue
+        o = O.get(c) or N.get(c, 0) * 1.25; k_ = S.get(c) or L.get(c)      # Banken melden keinen operativen Gewinn: Gewinn vor Steuern grob geschätzt
+        if k_ and 0 < k_ < 1.2 * u and o > 0.02 * u: H[k] = [round(k_ * 10 / o, 1), round(k_ / u * 100), "v" if S.get(c) else "p"]
+    if not H: return alt
+    return {"h": H, "jahr": j, "at": heute, "sy": sorted(syms)}
+
+
+def ki_paket():
+    A, N = ki_lesen(KI_TXT), ki_lesen(KI_NEU, True); H = {}
+    try: H = ki_hebel([k for k in list(A) + list(N)])
+    except Exception as e: log(f"KI-Check: {type(e).__name__}: {str(e)[:100]}")
+    try:
+        if H:
+            with open("site/data/ki.json", "w") as f: json.dump(H, f, separators=(",", ":"))
+    except Exception as e: log(f"KI-Check speichern: {e}")
+    log(f"KI-Check: {len(A)} Werte, {len(N)} Kandidaten, {len(H.get('h') or {})} mit Kosten-Hebel")
+    return {"stand": KI_STAND, "a": A, "neu": N, "h": H.get("h") or {}, "jahr": H.get("jahr")}
+
+
 # v94: Quellen-Liste (Anzeige unter „Mehr“ und in Paket 4): was, später noch kostenlos abrufbar?, wo gesammelt
 QUELLEN = [
+    ["KI-Check: Kosten aller US-Firmen je Jahr (SEC)", "ja", "nicht extra gesammelt; die Noten stehen mit Datum im Programm (ab v106)"],
     ["Minutenkurse aller Werte (Yahoo)", "nein, nur etwa 4 Wochen", "Repo Aktien-Kurse, Ordner m1, täglich (ohne eigenes Daten-Repo: Zweig kurse)"],
     ["5-Minuten- und Stundenkurse ohne Alpaca (Yahoo)", "nein, 60 Tage bzw. 2 Jahre", "neu ab v94: Ordner kurz, einmalig als Vorgeschichte, danach reichen die Minutenkurse"],
     ["Minutenkurse US-Aktien ab 2016 (Alpaca)", "unsicher", "Repo Aktien-Kurse, Ordner a1m, monatlich; die 5-Minuten-Fassung a5m für den Chart bleibt im Zweig kurse"],
@@ -7478,7 +7808,8 @@ def main():
                     v = run(c, t, W[k] if k in W else weights(k, c, t, i0, bma), i0, m["tf"], rfv)
                     st[k] = round(v[0] / 10000, 4)
                 arch[pk] = {"s": int(t[i0]), "b": round(bnet, 4) if bnet else None, "st": st}
-        rows.append({"id": fid, "n": m["n"], "isin": m["isin"], "wkn": m["wkn"], "sym": sym, "art": m["art"], "tf": m["tf"], "tile": m["tile"], "cur": m["cur"], "susp": m.get("susp") or "", "lastd": m.get("lastd", ""),
+        ik_ = int(np.searchsorted(t, dnum(KI_STAND), side="right")) - 1      # v106: Kurs seit dem Tag der KI-Noten
+        rows.append({"kik": round((c[-1] / c[ik_] - 1) * 100, 1) if ik_ >= 0 and t[-1] > dnum(KI_STAND) else None, "id": fid, "n": m["n"], "isin": m["isin"], "wkn": m["wkn"], "sym": sym, "art": m["art"], "tf": m["tf"], "tile": m["tile"], "cur": m["cur"], "susp": m.get("susp") or "", "lastd": m.get("lastd", ""),
                      "p": sig(c[-1]), "ch": round((c[-1] / c[-2] - 1) * 100, 2), "d": int(t[-1]), "first": int(t[0]), "chg": ch, "arch": arch,
                      "sec": SECT.get(sym) or SECT_ETF.get(sym) or (yf_sector(sym) if meta[sym]["art"] == "A" else None), "f": fs, "sig": sigo,
                      "sp": [[int(d.timestamp() // 86400), round(r_, 6)] for d, r_ in (YX.get(sym, (None, []))[1] or []) if r_ and abs(r_ - 1) > 1e-6]})
@@ -7619,7 +7950,7 @@ def main():
     live_end(); log(f"Live-Mitschrift: {round(time.time() - t0_)} s")
     now = dt.datetime.now(dt.timezone.utc)
     names = {k: meta[k]["n"] for k in meta}
-    payload = {"v": APP_VERSION, "updated": now.isoformat(timespec="seconds"), "rows": rows, "strats": STRATS, "pstrats": PSTRATS, "prules": PRULES, "names": names,
+    payload = {"ki": ki_paket(), "v": APP_VERSION, "updated": now.isoformat(timespec="seconds"), "rows": rows, "strats": STRATS, "pstrats": PSTRATS, "prules": PRULES, "names": names,
                "rf": rf, "rfsrc": rf_src, "infl": infl, "inflsrc": infl_src, "bmsrc": " → ".join(src), "repo": os.environ.get("GITHUB_REPOSITORY", ""),
                "kq": KQ, "tt5": TT5, "pa": PA, "mom": MOMT, "bot": BOT, "stg": STG, "sav": SAV, "rob": ROB, "lev": LEV, "early": EARLY, "x88": X88, "paper": PAPER, "bnf": BNF, "eck": ECK, "itest": ITEST, "live": LIVE, "hc": HC, "cot": COTX, "dsx": DSX, "quellen": QUELLEN, "avd": AVD, "avg": AVG, "lstr": LONGS, "tv": tv_out(), "zts": zt_surv(), "zt": {k: {"syms": v["syms"], "n1": len(v["x1"]), "n3": len(v["x3"]), "r1": round(float(np.mean(v["r1"])), 1) if v["r1"] else None, "r3": round(float(np.mean(v["r3"])), 1) if v["r3"] else None,
                           "x1": round(float(np.mean(v["x1"])), 1) if v["x1"] else None, "x3": round(float(np.mean(v["x3"])), 1) if v["x3"] else None,
@@ -8832,6 +9163,39 @@ document.addEventListener('click', e => { const h = e.target.closest('[data-fs]'
   if (h) { const k = h.dataset.fs; if (FS.k === k) FS.d = -FS.d; else { FS.k = k; FS.d = k === 'n' || k === 'pe' || k === 'ps' || k === 'pct' ? 1 : -1; } filtRender(); }
   if (f) { FS[f.dataset.ff] = FS[f.dataset.ff] ? 0 : 1; f.classList.toggle('on', !!FS[f.dataset.ff]); filtRender(); } });
 document.addEventListener('toggle', e => { if (e.target.id === 'fbox') FS.open = e.target.open; }, true);
+// v106: KI-Check – Noten sind Claudes Einschätzung (KI_TXT), Gegenprobe aus echten Zahlen. Zählt nirgends mit.
+const KIN = {gewinner: ['eher Gewinner', 'up'], beides: ['Chance und Gefahr', ''], gefahr: ['gefährdet', 'dn'], etwas: ['etwas betroffen', ''], wenig: ['kaum betroffen', '']};
+const kiX = r => ((D.ki || {}).a || {})[r.sym], kiArt = ([n, v, g]) => { const b = Math.max(n, v); return g >= 5 && b >= 7 ? 'beides' : g >= 7 ? 'gefahr' : b >= 7 && b - g >= 3 ? 'gewinner' : b <= 4 && g <= 3 ? 'wenig' : 'etwas'; }, kiNutzer = ([n, v, g]) => n >= 7 && v <= 3 && g <= 4;
+const kiMed = L => { const a = L.filter(x => x != null && isFinite(x)).sort((x, y) => x - y), m = a.length >> 1; return a.length ? a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2 : null; };
+// Vorsprung gegen den Mittelwert der eigenen Branche im letzten Jahr, in Prozentpunkten
+const KISEC = {}, kiVor = r => { if (r.art !== 'A' || !r.chg || r.chg['1j'] == null) return null; const m = KISEC[r.sec] ??= kiMed(D.rows.filter(x => x.art === 'A' && x.sec === r.sec).map(x => (x.chg || {})['1j'])); return m == null ? null : r.chg['1j'] - m; };
+// Pleite-Gefahr grob aus der Bilanz; Banken und Versicherer haben immer viele Schulden, da taugt das nicht
+function kiPl(r){ const m = (r.f || {}).m; if (r.sec === 'fin') return ['bei Banken so nicht messbar', '']; if (!m || (m.nm == null && m.la == null)) return ['keine Zahlen', ''];
+  const a = []; if (m.nm < 0) a.push('macht Verlust'); if (m.fcf < 0) a.push('verbraucht Geld'); if (m.la > 90 && m.la <= 100) a.push('sehr hohe Schulden'); if (m.ic != null && m.ic < 2 && m.nm != null) a.push('Zinsen drücken stark');
+  return a.length >= 2 ? ['erhöht: ' + a.join(', '), 'dn'] : a.length ? ['im Blick behalten: ' + a[0], ''] : ['unauffällig', 'up']; }
+const kiB = (l, v, c, t) => `<div style="margin:8px 0"><div style="display:flex;justify-content:space-between;gap:8px"><span>${l}</span><b>${v} von 10</b></div><div style="height:7px;border-radius:4px;background:var(--line);overflow:hidden"><i style="display:block;height:100%;width:${v * 10}%;background:${c}"></i></div><small class="mut">${t}</small></div>`;
+const kiZ = (v, d = 0) => v == null ? '–' : (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toLocaleString('de-DE', {maximumFractionDigits: d}), kiDat = () => new Date(D.ki.stand).toLocaleDateString('de-DE'), kiHe = k => ((D.ki || {}).h || {})[k];
+function kiHtml(r){ const x = kiX(r); if (!x) return ''; const [n, v, g, c, t] = x, a = KIN[kiArt(x)], h = kiHe(r.sym), vo = kiVor(r), m = (r.f || {}).m || {}, p = kiPl(r), q = (l, w, k) => `<div class="ql"><span>${l}</span><b class="${k || ''}" style="text-align:right">${w}</b></div>`;
+  return `<h2>KI-Check</h2><div class="card" id="kick"><div class="ctl"><b class="${a[1]}">${a[0]}</b>${kiNutzer(x) ? '<span class="pill">nutzt KI, hängt wenig am Boom</span>' : ''}</div><p style="margin:8px 0">${esc(t)}</p>
+    ${kiB('Nutzt KI selbst', n, 'var(--up)', 'wird dadurch produktiver')}${kiB('Hängt am KI-Boom', v, '#f59e0b', 'verdient daran, fällt aber mit, wenn er platzt')}${kiB('Gefahr durch KI', g, 'var(--dn)', 'KI greift das Geschäft an')}
+    ${r.art === 'A' ? `<h3 style="font-size:15px;margin:14px 0 4px">Gegenprobe mit echten Zahlen</h3>${h ? q(`Spart die Firma 10 % der ${h[2] === 'v' ? 'Kosten für Verwaltung und Vertrieb' : 'Personalkosten'}, steigt der Gewinn um etwa`, kiZ(h[0]) + ' %', 'up') : ''}${m.rg1 != null ? q('Umsatz im letzten Jahr', kiZ(m.rg1, 1) + ' %', cls(m.rg1)) : ''}${vo != null ? q('Aktie gegen die eigene Branche, 1 Jahr', kiZ(vo) + ' Punkte', cls(vo)) : ''}${q('Pleite-Gefahr laut Bilanz', p[0], p[1])}` : ''}
+    <p class="note">Einschätzung von Claude vom ${kiDat()}, Sicherheit ${['', 'niedrig', 'mittel', 'hoch'][c]}. Keine Messung und kein Kauf- oder Verkaufssignal. Vieles kann schon im Kurs stecken.${h ? ` Kosten: Geschäftsjahr ${D.ki.jahr}. Darin stecken auch Laden- oder Fahrpersonal, das KI nicht ersetzt.` : ''}</p></div>`; }
+const KIF = {nutz: ['Nutzt KI, wenig Boom', x => kiNutzer(x)], boom: ['Hängt am KI-Boom', x => x[1] >= 7], gef: ['Gefahr ab 5', x => x[2] >= 5], neu: ['Neue Kandidaten', null], etf: ['ETFs', null], alle: ['Alle Aktien', () => true]}; let kiF = 'nutz', kiOff = false;
+function kiListe(f){ const o = D.ki || {}; if (f === 'neu') return Object.entries(o.neu || {}).filter(([k]) => !D.rows.some(r => r.sym === k)).map(([k, x]) => ({k, nm: x[5], x})); const A = D.rows.filter(r => (f === 'etf') === (r.art !== 'A') && kiX(r) && r.sym !== 'GOOG').map(r => ({k: r.sym, nm: r.n, x: kiX(r), r})); return KIF[f][1] ? A.filter(y => KIF[f][1](y.x)) : A; }
+function kiSort(L, f){ const w = f === 'boom' ? y => y.x[1] : f === 'gef' ? y => y.x[2] : y => y.x[0] - y.x[2] * 0.5 - (f === 'alle' ? 0 : y.x[1] * 0.2); return L.sort((a, b) => w(b) - w(a) || ((kiHe(b.k) || [0])[0] - (kiHe(a.k) || [0])[0]) || a.nm.localeCompare(b.nm, 'de')); }
+// Kursentwicklung der Gruppen seit dem Tag der Noten (Mittelwert, in Euro bzw. Heimatwährung wie in der Liste)
+function kiSeit(){ const B = (D.rows.find(r => r.sym === 'VWCE.DE') || {}).kik; if (B == null) return null; const o = ['nutz', 'boom', 'gef'].map(f => [KIF[f][0], kiListe(f).map(y => y.r.kik).filter(z => z != null)]); return {B, o: o.map(([l, a]) => [l, a.length ? a.reduce((x, y) => x + y, 0) / a.length : null, a.length])}; }
+function kiRender(){ const el = $('kitab'); if (!el) return; const f = kiF, L = kiSort(kiListe(f), f), s = kiSeit(), fa = v => v >= 7 ? 'font-weight:700' : '';
+  el.innerHTML = `<div class="chips" style="margin:10px 0 8px;flex-wrap:wrap">${Object.entries(KIF).map(([k, v]) => `<button class="chip sm${k === f ? ' on' : ''}" data-kif="${k}">${v[0]}</button>`).join('')}</div>
+    <p class="note" style="margin:0 0 6px">${{nutz: 'Firmen, die durch KI produktiver werden könnten und wenig verlieren, wenn die großen KI-Firmen abstürzen.', boom: 'Diese Firmen verdienen am Ausbau der KI. Platzt der Boom, trifft es sie zuerst.', gef: 'Hier könnte KI Teile des Geschäfts ersetzen.', neu: `Noch nicht in der App. Ausgesucht aus allen großen US-Firmen nach Kosten, die KI senken kann, plus einige aus Europa. Zum Aufnehmen das Kürzel in die Wunschliste eintragen (Mehr, „Wert fehlt?“).`, etf: 'Einschätzung nach den größten Positionen, grob.', alle: 'Alle Aktien, beste Mischung aus Nutzen und wenig Gefahr zuerst.'}[f]} ${L.length} Werte.</p>
+    <div class="tw"><table class="atab"><thead><tr><th style="text-align:left">Firma</th><th>Nutzt</th><th>Boom</th><th>Gefahr</th>${f === 'etf' ? '' : '<th>Hebel</th>'}</tr></thead><tbody>${L.map(y => `<tr${y.r ? ` data-id="${y.r.id}"` : ''}><td style="text-align:left;white-space:normal;min-width:120px">${esc(y.nm)}${y.r ? '' : `<br><small class="mut">${esc(y.k)}</small>`}</td><td style="${fa(y.x[0])}">${y.x[0]}</td><td style="${fa(y.x[1])}">${y.x[1]}</td><td style="${fa(y.x[2])}" class="${y.x[2] >= 7 ? 'dn' : ''}">${y.x[2]}</td>${f === 'etf' ? '' : `<td>${kiHe(y.k) ? '+' + Math.round(kiHe(y.k)[0]) + ' %' : '<span class="mut">–</span>'}</td>`}</tr>${f === 'neu' || f === 'etf' ? `<tr><td colspan="5" style="text-align:left;white-space:normal;border-top:0;padding-top:0"><small class="mut">${esc(y.x[4])}</small></td></tr>` : ''}`).join('')}</tbody></table></div>
+    <p class="note"><b>Nutzt, Boom, Gefahr:</b> 0 bis 10. <b>Hebel:</b> So viel stiege der Gewinn, wenn die Firma 10 % ihrer Kosten für Verwaltung und Vertrieb (sonst Personal) spart. Gibt es nur für US-Firmen. Ein hoher Hebel heißt auch: Die Gewinnspanne ist heute klein. Die Noten sind eine Einschätzung von Claude vom ${kiDat()} und zählen bei keinem Signal mit.</p>
+    <p class="note"><b>Stimmt es?</b> ${s ? `Seit dem ${kiDat()}: ${s.o.map(([l, v, n]) => `${l} ${kiZ(v, 1)} % (${n})`).join(' · ')} · All-World ${kiZ(s.B, 1)} %. Aussagekräftig erst nach einigen Jahren.` : 'Ab dem nächsten Börsentag steht hier, wie sich die drei Gruppen seit dem Start gegen den All-World entwickeln.'}</p>`; }
+function kiBox(){ if (!D.ki || !D.ki.a) return ''; setTimeout(kiRender, 0); return `<details class="card" id="kibox"${kiOff ? ' open' : ''}><summary><b>🤖 KI-Check</b> <small class="mut">wer durch KI gewinnt, wer verliert, neue Kandidaten</small></summary><div id="kitab"></div></details>`; }
+document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('[data-kif]'); if (b) { kiF = b.dataset.kif; kiRender(); } });
+document.addEventListener('toggle', e => { if (e.target.id === 'kibox') kiOff = e.target.open; }, true);
+function kiTxt(){ if (!D.ki || !D.ki.a) return ''; const z = y => `${y.nm} | ${y.k} | ${y.x.slice(0, 3).join(' | ')} | ${KIN[kiArt(y.x)][0]} | ${kiHe(y.k) ? kiZ(kiHe(y.k)[0]) + ' %' : '–'} | ${y.r && y.r.art === 'A' ? kiZ(kiVor(y.r)) : '–'} | ${y.r && y.r.art === 'A' ? kiPl(y.r)[0] : '–'} | ${y.x[4]}`, s = kiSeit();
+  return `\n== KI-CHECK (v106) ==\nEinschätzung von Claude vom ${kiDat()}, keine Messung, zählt nirgends mit. Hebel = Gewinn plus, wenn 10 % der Kosten für Verwaltung und Vertrieb (sonst Personal) wegfallen, SEC ${D.ki.jahr || '–'}.\n` + (s ? `Seit dem Start: ${s.o.map(([l, v, n]) => `${l} ${kiZ(v, 1)} % (${n})`).join(' · ')} · All-World ${kiZ(s.B, 1)} %\n` : '') + `Name | Kürzel | nutzt KI | hängt am Boom | Gefahr | Urteil | Hebel | gegen Branche 1 J. (Punkte) | Pleite-Gefahr | Warum\n` + ['alle', 'etf', 'neu'].map(f => `-- ${KIF[f][0]} --\n` + kiSort(kiListe(f), f).map(z).join('\n')).join('\n') + '\n'; }
 // v30: Crash-Risiko-Barometer (US-Gesamtmarkt) aus dem täglichen Lauf
 let BARO = null; (async () => { try { BARO = await (await fetch('data/baro.json?v=' + encodeURIComponent(D.updated))).json(); const el = $('baro'); if (el && window.baroMount) baroMount(el, BARO, 'Crash-Risiko-Barometer'); } catch (e) {} })();
 function homeHtml(){ const zoneN = D.rows.filter(r => r.art === 'A' && inZone(r)).length;
@@ -8841,6 +9205,7 @@ function homeHtml(){ const zoneN = D.rows.filter(r => r.art === 'A' && inZone(r)
     <h2>Marktlage</h2>${mktList()}
     <div id="baro"></div>${(setTimeout(() => { if (BARO && window.baroMount) baroMount($('baro'), BARO, 'Crash-Risiko-Barometer'); }, 0), '')}
     ${filtHtml()}
+    ${kiBox()}
     <p class="note">${zoneN ? `${zoneN} Aktien sind gerade günstiger bewertet als sonst (kein Kaufsignal). ` : ''}Die Strategien und ihr Vergleich stehen unter „Strategien“.</p>`; }
 async function homeChart(){ await strLoad(); const R = rowsA(); if (!R.length) return; const sh = R.map((r, i) => [r.k, SCOL[i % SCOL.length], PS[r.k], i]).filter(([k, , , i]) => lineOn(k, i)).map(([k, c, n]) => [k, c, n]);
   const ser = sh.map(([k, col, nm], i) => ({col, nm, d: curveA(k), w: i === 0 ? 2.2 : 1.8, area: i === 0}));
@@ -9300,6 +9665,7 @@ function rep3(){ const A = D.rows.filter(r => r.art === 'A'), W = A.filter(r => 
   W.sort((a, b) => st(a) - st(b) || (a.f.lo ? a.p / a.f.lo : 9) - (b.f.lo ? b.p / b.f.lo : 9)).forEach(r => { const f = r.f; const g_ = st(r); if (g_ !== lastG) { o += GH[g_] + '\n'; lastG = g_; }
     const m = f.m || {}, h = f.hd, H = m.hist; o += `${r.n} | ${r.sym} | ${SN[r.sec] || '–'} | ${f1(r.p)} | ${f1(f.pe)} | ${f1(fVal(r, 'ps'))} | ${f.pct ?? '–'} | ${f.lo ? f1(f.lo) + (f.prov ? ' (vorläufig)' : '') : f.wild ? '– (Gewinn schwankt zu stark)' : '– (Historie zu kurz)'} | ${f.hi ? f1(f.hi) : '–'} | ${f.lo ? f1((f.lo / r.p - 1) * 100) : '–'} | ${f1(f.lo0)} | ${f1(f.hi0)} | ${f1(f.g3)} | ${f.kuv ? 'KUV' : f.gok ? 'Wachstum' : 'alt'} | ${(f.lb || []).map(x => f1(x[0]) + ' (' + x[1] + '/' + x[2] + ')').join(' · ') || '–'} | ${(f.ls || []).map(x => f1(x[0]) + ' (' + x[1] + '/' + x[2] + ')').join(' · ') || '–'} | ${f.qs ?? '–'} | ${h ? (h.q ? 1 : 0) + (h.g ? 1 : 0) + (h.s ? 1 : 0) + '/3' : '–'} | ${f1(m.gm)} | ${f1(m.om)} | ${f1(m.nm)} | ${f1(m.roe)} | ${f1(m.la)} | ${f1(m.de)} | ${f1(m.ic)} | ${f1(m.fcfm)} | ${f1(m.dy)} | ${H ? H.filter(x => x[2]).length + '/' + H.length + ' (' + H[0][0] + '–' + H[H.length - 1][0] + ')' : '–'} | ${schrumpft(r) ? 'ja' : 'nein'} | ${f.src} | ${f.since ? new Date(f.since * 864e5).getFullYear() : '–'}\n`; });
   o += '\nOhne Kennzahlen: ' + A.filter(r => !r.f).map(r => r.sym).join(', ') + '\n';
+  o += kiTxt();
   // v53: Zonen-Test – wie hätten die Zonen in der Vergangenheit getroffen (alte gegen neue Methode)
   const Z = D.zt || {}, zl = (k, l) => { const z = Z[k]; return z ? `${l}: ${z.n1} Eintritte bei ${z.syms} Aktien · nach 1 J. Ø ${f1(z.r1)} % (gegen All-World Ø ${f1(z.x1)} / Median ${f1(z.m1)} %-Pkt., Treffer ${z.w1 ?? '–'} %) · nach 3 J. Ø ${f1(z.r3)} % (gegen All-World Ø ${f1(z.x3)} / Median ${f1(z.m3)} %-Pkt., Treffer ${z.w3 ?? '–'} %, n=${z.n3})` : `${l}: –`; };
   o += `\n== ZONEN-TEST (Rückblick, ohne Blick in die Zukunft) ==\nZone so, wie sie am jeweiligen Tag berechnet war. Treffer Kauf = besser als All-World im selben Zeitraum; Treffer Verkauf = danach schlechter als All-World. Neuer Eintritt frühestens 20 Börsentage nach dem letzten Tag in der Zone. Aktienliste von heute (Überlebende) – geschönt nach oben.\n`
@@ -9732,6 +10098,7 @@ async function openVal(id){ const r = D.rows.find(x => x.id === id); if (!r) ret
       ${VOPT().s && (VAL.ev || []).length ? `<div class="chips" style="margin-top:6px">${(VAL.ev || []).slice(-4).reverse().map((e, k) => `<button class="chip" data-sug="${(VAL.ev || []).length - 1 - k}" style="font-size:12px;padding:5px 10px;color:${e[1] === 'b' ? '#86efac' : '#fca5a5'}">${e[1] === 'b' ? 'Kaufen?' : 'Verkaufen?'} ${dstr(e[0])}</button>`).join('')}</div>` : ''}
 </div>
     ${sigHtml(r)}${posHtml(r)}
+    ${kiHtml(r)}
     ${r.art === 'A' ? fundHtml(r) : ''}
     <div class="card note">${r.art === 'E' ? 'ETF – bei Scalable Capital und Trade Republic in der Regel auch als Sparplan. ' : r.art === 'G' ? 'ETC (Rohstoff) – läuft über Terminkontrakte bzw. hinterlegtes Metall; kann vom reinen Rohstoffpreis abweichen. ' : ''}Kurse in Euro, dividendenbereinigt. Ob der Wert bei deinem Broker handelbar ist, bitte dort prüfen.</div>
     ${ar ? `<details class="card"><summary>Archiv: einfache Regeln für diesen Wert (${esc(VPER.find(x => x[0] === ({w1: '1', m1: '1', m6: '1'}[vper] || vper))[1])}, gegen All-World)</summary><div class="tw"><table><tr><th>Regel</th><th class="v">aus 10.000 €</th><th class="v">gegen All-World</th></tr>${Object.entries(ar.st).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<tr><td>${esc(D.strats[k])}</td><td class="v">${eur(v * 10000)}</td><td class="v ${cls(ar.b ? (v / ar.b - 1) * 100 : null)}">${ar.b ? pc((v / ar.b - 1) * 100) : '–'}</td></tr>`).join('')}</table></div><p class="note">Diese Regeln für einzelne Werte sind in den Tests durchgefallen und bleiben nur zum Nachschauen. Start ${dstr(ar.s)}, nach Steuern.</p></details>` : ''}</div>`;

@@ -1,6 +1,12 @@
 # Notizen – offene Punkte (Aktien-Dashboard)
 
-Stand: 31.12.2026, Version 105
+Stand: 01.01.2027, Version 106
+
+## Version 106 – KI-Check
+- ✅ Toms Wunsch vom 01.01.2027: je Aktie und Aktien-ETF drei Noten (nutzt KI selbst, hängt am KI-Boom, Gefahr durch KI) mit Begründung, dazu 24 neue Kandidaten. Steht in der Übersicht, auf jeder Aktienseite und in Paket 3.
+- Toms These: Firmen, die KI nutzen, könnten wichtiger sein als die KI-Firmen selbst, auch wenn diese abstürzen. Darum die eigene Liste „Nutzt KI, wenig Boom“.
+- Noten sind eine Einschätzung (`KI_TXT`, `KI_NEU`, Stand `KI_STAND`), keine Messung, und zählen bei keinem Signal mit. Gemessen sind nur: Kosten-Hebel aus SEC-Zahlen (`ki_hebel`, alle 30 Tage), Umsatz, Kurs gegen die Branche, Bilanz.
+- Alle drei Monate nach den Quartalszahlen neu durchgehen, wenn Tom Bescheid gibt. Vorher die alten Noten mit Datum als `KI_ALT` aufheben, sonst lässt sich nicht prüfen, ob sie stimmten. `kik` = Kurs seit `KI_STAND`.
 
 ## Version 105 – feste Mischungen und ehrlichere Einschätzung
 - ✅ Neue Strategien `mixg` (80 % Welt, 15 % Gold, 5 % Bitcoin) und `mixh` (60 % Welt mit 2× Hebel, 40 % Gold), einmal im Jahr angeglichen. Bestehende Strategien unverändert.
