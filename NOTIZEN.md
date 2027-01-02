@@ -1,6 +1,14 @@
 # Notizen – offene Punkte (Aktien-Dashboard)
 
-Stand: 01.01.2027, Version 106
+Stand: 02.01.2027, Version 107
+
+## Version 107 – KI-Kandidaten und Roboter-Werte fest in der App
+- ✅ Tom am 02.01.2027: „Ja, können wir alles mal mit aufnehmen.“ 28 Aktien und 1 ETF neu (`NEU107`): die 24 KI-Kandidaten, dazu UBTech, Harmonic Drive, Schaeffler, Hyundai und der KraneShares Humanoid (KBOT).
+- Sie haben Kurs, Chart, Bewertung und KI-Noten, zählen aber in keiner Strategie, keinem Papierdepot und keinem Test mit (`NUR_ZEIGEN`). Grund: erst im Nachhinein ausgesucht, der Rückblick wäre geschönt. Vorher-Nachher-Lauf ohne Netz: alle Strategien gleich.
+- KI-Check hat eine eigene Liste „Roboter“ (`KI_ROB`, `KI_ROBX`). Toms Gedanke: Roboter sind ein echtes Produkt mit echtem Umsatz.
+- Neue Werte bekommen ihre Kennzahlen noch am selben Tag (`fund_holen`), vorher erst am nächsten.
+- BNY Mellon heißt an der Börse jetzt BNY statt BK.
+- Nicht aufgenommen: Unitree (Shanghai, für Tom wohl nicht handelbar). Breiter iShares Robotics (RBOT.L) war schon drin.
 
 ## Version 106 – KI-Check
 - ✅ Toms Wunsch vom 01.01.2027: je Aktie und Aktien-ETF drei Noten (nutzt KI selbst, hängt am KI-Boom, Gefahr durch KI) mit Begründung, dazu 24 neue Kandidaten. Steht in der Übersicht, auf jeder Aktienseite und in Paket 3.

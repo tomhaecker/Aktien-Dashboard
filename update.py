@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Aktien-Dashboard – Version 106 – 01.01.2027 23:13
-APP_VERSION = "106 (01.01.2027 23:13)"
+# Aktien-Dashboard – Version 107 – 02.01.2027 20:26
+APP_VERSION = "107 (02.01.2027 20:26)"
 
 # ------------------------------------------------------------------ Kursarchiv (Minutenkurse) – eigener kleiner Lauf, nur Python-Bordmittel (v62/v130, v63/v131: Alpaca + schlanker Abruf)
 #   Aufruf: python3 update.py --archiv <ordner>   (Steuerdatei .github/workflows/kurse.yml, einmal täglich)
@@ -1092,8 +1092,45 @@ UNIVERSE = [
  ("BYD", "CNE100000296", "", "1211.HK", "A", 1, "asia"),
 ]
 
+# v107: KI-Kandidaten und Roboter-Werte (Toms Wunsch vom 02.01.2027). Erst heute ausgesucht, teils weil sie gut gelaufen sind.
+# Darum nur Anzeige, Bewertung und Archiv: In Strategien, Papierdepot und Tests zählen sie nicht mit, sonst sähe deren Rückblick zu gut aus.
+NEU107 = [
+ ("C.H. Robinson", "US12541W2098", "", "CHRW", "A", 1, "usa"),
+ ("Expeditors", "US3021301094", "", "EXPD", "A", 1, "usa"),
+ ("XPO", "US9837931008", "", "XPO", "A", 1, "usa"),
+ ("Marsh", "US5717481023", "", "MRSH", "A", 1, "usa"),
+ ("Aon", "IE00BLP1HW54", "", "AON", "A", 1, "usa"),
+ ("Arthur J. Gallagher", "US3635761097", "", "AJG", "A", 1, "usa"),
+ ("Willis Towers Watson", "IE00BDB6Q211", "", "WTW", "A", 1, "usa"),
+ ("Progressive", "US7433151039", "", "PGR", "A", 1, "usa"),
+ ("Travelers", "US89417E1091", "", "TRV", "A", 1, "usa"),
+ ("Zurich Insurance", "CH0011075394", "", "ZURN.SW", "A", 1, "eu"),
+ ("Capital One", "US14040H1059", "", "COF", "A", 1, "usa"),
+ ("BNY (Bank of New York Mellon)", "US0640581007", "", "BNY", "A", 1, "usa"),
+ ("CoStar", "US22160N1090", "", "CSGP", "A", 1, "usa"),
+ ("eBay", "US2786421030", "", "EBAY", "A", 1, "usa"),
+ ("Uber", "US90353T1007", "", "UBER", "A", 1, "usa"),
+ ("Spotify", "LU1778762911", "", "SPOT", "A", 1, "usa"),
+ ("Klarna", "GB00BMHVL512", "", "KLAR", "A", 1, "usa"),
+ ("HCA Healthcare", "US40412C1018", "", "HCA", "A", 1, "usa"),
+ ("Elevance Health", "US0367521038", "", "ELV", "A", 1, "usa"),
+ ("Labcorp", "US5049221055", "", "LH", "A", 1, "usa"),
+ ("Jones Lang LaSalle", "US48020Q1076", "", "JLL", "A", 1, "usa"),
+ ("Target", "US87612E1064", "", "TGT", "A", 1, "usa"),
+ ("Dollar Tree", "US2567461080", "", "DLTR", "A", 1, "usa"),
+ ("Grainger", "US3848021040", "", "GWW", "A", 1, "usa"),
+ ("UBTech Robotics", "CNE100006CQ4", "A4009U", "9880.HK", "A", 1, "asia"),
+ ("Harmonic Drive Systems", "JP3765150002", "", "6324.T", "A", 1, "asia"),
+ ("Schaeffler", "DE000SHA0100", "SHA010", "SHA0.DE", "A", 1, "eu"),
+ ("Hyundai Motor", "KR7005380001", "", "005380.KS", "A", 1, "asia"),
+ ("KraneShares Humanoid Robotics", "IE000O6Z73N7", "A41PZ8", "KBOT.DE", "E", 0.7, "sector"),
+]
+NUR_ZEIGEN = {u[3] for u in NEU107}
+UNIVERSE += NEU107
+
 # Sektor je Aktie (GICS): it Technologie, com Kommunikation, cd Zyklischer Konsum, st Basiskonsum, hc Gesundheit, fin Finanzen, en Energie, ind Industrie, ut Versorger, mat Grundstoffe, re Immobilien
 SECT = {'AAPL': 'it', 'MSFT': 'it', 'NVDA': 'it', 'ADBE': 'it', 'CRM': 'it', 'INTC': 'it', 'AMD': 'it', 'AVGO': 'it', 'ORCL': 'it', 'IBM': 'it', 'CSCO': 'it', 'QCOM': 'it', 'PLTR': 'it', 'SAP.DE': 'it', 'IFX.DE': 'it', 'ASML.AS': 'it', 'TSM': 'it', '1810.HK': 'it', 'GOOGL': 'com', 'META': 'com', 'DIS': 'com', 'NFLX': 'com', 'DTE.DE': 'com', '0700.HK': 'com', 'AMZN': 'cd', 'TSLA': 'cd', 'HD': 'cd', 'NKE': 'cd', 'MCD': 'cd', 'MBG.DE': 'cd', 'BMW.DE': 'cd', 'VOW3.DE': 'cd', 'ADS.DE': 'cd', 'CON.DE': 'cd', 'ZAL.DE': 'cd', 'MC.PA': 'cd', 'BABA': 'cd', 'TM': 'cd', 'SONY': 'cd', 'BRK-B': 'fin', 'JPM': 'fin', 'V': 'fin', 'MA': 'fin', 'ALV.DE': 'fin', 'MUV2.DE': 'fin', 'DBK.DE': 'fin', 'DB1.DE': 'fin', 'HNR1.DE': 'fin', 'CBK.DE': 'fin', 'BAC': 'fin', 'PAH3.DE': 'fin', 'JNJ': 'hc', 'UNH': 'hc', 'LLY': 'hc', 'ABBV': 'hc', 'PFE': 'hc', 'MRK': 'hc', 'BAYN.DE': 'hc', 'SHL.DE': 'hc', 'MRK.DE': 'hc', 'FRE.DE': 'hc', 'NOVO-B.CO': 'hc', 'ROG.SW': 'hc', 'RHO5.DE': 'hc', 'RO.SW': 'hc', 'RHHBY': 'hc', 'PG': 'st', 'KO': 'st', 'PEP': 'st', 'WMT': 'st', 'COST': 'st', 'HEN3.DE': 'st', 'BEI.DE': 'st', 'NESN.SW': 'st', 'XOM': 'en', 'CVX': 'en', 'TTE.PA': 'en', 'BA': 'ind', 'SIE.DE': 'ind', 'DHL.DE': 'ind', 'ENR.DE': 'ind', 'MTX.DE': 'ind', 'RHM.DE': 'ind', 'DTG.DE': 'ind', 'AIR.DE': 'ind', 'BNR.DE': 'ind', 'RWE.DE': 'ut', 'EOAN.DE': 'ut', 'BAS.DE': 'mat', 'HEI.DE': 'mat', 'SY1.DE': 'mat', 'VNA.DE': 're', 'COP': 'en', 'SLB': 'en', 'EOG': 'en', 'OXY': 'en', 'PSX': 'en', 'MPC': 'en', 'SHEL.L': 'en', 'BP.L': 'en', 'ENI.MI': 'en', 'EQNR.OL': 'en', 'NEE': 'ut', 'DUK': 'ut', 'SO': 'ut', 'AEP': 'ut', 'D': 'ut', 'IBE.MC': 'ut', 'ENEL.MI': 'ut', 'ENGI.PA': 'ut', 'NG.L': 'ut', 'PLD': 're', 'AMT': 're', 'EQIX': 're', 'O': 're', 'SPG': 're', 'PSA': 're', 'WELL': 're', 'LEG.DE': 're', 'LIN': 'mat', 'SHW': 'mat', 'APD': 'mat', 'FCX': 'mat', 'NEM': 'mat', 'ECL': 'mat', 'AI.PA': 'mat', 'RIO.L': 'mat', 'HOLN.SW': 'mat', 'MO': 'st', 'PM': 'st', 'MDLZ': 'st', 'CL': 'st', 'KMB': 'st', 'GIS': 'st', 'ULVR.L': 'st', 'DGE.L': 'st', 'OR.PA': 'st', 'ABI.BR': 'st', 'BN.PA': 'st', 'CAT': 'ind', 'HON': 'ind', 'GE': 'ind', 'UNP': 'ind', 'UPS': 'ind', 'LMT': 'ind', 'RTX': 'ind', 'DE': 'ind', 'MMM': 'ind', 'SU.PA': 'ind', 'DG.PA': 'ind', 'SAF.PA': 'ind', 'ABBN.SW': 'ind', 'LOW': 'cd', 'SBUX': 'cd', 'BKNG': 'cd', 'TJX': 'cd', 'GM': 'cd', 'F': 'cd', 'RACE.MI': 'cd', 'RMS.PA': 'cd', 'ITX.MC': 'cd', 'PUM.DE': 'cd', 'WFC': 'fin', 'GS': 'fin', 'MS': 'fin', 'C': 'fin', 'AXP': 'fin', 'BLK': 'fin', 'SCHW': 'fin', 'HSBA.L': 'fin', 'BNP.PA': 'fin', 'SAN.MC': 'fin', 'CS.PA': 'fin', 'UBSG.SW': 'fin', 'INGA.AS': 'fin', 'TMO': 'hc', 'ABT': 'hc', 'MDT': 'hc', 'AMGN': 'hc', 'BMY': 'hc', 'GILD': 'hc', 'ISRG': 'hc', 'DHR': 'hc', 'CVS': 'hc', 'AZN.L': 'hc', 'NOVN.SW': 'hc', 'SAN.PA': 'hc', 'SRT3.DE': 'hc', 'TXN': 'it', 'MU': 'it', 'ACN': 'it', 'NOW': 'it', 'INTU': 'it', 'AMAT': 'it', 'LRCX': 'it', 'DSY.PA': 'it', 'STMPA.PA': 'it', 'T': 'com', 'VZ': 'com', 'CMCSA': 'com', 'TMUS': 'com', 'VOD.L': 'com', 'ORA.PA': 'com', 'INFY': 'it', 'HDB': 'fin', '1211.HK': 'cd'}
+SECT.update({'CHRW': 'ind', 'EXPD': 'ind', 'XPO': 'ind', 'MRSH': 'fin', 'AON': 'fin', 'AJG': 'fin', 'WTW': 'fin', 'PGR': 'fin', 'TRV': 'fin', 'ZURN.SW': 'fin', 'COF': 'fin', 'BNY': 'fin', 'CSGP': 're', 'EBAY': 'cd', 'UBER': 'ind', 'SPOT': 'com', 'KLAR': 'fin', 'HCA': 'hc', 'ELV': 'hc', 'LH': 'hc', 'JLL': 're', 'TGT': 'st', 'DLTR': 'st', 'GWW': 'ind', '9880.HK': 'ind', '6324.T': 'ind', 'SHA0.DE': 'cd', '005380.KS': 'cd'})
 SECT_N = {"it": "Technologie", "com": "Kommunikation", "cd": "Zyklischer Konsum", "st": "Basiskonsum", "hc": "Gesundheit", "fin": "Finanzen", "en": "Energie",
           "ind": "Industrie", "ut": "Versorger", "mat": "Grundstoffe", "re": "Immobilien"}
 SECT_ETF = {"XDWT.DE": "it", "XDWH.DE": "hc", "XDWF.DE": "fin", "XDW0.DE": "en", "XDWI.DE": "ind", "XDWS.DE": "st", "XDWC.DE": "cd", "XDWU.DE": "ut", "XDWM.DE": "mat", "XWTS.DE": "com", "IQQ6.DE": "re"}
@@ -1833,7 +1870,7 @@ def portfolio(P, cal, meta, rfd, i0, key, budget=10000.0, log_trades=False):
     keys = list(P.keys()); n = len(cal); tf_of = {k: meta[k]["tf"] for k in keys}
     mon = np.array([d.year * 12 + d.month for d in cal]); first = np.r_[True, mon[1:] != mon[:-1]]
     monthly = lambda j: j == i0 or first[j]
-    stocks = [k for k in keys if meta[k]["art"] == "A"]; sectors = [k for k in keys if meta[k]["tile"] == "sector"]
+    stocks = [k for k in keys if meta[k]["art"] == "A" and k not in NUR_ZEIGEN]; sectors = [k for k in keys if meta[k]["tile"] == "sector" and k not in NUR_ZEIGEN]
     def mom(j, cands, lb, skip=0):
         r = {}
         for k in cands:
@@ -2288,6 +2325,7 @@ def einst_laden(S, meta, cal):
             if r and str(d.date()) > tag: n_ *= r      # Aktiensplit nach dem Stichtag
         u = float(np.nanmedian(um / n_)) if len(um) > 260 else np.nan
         if not 0.15 <= u <= 15 or not np.all(np.isfinite(c) & (c > 0)): ohne.append(k); continue      # Handel liegt vor allem an einer anderen Börse oder die Aktienzahl passt nicht
+        if k in NUR_ZEIGEN: L[k] = einst_linie(c, v, n_, EINH[0]); continue      # v107: Linie im Chart ja, Strategie nein
         for f in EINR[0]:
             l = einst_linie(c, v, n_, f)
             if f == EINH[0]: L[k] = l
@@ -3206,7 +3244,7 @@ PGR|Progressive|8|1|2|2|Autoversicherer, der seit jeher mit Daten arbeitet. KI m
 TRV|Travelers|8|1|2|2|Versicherer für Firmen und Häuser, viel Schreibarbeit bei Schäden und Anträgen.
 ZURN.SW|Zurich Insurance|7|1|2|2|Viel Schreibarbeit bei Schäden und Anträgen, stabil und wenig vom KI-Boom abhängig.
 COF|Capital One|8|1|2|2|Bank, die wie eine Tech-Firma arbeitet. Viel Kundendienst und Betrugserkennung.
-BK|BNY|8|1|2|2|Verwahrt Wertpapiere für andere Banken, das ist vor allem Verwaltung. Setzt KI schon breit ein.
+BNY|BNY|8|1|2|2|Verwahrt Wertpapiere für andere Banken, das ist vor allem Verwaltung. Setzt KI schon breit ein.
 CSGP|CoStar|8|1|5|2|Immobilien-Daten, viel Handarbeit beim Sammeln. Bei Goldman Sachs auf Platz 1 der KI-Nutzer. Gefahr: Daten werden leichter kopierbar.
 EBAY|eBay|8|1|4|2|KI schreibt Angebote, erkennt Betrug und hilft Kunden. Gefahr: KI-Assistenten kaufen woanders.
 UBER|Uber|7|2|5|2|KI verbessert Preise, Routen und Kundendienst. Selbstfahrende Autos sind Chance und Gefahr zugleich.
@@ -3220,6 +3258,19 @@ TGT|Target|7|1|3|2|Großer Händler mit kleiner Gewinnspanne, Einsparungen wirke
 DLTR|Dollar Tree|6|1|1|2|Billig-Läden mit viel Personal. Bei Goldman Sachs weit oben, im Laden selbst spart KI aber nur begrenzt.
 GWW|Grainger|7|1|3|2|Händler für Werkzeug und Bedarf, KI hilft bei Suche, Lager und Verkauf.
 """
+
+
+# v107: Roboter-Werte. Die Noten stehen wie oben, der Satz sagt, wie stark die Firma an menschenähnlichen Robotern hängt.
+KI_ROB = """
+KBOT.DE|KraneShares Humanoid|5|7|2|2|Rund 50 Firmen gleich gewichtet: Hersteller, Gelenke, Sensoren, Chips. Breiteste Wette auf menschenähnliche Roboter, erst seit Februar 2026 an der Börse Xetra.
+9880.HK|UBTech|5|8|4|2|Baut menschenähnliche Roboter für Fabriken und ist am direktesten dabei. Umsatz wächst stark, die Firma macht aber noch Verlust.
+6324.T|Harmonic Drive Systems|4|7|2|2|Baut die feinen Getriebe in Robotergelenken. Liefert an viele Hersteller, hat aber Konkurrenz aus China.
+SHA0.DE|Schaeffler|5|4|3|2|Autozulieferer, der Gelenke und Lager für Roboter baut. Rund 400 Mio. € Aufträge dafür, im Konzern noch ein kleiner Teil.
+005380.KS|Hyundai Motor|6|4|3|2|Autohersteller, dem Boston Dynamics gehört. Das Geld kommt heute aus Autos.
+"""
+# schon vorher in der App, gehören aber auch in die Roboter-Liste
+KI_ROBX = {"TSLA": "Baut den Roboter Optimus. Der Gewinn kommt bisher aus Autos.", "NVDA": "Liefert Chips und Software für viele Roboter. Der Gewinn kommt aus Rechenzentren.",
+           "ABBN.SW": "Großer Elektro- und Automatisierungskonzern, kaum menschenähnliche Roboter.", "RBOT.L": "Breiter ETF mit rund 160 Firmen, viele Chips und Software, wenig menschenähnliche Roboter."}
 
 
 def ki_lesen(txt, neu=False):
@@ -3251,15 +3302,16 @@ def ki_hebel(syms):
 
 
 def ki_paket():
-    A, N = ki_lesen(KI_TXT), ki_lesen(KI_NEU, True); H = {}
-    try: H = ki_hebel([k for k in list(A) + list(N)])
+    A, N, R_ = ki_lesen(KI_TXT), ki_lesen(KI_NEU, True), ki_lesen(KI_ROB, True); H = {}
+    for k, x in {**N, **R_}.items(): A.setdefault(k, x[:5])      # v107: jetzt fest in der App
+    try: H = ki_hebel(list(A))
     except Exception as e: log(f"KI-Check: {type(e).__name__}: {str(e)[:100]}")
     try:
         if H:
             with open("site/data/ki.json", "w") as f: json.dump(H, f, separators=(",", ":"))
     except Exception as e: log(f"KI-Check speichern: {e}")
     log(f"KI-Check: {len(A)} Werte, {len(N)} Kandidaten, {len(H.get('h') or {})} mit Kosten-Hebel")
-    return {"stand": KI_STAND, "a": A, "neu": N, "h": H.get("h") or {}, "jahr": H.get("jahr")}
+    return {"stand": KI_STAND, "a": A, "neu": N, "rob": {**{k: x[4] for k, x in R_.items()}, **KI_ROBX}, "h": H.get("h") or {}, "jahr": H.get("jahr")}
 
 
 # v94: Quellen-Liste (Anzeige unter „Mehr“ und in Paket 4): was, später noch kostenlos abrufbar?, wo gesammelt
@@ -3616,7 +3668,9 @@ def load_fund(stocks):
         for m in old.get("log") or []:
             log("  " + m)
         FUNDLOG[:] = old.get("log") or []
-        return old["f"]
+        da = set(old.get("sy") or old["f"]); fehlt = [x for x in stocks if x[0] not in da and x[0] not in old["f"]]
+        if OFFLINE or not fehlt: return old["f"]
+        log(f"Kennzahlen: {len(fehlt)} neue Werte werden nachgeholt"); return fund_holen(fehlt, old, dict(old["f"]), stocks)      # v107
     out = {}
     if OFFLINE:
         rng = np.random.default_rng(7)
@@ -3628,6 +3682,10 @@ def load_fund(stocks):
                 out[sym] = {"src": "Test", "cur": cur, "eps": rows, "rev": [(a, b * 1e9, c) for a, b, c in rows], "ni": [(a, b * 1e8, c) for a, b, c in rows],
                             "liab": [(a, 5e9, c) for a, b, c in rows], "assets": [(a, 1e10, c) for a, b, c in rows]}
         return out
+    return fund_holen(stocks, old, {}, stocks)
+
+
+def fund_holen(holen, old, out, stocks):
     cikmap = {}; n0 = len(LOG)
     log(f"SEC-Absender: {'eigene Mail …@' + _mail.split('@')[-1] if os.environ.get('SEC_EMAIL', '').strip() else 'keine Mail (Secret SEC_EMAIL fehlt)'}")
     try:
@@ -3636,7 +3694,7 @@ def load_fund(stocks):
     except Exception as e:
         log(f"SEC-Liste: {e}")
     log(f"SEC-Liste: {len(cikmap)} Firmen")
-    for sym, tile, cur in stocks:
+    for sym, tile, cur in holen:
         f = None
         try:
             if "." not in sym and (tile == "usa" or sym.upper() in cikmap):   # v39: alle bei der SEC gemeldeten US-Kürzel (Visa, Exxon …), nicht nur die USA-Kachel
@@ -7293,7 +7351,7 @@ def main():
     log(f"Depot-Werte ergänzt: {len(ext)} von {len(EXTRA)}")
     wish, winfo = wishlist(list(UNIVERSE) + ext)
     DEPS.update(x[3] for x in wish)
-    allv = list(UNIVERSE) + ext + wish
+    allv = sorted(list(UNIVERSE) + ext + wish, key=lambda u: u[3] in NUR_ZEIGEN)      # v107: neue Werte zuletzt
     S, meta, rows, ok = {}, {}, [], 0
     for (nm, isin, wkn, sym, art, tf, tile) in allv:
         try:
@@ -7407,12 +7465,12 @@ def main():
             v["conv"] = s.values / v["px"]; v["t"] = t; VS[sym] = v
             ix = np.searchsorted(t, calD, side="right") - 1
             take = lambda a: np.where(ix >= 0, a[np.clip(ix, 0, None)], np.nan)
-            FV[sym] = {"pe": take(v["pe"]), "lo": take(v["lo"]), "hi": take(v["hi"]), "q": take(v["q"])}
+            if sym not in NUR_ZEIGEN: FV[sym] = {"pe": take(v["pe"]), "lo": take(v["lo"]), "hi": take(v["hi"]), "q": take(v["q"])}
         except Exception as e:
             log(f"{sym}: Bewertung fehlgeschlagen ({str(e)[:80]})")
     log(f"Bewertung: {len(VS)} von {len(stocks)} Aktien mit Kennzahlen")
     try:   # v88: Qualitäts-/Bewertungs-Filter und Quartalszahlen-Test
-        t8_ = time.time(); us_ = [k for k, _, c_ in stocks if c_ == "USD"]
+        t8_ = time.time(); us_ = [k for k, _, c_ in stocks if c_ == "USD" and k not in NUR_ZEIGEN]
         X88["qual"] = qual_test(cal, calD, P, VS, F, us_); X88["pead"] = pead_test(cal, calD, P, F, us_); log(f"Qualitäts-/Quartalszahlen-Test: {round(time.time() - t8_)} s")
         try:
             t9_ = time.time(); X88["earn"] = earn_test(calD, P, F, us_); log(f"Quartalszahlen kurzfristig: {round(time.time() - t9_)} s, {X88['earn'].get('n', X88['earn'].get('err'))}")
@@ -7420,9 +7478,9 @@ def main():
             X88["earn"] = {"err": str(e)[:120]}; log(f"Quartalszahlen kurzfristig: {e}")
     except Exception as e:
         X88["qual"] = {"err": str(e)[:120]}; log(f"Qualitäts-Test: {e}")
-    paper_main(calD, P, rfd, [k for k, _, c_ in stocks if c_ == "USD"])   # v90: Papierdepot Kurssprung
+    paper_main(calD, P, rfd, [k for k, _, c_ in stocks if c_ == "USD" and k not in NUR_ZEIGEN])   # v90: Papierdepot Kurssprung
     with open("site/data/fund.json", "w") as f:
-        json.dump({"day": str(dt.date.today()), "v": APP_VERSION, "fmt": FUND_FMT, "f": F, "log": FUNDLOG}, f, separators=(",", ":"), default=jdef)
+        json.dump({"day": str(dt.date.today()), "v": APP_VERSION, "fmt": FUND_FMT, "f": F, "sy": [x[0] for x in stocks], "log": FUNDLOG}, f, separators=(",", ":"), default=jdef)
     # Bewertungs-Schnappschuss je Lauf (wächst mit der Zeit, auch für Europa)
     vh = prev_site("valhist.json") or {}
     today = str(dt.date.today()); vh[today] = {k: [round(float(v["pe"][-1]), 2) if v["pe"][-1] > 0 else None, sig(float(v["eps"][-1])) if v["eps"][-1] == v["eps"][-1] else None] for k, v in VS.items()}
@@ -7685,7 +7743,8 @@ def main():
                         if r3 is not None: R3.append(r3)
                     if now_in: last_in = j
                     was = now_in
-                ZBT.setdefault(kind, {"r1": [], "r3": []}); ZBT[kind]["r1"] += R1; ZBT[kind]["r3"] += R3
+                ZBT.setdefault(kind, {"r1": [], "r3": []})
+                if sym not in NUR_ZEIGEN: ZBT[kind]["r1"] += R1; ZBT[kind]["r3"] += R3
                 st[kind] = {"n": sum(1 for e in ev if e[1] == kind), "r1": round(float(np.mean(R1)), 1) if R1 else None, "r3": round(float(np.mean(R3)), 1) if R3 else None,
                             "h1": round(sum(1 for x in R1 if x > 0) / len(R1) * 100) if R1 else None, "n1": len(R1)}
             dj["ev"] = sorted(e for e in ev if e[1] != "n"); fs["ev"] = st
@@ -7726,19 +7785,21 @@ def main():
                                     else: row += [None, None]
                                 L.append(row)
                             key = mk + kind + ("" if var == "e" else var); zt[key] = L[-12:]; zfull[key] = L
-                            A = ZT.setdefault(key, {"x1": [], "x3": [], "r1": [], "r3": [], "syms": 0}); A["syms"] += 1 if L else 0
-                            for e in L:
+                            A = ZT.setdefault(key, {"x1": [], "x3": [], "r1": [], "r3": [], "syms": 0}); A["syms"] += 1 if L and sym not in NUR_ZEIGEN else 0
+                            for e in L if sym not in NUR_ZEIGEN else []:
                                 if e[1] is not None: A["r1"].append(e[1]); A["x1"].append(e[2])
                                 if e[3] is not None: A["r3"].append(e[3]); A["x3"].append(e[4])
                 fs["zt"] = zt
                 try:
-                    yrs = max(1.0, (t[-1] - t[0]) / 365.25); ZREC.append(((c[-1] / c[0]) ** (1 / yrs) - 1 if c[0] > 0 else 0, zfull))
+                    yrs = max(1.0, (t[-1] - t[0]) / 365.25)
+                    if sym not in NUR_ZEIGEN: ZREC.append(((c[-1] / c[0]) ** (1 / yrs) - 1 if c[0] > 0 else 0, zfull))
                 except Exception:
                     pass
                 try:   # v57: Trend-Varianten auf diese Aktie – „teuer“ = Kurs in ihrer (damaligen) Verkaufszone
                     if len(c) > 900:
                         rfS = np.interp(t, calD, rfd) / 100 / 252; teS = np.array([bool(zh[j] > 0 and c[j] >= zh[j]) for j in range(len(c))])
-                        TR = tv_report(c, t, rfS, teS, "epbt"); TVS.append((sym, TR))
+                        TR = tv_report(c, t, rfS, teS, "epbt")
+                        if sym not in NUR_ZEIGEN: TVS.append((sym, TR))
                         fs["tv"] = {k: [v["all"][0] if v["all"] else None, v["h2"][0] if v["h2"] else None, v["all"][1] if v["all"] else None, v["py"]] for k, v in TR["res"].items()}
                 except Exception as e:
                     log(f"Trend-Varianten {sym}: {e}")
@@ -7843,7 +7904,7 @@ def main():
     with open("site/data/strat.json", "w") as f:
         json.dump(strat_out, f, separators=(",", ":"), default=jdef)
     try:   # v58: Ausbruchs-Test (dauert etwas)
-        t0_ = time.time(); KQ.update(kq_backtest(calD, np.asarray(P["ALLW"], float), [k for k in S if meta.get(k, {}).get("art") == "A"])); log(f"Ausbruchs-Test: {round(time.time() - t0_)} s, {KQ.get('n')} Aktien")
+        t0_ = time.time(); KQ.update(kq_backtest(calD, np.asarray(P["ALLW"], float), [k for k in S if meta.get(k, {}).get("art") == "A" and k not in NUR_ZEIGEN])); log(f"Ausbruchs-Test: {round(time.time() - t0_)} s, {KQ.get('n')} Aktien")
     except Exception as e:
         log(f"Ausbruchs-Test: {e}")
     try:   # v59: Turtle-Test
@@ -7857,13 +7918,13 @@ def main():
     try:
         BNF.clear(); BNF["aus"] = "v78"
         try:   # v78: Marktbreite = Anteil der Aktien über ihrer 200-Tage-Linie (für den Schalter-Test)
-            ks_ = [k for k in S if meta.get(k, {}).get("art") == "A" and k in P]; M_ = np.vstack([P[k] for k in ks_]).T
+            ks_ = [k for k in S if meta.get(k, {}).get("art") == "A" and k in P and k not in NUR_ZEIGEN]; M_ = np.vstack([P[k] for k in ks_]).T
             ma_ = pd.DataFrame(M_).rolling(200, min_periods=200).mean().values; ok_ = np.isfinite(M_) & np.isfinite(ma_); cnt = ok_.sum(1)
             fr_ = np.where(cnt >= 50, ((M_ > ma_) & ok_).sum(1) / np.maximum(cnt, 1), np.nan)
             BOT_IN["breadth"] = pd.Series(fr_, index=cal).dropna()
         except Exception as e:
             log(f"Marktbreite: {e}")
-        t0_ = time.time(); ECK.clear(); ECK.update(eckert_aktien(cal, P, [k for k in S if meta.get(k, {}).get("art") == "A"])); log(f"Eckert-Test: {round(time.time() - t0_)} s")
+        t0_ = time.time(); ECK.clear(); ECK.update(eckert_aktien(cal, P, [k for k in S if meta.get(k, {}).get("art") == "A" and k not in NUR_ZEIGEN])); log(f"Eckert-Test: {round(time.time() - t0_)} s")
     except Exception as e:
         BNF.clear(); BNF["err"] = str(e)[:120]; log(f"BNF-Test: {e}")
     try:   # v65: Boden-Test (früherer Wiedereinstieg)
@@ -7913,7 +7974,7 @@ def main():
                 except Exception as e:
                     EARLY.clear(); EARLY["err"] = str(e)[:120]; log(f"Breiten-/Frühwarn-Test: {e}")
                 try:   # v88: Saisonalität und Fibonacci
-                    t3_ = time.time(); X88["saison"] = season_test(); X88["fibo"] = fibo_test(P, [k for k in S if meta.get(k, {}).get("art") == "A"]); log(f"Saison-/Fibonacci-Test: {round(time.time() - t3_)} s")
+                    t3_ = time.time(); X88["saison"] = season_test(); X88["fibo"] = fibo_test(P, [k for k in S if meta.get(k, {}).get("art") == "A" and k not in NUR_ZEIGEN]); log(f"Saison-/Fibonacci-Test: {round(time.time() - t3_)} s")
                 except Exception as e:
                     X88["saison"] = {"err": str(e)[:120]}; log(f"Saison-/Fibonacci-Test: {e}")
             except Exception as e:
@@ -9180,22 +9241,22 @@ function kiHtml(r){ const x = kiX(r); if (!x) return ''; const [n, v, g, c, t] =
     ${kiB('Nutzt KI selbst', n, 'var(--up)', 'wird dadurch produktiver')}${kiB('Hängt am KI-Boom', v, '#f59e0b', 'verdient daran, fällt aber mit, wenn er platzt')}${kiB('Gefahr durch KI', g, 'var(--dn)', 'KI greift das Geschäft an')}
     ${r.art === 'A' ? `<h3 style="font-size:15px;margin:14px 0 4px">Gegenprobe mit echten Zahlen</h3>${h ? q(`Spart die Firma 10 % der ${h[2] === 'v' ? 'Kosten für Verwaltung und Vertrieb' : 'Personalkosten'}, steigt der Gewinn um etwa`, kiZ(h[0]) + ' %', 'up') : ''}${m.rg1 != null ? q('Umsatz im letzten Jahr', kiZ(m.rg1, 1) + ' %', cls(m.rg1)) : ''}${vo != null ? q('Aktie gegen die eigene Branche, 1 Jahr', kiZ(vo) + ' Punkte', cls(vo)) : ''}${q('Pleite-Gefahr laut Bilanz', p[0], p[1])}` : ''}
     <p class="note">Einschätzung von Claude vom ${kiDat()}, Sicherheit ${['', 'niedrig', 'mittel', 'hoch'][c]}. Keine Messung und kein Kauf- oder Verkaufssignal. Vieles kann schon im Kurs stecken.${h ? ` Kosten: Geschäftsjahr ${D.ki.jahr}. Darin stecken auch Laden- oder Fahrpersonal, das KI nicht ersetzt.` : ''}</p></div>`; }
-const KIF = {nutz: ['Nutzt KI, wenig Boom', x => kiNutzer(x)], boom: ['Hängt am KI-Boom', x => x[1] >= 7], gef: ['Gefahr ab 5', x => x[2] >= 5], neu: ['Neue Kandidaten', null], etf: ['ETFs', null], alle: ['Alle Aktien', () => true]}; let kiF = 'nutz', kiOff = false;
-function kiListe(f){ const o = D.ki || {}; if (f === 'neu') return Object.entries(o.neu || {}).filter(([k]) => !D.rows.some(r => r.sym === k)).map(([k, x]) => ({k, nm: x[5], x})); const A = D.rows.filter(r => (f === 'etf') === (r.art !== 'A') && kiX(r) && r.sym !== 'GOOG').map(r => ({k: r.sym, nm: r.n, x: kiX(r), r})); return KIF[f][1] ? A.filter(y => KIF[f][1](y.x)) : A; }
-function kiSort(L, f){ const w = f === 'boom' ? y => y.x[1] : f === 'gef' ? y => y.x[2] : y => y.x[0] - y.x[2] * 0.5 - (f === 'alle' ? 0 : y.x[1] * 0.2); return L.sort((a, b) => w(b) - w(a) || ((kiHe(b.k) || [0])[0] - (kiHe(a.k) || [0])[0]) || a.nm.localeCompare(b.nm, 'de')); }
+const KIF = {nutz: ['Nutzt KI, wenig Boom', x => kiNutzer(x)], boom: ['Hängt am KI-Boom', x => x[1] >= 7], gef: ['Gefahr ab 5', x => x[2] >= 5], neu: ['Neu dabei', null], rob: ['Roboter', null], etf: ['ETFs', null], alle: ['Alle Aktien', () => true]}; let kiF = 'nutz', kiOff = false;
+function kiListe(f){ const o = D.ki || {}; if (f === 'neu' || f === 'rob') return Object.entries(o[f] || {}).map(([k, x]) => { const r = D.rows.find(r => r.sym === k); return {k, nm: r ? r.n : f === 'neu' ? x[5] : k, x: f === 'neu' ? x : [...((o.a || {})[k] || [0, 0, 0, 0]).slice(0, 4), x], ...(r ? {r} : {})}; }); const A = D.rows.filter(r => (f === 'etf') === (r.art !== 'A') && kiX(r) && r.sym !== 'GOOG').map(r => ({k: r.sym, nm: r.n, x: kiX(r), r})); return KIF[f][1] ? A.filter(y => KIF[f][1](y.x)) : A; }
+function kiSort(L, f){ if (f === 'rob') return L; const w = f === 'boom' ? y => y.x[1] : f === 'gef' ? y => y.x[2] : y => y.x[0] - y.x[2] * 0.5 - (f === 'alle' ? 0 : y.x[1] * 0.2); return L.sort((a, b) => w(b) - w(a) || ((kiHe(b.k) || [0])[0] - (kiHe(a.k) || [0])[0]) || a.nm.localeCompare(b.nm, 'de')); }
 // Kursentwicklung der Gruppen seit dem Tag der Noten (Mittelwert, in Euro bzw. Heimatwährung wie in der Liste)
 function kiSeit(){ const B = (D.rows.find(r => r.sym === 'VWCE.DE') || {}).kik; if (B == null) return null; const o = ['nutz', 'boom', 'gef'].map(f => [KIF[f][0], kiListe(f).map(y => y.r.kik).filter(z => z != null)]); return {B, o: o.map(([l, a]) => [l, a.length ? a.reduce((x, y) => x + y, 0) / a.length : null, a.length])}; }
 function kiRender(){ const el = $('kitab'); if (!el) return; const f = kiF, L = kiSort(kiListe(f), f), s = kiSeit(), fa = v => v >= 7 ? 'font-weight:700' : '';
   el.innerHTML = `<div class="chips" style="margin:10px 0 8px;flex-wrap:wrap">${Object.entries(KIF).map(([k, v]) => `<button class="chip sm${k === f ? ' on' : ''}" data-kif="${k}">${v[0]}</button>`).join('')}</div>
-    <p class="note" style="margin:0 0 6px">${{nutz: 'Firmen, die durch KI produktiver werden könnten und wenig verlieren, wenn die großen KI-Firmen abstürzen.', boom: 'Diese Firmen verdienen am Ausbau der KI. Platzt der Boom, trifft es sie zuerst.', gef: 'Hier könnte KI Teile des Geschäfts ersetzen.', neu: `Noch nicht in der App. Ausgesucht aus allen großen US-Firmen nach Kosten, die KI senken kann, plus einige aus Europa. Zum Aufnehmen das Kürzel in die Wunschliste eintragen (Mehr, „Wert fehlt?“).`, etf: 'Einschätzung nach den größten Positionen, grob.', alle: 'Alle Aktien, beste Mischung aus Nutzen und wenig Gefahr zuerst.'}[f]} ${L.length} Werte.</p>
-    <div class="tw"><table class="atab"><thead><tr><th style="text-align:left">Firma</th><th>Nutzt</th><th>Boom</th><th>Gefahr</th>${f === 'etf' ? '' : '<th>Hebel</th>'}</tr></thead><tbody>${L.map(y => `<tr${y.r ? ` data-id="${y.r.id}"` : ''}><td style="text-align:left;white-space:normal;min-width:120px">${esc(y.nm)}${y.r ? '' : `<br><small class="mut">${esc(y.k)}</small>`}</td><td style="${fa(y.x[0])}">${y.x[0]}</td><td style="${fa(y.x[1])}">${y.x[1]}</td><td style="${fa(y.x[2])}" class="${y.x[2] >= 7 ? 'dn' : ''}">${y.x[2]}</td>${f === 'etf' ? '' : `<td>${kiHe(y.k) ? '+' + Math.round(kiHe(y.k)[0]) + ' %' : '<span class="mut">–</span>'}</td>`}</tr>${f === 'neu' || f === 'etf' ? `<tr><td colspan="5" style="text-align:left;white-space:normal;border-top:0;padding-top:0"><small class="mut">${esc(y.x[4])}</small></td></tr>` : ''}`).join('')}</tbody></table></div>
+    <p class="note" style="margin:0 0 6px">${{nutz: 'Firmen, die durch KI produktiver werden könnten und wenig verlieren, wenn die großen KI-Firmen abstürzen.', boom: 'Diese Firmen verdienen am Ausbau der KI. Platzt der Boom, trifft es sie zuerst.', gef: 'Hier könnte KI Teile des Geschäfts ersetzen.', neu: 'Seit dem 2.1.2027 fest in der App. Ausgesucht aus allen großen US-Firmen nach Kosten, die KI senken kann, plus Firmen aus Europa. In Strategien und Tests zählen sie nicht mit, weil sie erst im Nachhinein ausgesucht wurden.', rob: 'Wer an menschenähnlichen Robotern verdienen könnte, die direktesten zuerst. Der Markt kann stark wachsen und einzelne Aktien können trotzdem fallen, weil viele Anbieter die Preise drücken. Darum steht der ETF oben.', etf: 'Einschätzung nach den größten Positionen, grob.', alle: 'Alle Aktien, beste Mischung aus Nutzen und wenig Gefahr zuerst.'}[f]} ${L.length} Werte.</p>
+    <div class="tw"><table class="atab"><thead><tr><th style="text-align:left">Firma</th><th>Nutzt</th><th>Boom</th><th>Gefahr</th>${f === 'etf' ? '' : '<th>Hebel</th>'}</tr></thead><tbody>${L.map(y => `<tr${y.r ? ` data-id="${y.r.id}"` : ''}><td style="text-align:left;white-space:normal;min-width:120px">${esc(y.nm)}${y.r ? '' : `<br><small class="mut">${esc(y.k)}</small>`}</td><td style="${fa(y.x[0])}">${y.x[0]}</td><td style="${fa(y.x[1])}">${y.x[1]}</td><td style="${fa(y.x[2])}" class="${y.x[2] >= 7 ? 'dn' : ''}">${y.x[2]}</td>${f === 'etf' ? '' : `<td>${kiHe(y.k) ? '+' + Math.round(kiHe(y.k)[0]) + ' %' : '<span class="mut">–</span>'}</td>`}</tr>${f === 'neu' || f === 'etf' || f === 'rob' ? `<tr><td colspan="5" style="text-align:left;white-space:normal;border-top:0;padding-top:0"><small class="mut">${esc(y.x[4])}</small></td></tr>` : ''}`).join('')}</tbody></table></div>
     <p class="note"><b>Nutzt, Boom, Gefahr:</b> 0 bis 10. <b>Hebel:</b> So viel stiege der Gewinn, wenn die Firma 10 % ihrer Kosten für Verwaltung und Vertrieb (sonst Personal) spart. Gibt es nur für US-Firmen. Ein hoher Hebel heißt auch: Die Gewinnspanne ist heute klein. Die Noten sind eine Einschätzung von Claude vom ${kiDat()} und zählen bei keinem Signal mit.</p>
     <p class="note"><b>Stimmt es?</b> ${s ? `Seit dem ${kiDat()}: ${s.o.map(([l, v, n]) => `${l} ${kiZ(v, 1)} % (${n})`).join(' · ')} · All-World ${kiZ(s.B, 1)} %. Aussagekräftig erst nach einigen Jahren.` : 'Ab dem nächsten Börsentag steht hier, wie sich die drei Gruppen seit dem Start gegen den All-World entwickeln.'}</p>`; }
-function kiBox(){ if (!D.ki || !D.ki.a) return ''; setTimeout(kiRender, 0); return `<details class="card" id="kibox"${kiOff ? ' open' : ''}><summary><b>🤖 KI-Check</b> <small class="mut">wer durch KI gewinnt, wer verliert, neue Kandidaten</small></summary><div id="kitab"></div></details>`; }
+function kiBox(){ if (!D.ki || !D.ki.a) return ''; setTimeout(kiRender, 0); return `<details class="card" id="kibox"${kiOff ? ' open' : ''}><summary><b>🤖 KI-Check</b> <small class="mut">wer durch KI gewinnt, wer verliert, Roboter-Aktien</small></summary><div id="kitab"></div></details>`; }
 document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('[data-kif]'); if (b) { kiF = b.dataset.kif; kiRender(); } });
 document.addEventListener('toggle', e => { if (e.target.id === 'kibox') kiOff = e.target.open; }, true);
 function kiTxt(){ if (!D.ki || !D.ki.a) return ''; const z = y => `${y.nm} | ${y.k} | ${y.x.slice(0, 3).join(' | ')} | ${KIN[kiArt(y.x)][0]} | ${kiHe(y.k) ? kiZ(kiHe(y.k)[0]) + ' %' : '–'} | ${y.r && y.r.art === 'A' ? kiZ(kiVor(y.r)) : '–'} | ${y.r && y.r.art === 'A' ? kiPl(y.r)[0] : '–'} | ${y.x[4]}`, s = kiSeit();
-  return `\n== KI-CHECK (v106) ==\nEinschätzung von Claude vom ${kiDat()}, keine Messung, zählt nirgends mit. Hebel = Gewinn plus, wenn 10 % der Kosten für Verwaltung und Vertrieb (sonst Personal) wegfallen, SEC ${D.ki.jahr || '–'}.\n` + (s ? `Seit dem Start: ${s.o.map(([l, v, n]) => `${l} ${kiZ(v, 1)} % (${n})`).join(' · ')} · All-World ${kiZ(s.B, 1)} %\n` : '') + `Name | Kürzel | nutzt KI | hängt am Boom | Gefahr | Urteil | Hebel | gegen Branche 1 J. (Punkte) | Pleite-Gefahr | Warum\n` + ['alle', 'etf', 'neu'].map(f => `-- ${KIF[f][0]} --\n` + kiSort(kiListe(f), f).map(z).join('\n')).join('\n') + '\n'; }
+  return `\n== KI-CHECK (v106, v107) ==\nEinschätzung von Claude vom ${kiDat()}, keine Messung, zählt nirgends mit. Hebel = Gewinn plus, wenn 10 % der Kosten für Verwaltung und Vertrieb (sonst Personal) wegfallen, SEC ${D.ki.jahr || '–'}.\n` + (s ? `Seit dem Start: ${s.o.map(([l, v, n]) => `${l} ${kiZ(v, 1)} % (${n})`).join(' · ')} · All-World ${kiZ(s.B, 1)} %\n` : '') + `Name | Kürzel | nutzt KI | hängt am Boom | Gefahr | Urteil | Hebel | gegen Branche 1 J. (Punkte) | Pleite-Gefahr | Warum\n` + ['alle', 'etf', 'neu', 'rob'].map(f => `-- ${KIF[f][0]} --\n` + kiSort(kiListe(f), f).map(z).join('\n')).join('\n') + '\n'; }
 // v30: Crash-Risiko-Barometer (US-Gesamtmarkt) aus dem täglichen Lauf
 let BARO = null; (async () => { try { BARO = await (await fetch('data/baro.json?v=' + encodeURIComponent(D.updated))).json(); const el = $('baro'); if (el && window.baroMount) baroMount(el, BARO, 'Crash-Risiko-Barometer'); } catch (e) {} })();
 function homeHtml(){ const zoneN = D.rows.filter(r => r.art === 'A' && inZone(r)).length;
